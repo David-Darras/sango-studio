@@ -65,6 +65,7 @@ fn name_cell(ui: &mut egui::Ui, label: &str, note: &str, settings: &mut Settings
             let (name, back) = widget::field_name(ui, label, changed);
             if !note.is_empty() {
                 name.on_hover_text(note);
+                widget::help(ui, note);
             }
             back
         })
@@ -346,7 +347,7 @@ impl ZonePage {
         }
         let what = format!("The map {}", map_label(self.zone));
         let [settings, water, camera, name] = &mut self.reset_parts;
-        if widget::reset_window(ctx, &mut self.reset_open, &what, &mut [("Settings", settings), ("Water", water), ("Camera of its area", camera), ("Name of the place", name)]) {
+        if widget::reset_window(ctx, &mut self.reset_open, &what, &mut [("Settings", settings), ("Water", water), ("Camera of its scenery", camera), ("Name of the place", name)]) {
             if let Some(sd) = sd {
                 self.reset(sd);
             }
@@ -396,7 +397,7 @@ impl ZonePage {
             let changes: Vec<(i64, String)> = MAP_CHANGES.iter().map(|&(value, name, _)| (value, name.to_string())).collect();
             let hints = MAP_CHANGES.map(|(_, _, hint)| hint);
             let note = "The fade of the screen when the player goes through a door or an exit. The game looks at this value of the two maps. Maps that touch have no fade.";
-            list_row(ui, "Map change", note, &mut edit.settings, &game.settings, data::MAP_CHANGE, &changes, &hints);
+            list_row(ui, "Door fade", note, &mut edit.settings, &game.settings, data::MAP_CHANGE, &changes, &hints);
         });
     }
 
@@ -418,13 +419,13 @@ impl ZonePage {
         let (settings, game_settings) = (&mut edit.settings, &game.settings);
         grid(ui, "zone_look", |ui| {
             flag_row(ui, "Sky", "The sky is drawn around the map.", settings, game_settings, data::SKY);
-            flag_row(ui, "Glow", "Bright things glow (bloom).", settings, game_settings, data::BLOOM);
+            flag_row(ui, "Glow", "The bright things shine around them.", settings, game_settings, data::BLOOM);
             flag_row(ui, "Dark cave", "The map is dark until the player uses Flash.", settings, game_settings, data::FLASH);
             flag_row(ui, "Echo", "The sounds have an echo.", settings, game_settings, data::REVERB);
-            flag_row(ui, "3D", "The map shows in 3D with the slider of the console.", settings, game_settings, data::STEREO);
+            flag_row(ui, "3D", "The map shows in relief on the console, with its 3D slider.", settings, game_settings, data::STEREO);
             flag_row(ui, "Idle motions", "The player moves a little while standing.", settings, game_settings, data::IDLE_MOTION);
             flag_row(ui, "Visible breath", "The breath of the player shows in the cold.", settings, game_settings, data::BREATH);
-            number_row(ui, "Lights", "The most lights on the map. The game has 4 everywhere.", settings, game_settings, data::LIGHTS);
+            number_row(ui, "Lights", "How many lights can light the map at the same time. The game uses 4 everywhere: keep 4 if you are not sure.", settings, game_settings, data::LIGHTS);
         });
         ui.add_space(12.0);
         ui.label(widget::title("Water"));
@@ -479,7 +480,7 @@ impl ZonePage {
 
     fn camera_tab(&mut self, ui: &mut egui::Ui, edit: &mut Edit, game: &Edit) {
         let maps = self.store.as_ref().map_or(0, |store| store.maps_of_area(edit.area));
-        ui.label(widget::hint(&format!("The cameras belong to the area {} of the map. {maps} map(s) use this area: a change shows on all of them.", edit.area)));
+        ui.label(widget::hint(&format!("The cameras belong to the scenery {} of the map. {maps} map(s) use this scenery: a change shows on all of them.", edit.area)));
         ui.add_space(6.0);
         // The game values are the ones of the same area (the area of the map can be changed).
         if self.game_cameras.as_ref().map(|c| c.0) != Some(edit.area) {
@@ -500,8 +501,8 @@ impl ZonePage {
         grid(ui, "zone_camera_choice", |ui| {
             let back = ui
                 .horizontal(|ui| {
-                    let (name, back) = widget::field_name(ui, "Camera of the area", edit.camera != original_used);
-                    name.on_hover_text("The camera that the maps of this area use.");
+                    let (name, back) = widget::field_name(ui, "Camera of the scenery", edit.camera != original_used);
+                    name.on_hover_text("The camera that the maps of this scenery use.");
                     back
                 })
                 .inner;
@@ -515,7 +516,7 @@ impl ZonePage {
             }
             edit.camera = used as u16;
             ui.end_row();
-            ui.label(widget::hint("Values of")).on_hover_text("An area has 16 cameras. Scripts and places of a map can ask for another one.");
+            ui.label(widget::hint("Values of")).on_hover_text("A scenery has 16 cameras. Scripts and places of a map can ask for another one.");
             menu(ui, "zone_camera_shown", &mut shown_camera);
             ui.end_row();
         });
@@ -562,7 +563,7 @@ impl ZonePage {
         let areas = self.store.as_ref().map_or(0, Store::area_count) as i64;
         let (settings, game) = (&mut edit.settings, &game.settings);
         grid(ui, "zone_advanced", |ui| {
-            number_row(ui, "Area", "The textures, the objects, the lights and the cameras.", settings, game, data::AREA);
+            number_row(ui, "Scenery", "The textures, the objects, the lights and the cameras. Several maps can share one.", settings, game, data::AREA);
             number_row(ui, "Matrix", "The blocks of ground of the map.", settings, game, data::MATRIX);
             number_row(ui, "Text file of the scripts", "", settings, game, data::SCRIPT_TEXT);
             number_row(ui, "Event file", "", settings, game, data::EVENT_FILE);

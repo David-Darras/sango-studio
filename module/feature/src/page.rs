@@ -84,9 +84,10 @@ fn value_widget(ui: &mut egui::Ui, setting: &Setting, value: &mut Value) {
             // A row of the height of the number fields: the widgets then stay on one line.
             ui.allocate_ui_with_layout(egui::vec2(380.0, 40.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 let mut parts = [(*rgb >> 16) & 0xFF, (*rgb >> 8) & 0xFF, *rgb & 0xFF];
-                let (swatch, _) = ui.allocate_exact_size(egui::vec2(28.0, 22.0), egui::Sense::hover());
-                ui.painter().rect_filled(swatch, 4.0, egui::Color32::from_rgb(parts[0] as u8, parts[1] as u8, parts[2] as u8));
-                ui.painter().rect_stroke(swatch, 4.0, egui::Stroke::new(1.0_f32, color::FIELD_BORDER));
+                let mut picked = [parts[0] as u8, parts[1] as u8, parts[2] as u8];
+                if ui.color_edit_button_srgb(&mut picked).on_hover_text("Choose the colour").changed() {
+                    parts = picked.map(u32::from);
+                }
                 for (name, part) in ["R", "G", "B"].iter().zip(parts.iter_mut()) {
                     ui.label(widget::hint(name));
                     widget::spin(ui, part, 0.0, 255.0);

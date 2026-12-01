@@ -202,6 +202,11 @@ pub fn scroll_active_into_view(ui: &egui::Ui, response: &egui::Response) {
     }
 }
 
+/// A small mark after the name of a field: a note for a beginner shows while the pointer is on it.
+pub fn help(ui: &mut egui::Ui, note: &str) -> egui::Response {
+    ui.label(egui::RichText::new("ℹ").color(color::ACCENT)).on_hover_text(note)
+}
+
 const REQUEST_SIDEBAR_FOCUS_KEY: &str = "sango_request_sidebar_focus";
 const ARROWS_CLAIMED_KEY: &str = "sango_arrows_claimed";
 

@@ -13,7 +13,7 @@ pub const MAP_CHANGES: [(i64, &str, &str); 6] = [
     (3, "Building", "For Pokémon Centers, shops and houses. A Poké Ball shape shows on the way in from outside and on the way back."),
     (4, "Building (diamond shape)", "No map of the game uses it. Like a building, with a diamond in place of the Poké Ball."),
     (5, "Gate", "No map of the game uses it. From outside and back, the screen swipes the way that the player looks."),
-    (6, "Dungeon", "No map of the game uses it. From outside, a circle closes. On the way out, the screen goes through white."),
+    (6, "Circle, then white", "No map of the game uses it. From outside, a circle closes. On the way out, the screen goes through white."),
 ];
 
 pub const BATTLE_BACKGROUNDS: [&str; 93] = [

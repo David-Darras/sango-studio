@@ -65,6 +65,8 @@ pub struct Choreography {
     error: Option<String>,
     /// The name of each file of the archive.
     names: Vec<String>,
+    /// The sounds that the choreographies of the game play, for the menu of a sound.
+    sounds: Vec<(i32, String)>,
     file: usize,
     choreography: Option<MoveChoreography>,
     /// The bytes of the file as they were loaded or saved: to know what changed.
@@ -85,7 +87,7 @@ pub struct Choreography {
 
 impl Default for Choreography {
     fn default() -> Self {
-        Choreography { reset_open: false, garc: None, root: None, error: None, names: Vec::new(), file: FILE_OF_NO_MOVE + 1, choreography: None, baseline: Vec::new(), selected: None, zoom: 6.0, status: None, new_kind: 1, pending_file: None, history: Default::default(), viewer: None, shown_step: None }
+        Choreography { reset_open: false, garc: None, root: None, error: None, names: Vec::new(), sounds: Vec::new(), file: FILE_OF_NO_MOVE + 1, choreography: None, baseline: Vec::new(), selected: None, zoom: 6.0, status: None, new_kind: 1, pending_file: None, history: Default::default(), viewer: None, shown_step: None }
     }
 }
 
@@ -144,6 +146,7 @@ impl Choreography {
             Ok(garc) => {
                 // The menu counts from 1: the name at the place n is the one of the file n + 1.
                 self.names = (1..garc.file_count()).map(|id| schema::FILE_LABELS.get(id).copied().unwrap_or("Choreography").to_string()).collect();
+                self.sounds = sounds_of(&garc, &self.names);
                 self.garc = Some(garc);
             }
             Err(message) => self.error = Some(message),
@@ -444,9 +447,20 @@ impl Choreography {
                 if let Some(kind) = kind {
                     // A value for the makers of the game: it does nothing for the user, and the file keeps it as it is.
                     for param in kind.params.iter().filter(|param| param.name != "debug") {
-                        ui.label(param.name.replace('_', " "));
+                        ui.horizontal(|ui| {
+                            ui.label(param.name.replace('_', " "));
+                            if let Some(note) = note_of(param.name) {
+                                widget::help(ui, note);
+                            }
+                        });
                         let mut value = step.value(param);
-                        let changed = param_widget(ui, &format!("choreography_param_{}_{}", place, param.name), param.kind, &mut value);
+                        let id = format!("choreography_param_{}_{}", place, param.name);
+                        let changed = match (param.name, &mut value) {
+                            ("sound_id", Value::Int(sound)) => sound_widget(ui, &id, sound, &self.sounds),
+                            (name, Value::Vec3(parts)) if name.ends_with("color") => colour_widget(ui, parts),
+                            (name, Value::Float(part)) if (name == "alpha" || name.ends_with("strength")) && (0.0..=1.0).contains(part) => ui.add(egui::Slider::new(part, 0.0..=1.0)).changed(),
+                            _ => param_widget(ui, &id, param.kind, &mut value),
+                        };
                         if changed {
                             step.set_value(param, &value);
                         }
@@ -509,6 +523,95 @@ impl Choreography {
             ui.label(widget::hint("The new step starts at the first frame of the selected step, after the other steps of that frame."));
         });
     }
+}
+
+/// The note for a beginner of a value of a step.
+fn note_of(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "who" => "The Pokémon that the step acts on: the one that uses the move (Attacker) or the one that receives it (Defender).",
+        "destination" | "toward" => "The Pokémon that the movement goes to, or looks at.",
+        "volume" | "start_volume" | "end_volume" => "How loud the sound is. A bigger number is louder.",
+        "pan" | "start_pan" | "end_pan" => "Where the sound comes from: the left or the right speaker.",
+        "pitch" | "start_pitch" | "end_pitch" => "How high the sound is: a bigger number is higher.",
+        "tempo" => "How fast the sound plays.",
+        "player" => "The sound player of the game that plays the sound.",
+        "pan_mode" => "How the left and right place of the sound is found.",
+        "mirror" => "Turns the movement over when the move goes the other way, from the opponent.",
+        "color" => "The colour. Click the square to choose it.",
+        "start_color" => "The colour at the first frame. Click the square to choose it.",
+        "end_color" => "The colour at the last frame. Click the square to choose it.",
+        "alpha" => "The opacity: 0 shows nothing, 1 shows the whole colour.",
+        "start_strength" => "How much of the colour shows at the first frame, from 0 to 1.",
+        "end_strength" => "How much of the colour shows at the last frame, from 0 to 1.",
+        "material_name" => "The name of the part of the 3D model that takes the colour.",
+        "constant_index" => "Which of the colours of this part changes (0 to 5).",
+        "model_group" => "The number of the model: the steps with the same number act on the same model.",
+        "position" => "A place in the battle: X to the side, Y up, Z to the front.",
+        "offset" => "A move from the place of now: X to the side, Y up, Z to the front.",
+        "scale" => "The size: 1 is the size of the game.",
+        "degrees" => "A turn, in degrees, around each axis.",
+        "visible" => "Shows it (on) or hides it (off).",
+        "enabled" => "Turns it on or off.",
+        _ => return None,
+    })
+}
+
+/// A colour of a step: a square that opens the colour picker, then the three numbers for an exact colour (1 is the full light, a
+/// bigger number glows).
+fn colour_widget(ui: &mut egui::Ui, parts: &mut [f32; 3]) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        let mut shown = parts.map(|part| part.clamp(0.0, 1.0));
+        if egui::color_picker::color_edit_button_rgb(ui, &mut shown).on_hover_text("Choose the colour").changed() {
+            *parts = shown;
+            changed = true;
+        }
+        for (name, part) in ["R", "G", "B"].iter().zip(parts.iter_mut()) {
+            ui.label(widget::hint(name));
+            changed |= ui.add(egui::DragValue::new(part).speed(0.01).max_decimals(3)).changed();
+        }
+    });
+    changed
+}
+
+/// A sound of a step: a list that says which choreographies play each sound, then its number for a sound that none plays.
+fn sound_widget(ui: &mut egui::Ui, id: &str, value: &mut i32, sounds: &[(i32, String)]) -> bool {
+    let before = *value;
+    ui.vertical(|ui| {
+        named_menu(ui, id, value, sounds, 360.0);
+        ui.horizontal(|ui| {
+            ui.label(widget::hint("Number"));
+            widget::spin(ui, value, 0.0, f64::from(i32::MAX));
+        });
+    });
+    *value != before
+}
+
+/// The list of the sounds that the choreographies of the game play: each one with the choreographies that play it.
+fn sounds_of(garc: &Garc, names: &[String]) -> Vec<(i32, String)> {
+    let mut found: std::collections::BTreeMap<i32, Vec<&str>> = Default::default();
+    for file in 1..garc.file_count() {
+        let Some(choreography) = garc.first_file_decompressed(file).and_then(|bytes| MoveChoreography::parse(&bytes).ok()) else { continue };
+        let name = names.get(file - 1).map_or("Choreography", String::as_str);
+        for step in &choreography.steps {
+            let Some(kind) = move_choreography::kind_of(step.kind) else { continue };
+            for param in kind.params.iter().filter(|param| param.name == "sound_id") {
+                if let Value::Int(sound) = step.value(param) {
+                    let users = found.entry(sound).or_default();
+                    if !users.contains(&name) {
+                        users.push(name);
+                    }
+                }
+            }
+        }
+    }
+    found
+        .into_iter()
+        .map(|(sound, users)| {
+            let more = if users.len() > 3 { format!(" and {} more", users.len() - 3) } else { String::new() };
+            (sound, format!("{}{more}  ·  {sound}", users.iter().take(3).copied().collect::<Vec<_>>().join(", ")))
+        })
+        .collect()
 }
 
 /// A button that moves the chosen step up or down, off when the move would put the steps out of order.
@@ -620,6 +723,17 @@ impl Module for Choreography {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    /// With the dump: the menu of the sounds says which choreographies play each sound.
+    #[test]
+    fn each_sound_says_which_choreographies_play_it() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let mut page = Choreography::default();
+        page.open(&Dump::open(&root).unwrap());
+        assert!(page.sounds.len() > 100, "{}", page.sounds.len());
+        assert!(page.sounds.iter().all(|(sound, label)| label.ends_with(&format!("·  {sound}")) && label.len() > 8), "{:?}", &page.sounds[..3]);
+        eprintln!("{} sounds, as {}", page.sounds.len(), page.sounds[page.sounds.len() / 2].1);
+    }
 
     /// With the dump: the page opens the choreography of a move, edits a parameter, saves it, reads it back and resets it.
     #[test]
