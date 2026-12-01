@@ -234,7 +234,7 @@ impl MusicPage {
                     std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
                 }
                 std::fs::write(&target, &encoded).map_err(|e| format!("{}: {e}", target.display()))?;
-                Ok(format!("{file} was replaced ({:.1} s, {} channel(s)). Restart the game to hear it.", music.seconds(), music.channels.len()))
+                Ok(format!("{file} was replaced ({:.1} s, {} channel(s)). The game plays it the next time this music starts.", music.seconds(), music.channels.len()))
             })();
             let _ = sender.send(outcome);
         });
@@ -263,7 +263,7 @@ impl MusicPage {
                 if let Some(bytes) = before {
                     self.steps.done(Replaced { index, path, bytes: Some(bytes) });
                 }
-                (true, "The music of the game is back. Restart the game.".to_string())
+                (true, "The music of the game is back. It plays the next time this music starts.".to_string())
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => (true, "The music of the game was already there.".to_string()),
             Err(error) => (false, error.to_string()),
@@ -287,7 +287,7 @@ impl MusicPage {
                     self.jingles = self.entries[index].jingle;
                     self.select(index, Some(sd));
                     let way = if step == Step::Undo { "Undone" } else { "Done again" };
-                    self.status = Some((true, format!("{way}: {}. Restart the game.", self.entries[index].file)));
+                    self.status = Some((true, format!("{way}: {}.", self.entries[index].file)));
                 }
             }
             Some(Err(message)) => self.status = Some((false, message)),

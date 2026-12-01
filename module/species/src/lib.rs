@@ -248,6 +248,19 @@ pub(crate) fn form_icon<'a>(
     species: usize,
     form: usize,
 ) -> Option<&'a egui::TextureHandle> {
+    form_icon_of(textures, icon_garc, sd, ctx, species, form, false)
+}
+
+/// [`form_icon`] for the females too: `textures` keeps the icons of one sex.
+fn form_icon_of<'a>(
+    textures: &'a mut HashMap<(usize, usize), Option<egui::TextureHandle>>,
+    icon_garc: Option<&Garc>,
+    sd: Option<&sango_core::SdCard>,
+    ctx: &egui::Context,
+    species: usize,
+    form: usize,
+    female: bool,
+) -> Option<&'a egui::TextureHandle> {
     // The key with the species `usize::MAX` marks the state of the SD card that the textures of this list come from.
     let marker = (usize::MAX, sango_species_base::icon_generation(sd) as usize);
     if !textures.contains_key(&marker) {
@@ -255,9 +268,9 @@ pub(crate) fn form_icon<'a>(
         textures.insert(marker, None);
     }
     let file = sango_species_base::mapped_icon(species, form)
-        .or_else(|| crate::icon_tab::icon_file(species, form, false))
+        .or_else(|| crate::icon_tab::icon_file(species, form, female))
         .or_else(|| sango_species_base::mapped_icon(species, 0))
-        .or_else(|| crate::icon_tab::icon_file(species, 0, false))?;
+        .or_else(|| crate::icon_tab::icon_file(species, 0, female))?;
     textures
         .entry((species, form))
         .or_insert_with(|| {
@@ -265,9 +278,32 @@ pub(crate) fn form_icon<'a>(
             let bytes = on_card.or_else(|| icon_garc?.first_file(file).map(|b| b.to_vec()))?;
             let rgba = sango_core::clim::decode_sized(&bytes, 40, 30).ok()?;
             let pixels = egui::ColorImage::from_rgba_unmultiplied([40, 30], &rgba);
-            Some(sango_ui::textures::load(ctx, format!("form_icon_{species}_{form}"), pixels, icon_filter(&rgba)))
+            Some(sango_ui::textures::load(ctx, format!("form_icon_{species}_{form}_{female}"), pixels, icon_filter(&rgba)))
         })
         .as_ref()
+}
+
+/// The icons of the species with their form and their sex, for the pages that show Pokémon.
+#[derive(Default)]
+pub struct FormIcons {
+    garc: Option<Garc>,
+    males: HashMap<(usize, usize), Option<egui::TextureHandle>>,
+    females: HashMap<(usize, usize), Option<egui::TextureHandle>>,
+}
+
+impl FormIcons {
+    /// Opens the archive of the icons of a dump.
+    pub fn open(&mut self, dump: &sango_core::Dump) {
+        self.garc = Garc::open(&dump.archive(icons::ICON_ARCHIVE)).ok();
+        self.males.clear();
+        self.females.clear();
+    }
+
+    /// The icon (40 by 30 pixels) of a Pokémon: the one of its form, and of the females when the species has one.
+    pub fn get(&mut self, ctx: &egui::Context, sd: Option<&sango_core::SdCard>, species: usize, form: usize, female: bool) -> Option<&egui::TextureHandle> {
+        let textures = if female { &mut self.females } else { &mut self.males };
+        form_icon_of(textures, self.garc.as_ref(), sd, ctx, species, form, female)
+    }
 }
 
 /// The state of the window of the button "+ New species".

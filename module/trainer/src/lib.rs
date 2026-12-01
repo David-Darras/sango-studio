@@ -66,6 +66,8 @@ struct Open {
     /// The start of the battle and what each Pokémon has more than the files of the game.
     extras: BattleExtras,
     class: TrainerClass,
+    /// The number of the class that `class` and `class_names` are of: another class of the trainer reads them again.
+    class_of: usize,
     /// The name of the trainer and the name of its class in each language.
     names: Vec<String>,
     class_names: Vec<String>,
@@ -152,7 +154,7 @@ impl Default for Trainer {
 
 impl Clone for Open {
     fn clone(&self) -> Open {
-        Open { id: self.id, trainer: self.trainer, team: self.team.clone(), extras: self.extras.clone(), class: self.class, names: self.names.clone(), class_names: self.class_names.clone(), messages: self.messages.clone() }
+        Open { id: self.id, trainer: self.trainer, team: self.team.clone(), extras: self.extras.clone(), class: self.class, class_of: self.class_of, names: self.names.clone(), class_names: self.class_names.clone(), messages: self.messages.clone() }
     }
 }
 
@@ -267,6 +269,24 @@ impl Trainer {
         self.rows_dirty = false;
     }
 
+    /// After another class for the open trainer: the page shows the data and the names of this class. They are not changes.
+    fn follow_class(&mut self, sd: Option<&SdCard>) {
+        let (Some(open), Some(saved), Some(store)) = (self.open.as_mut(), self.saved.as_mut(), self.store.as_mut()) else { return };
+        let number = open.trainer.class as usize;
+        if open.class_of != number {
+            let Ok(class) = store.class(sd, number) else { return };
+            open.class = class;
+            open.class_names = (0..LANGUAGES.len()).map(|language| store.line(sd, language, data::CLASS_NAMES, number)).collect();
+            open.class_of = number;
+        }
+        if saved.class_of != number {
+            let Ok(class) = store.class(sd, number) else { return };
+            saved.class = class;
+            saved.class_names = (0..LANGUAGES.len()).map(|language| store.line(sd, language, data::CLASS_NAMES, number)).collect();
+            saved.class_of = number;
+        }
+    }
+
     /// Reads the trainer that the user chose: its data, its team, its class and its names.
     fn load(&mut self, sd: Option<&SdCard>) {
         let id = self.trainer;
@@ -285,13 +305,13 @@ impl Trainer {
                     .into_iter()
                     .map(|(kind, line)| Message { kind, line, texts: (0..LANGUAGES.len()).map(|language| store.line(sd, language, data::MESSAGE_TEXT, line)).collect() })
                     .collect();
-                let open = Open { id, trainer, team, extras, class, names, class_names, messages };
+                let open = Open { id, trainer, team, extras, class, class_of: trainer.class as usize, names, class_names, messages };
                 // The same trainer as the game has it.
                 self.game = store.trainer(None, id).ok().map(|(trainer, team)| {
                     let names = (0..LANGUAGES.len()).map(|language| store.game_line(language, data::TRAINER_NAMES, id)).collect();
                     let extras = store.extras(None, id, team.pokemon.len());
                     let messages = open.messages.iter().map(|m| Message { texts: (0..LANGUAGES.len()).map(|language| store.game_line(language, data::MESSAGE_TEXT, m.line)).collect(), ..m.clone() }).collect();
-                    Open { id, trainer, team, extras, class: open.class, names, class_names: open.class_names.clone(), messages }
+                    Open { id, trainer, team, extras, class: open.class, class_of: open.class_of, names, class_names: open.class_names.clone(), messages }
                 });
                 self.game_class = None;
                 self.saved = Some(open.clone());
@@ -400,7 +420,7 @@ impl Trainer {
                 if open.names[language] != saved.names[language] {
                     store.set_line(sd, language, data::TRAINER_NAMES, open.id, &open.names[language])?;
                 }
-                if open.class_names[language] != saved.class_names[language] && open.trainer.class == saved.trainer.class {
+                if open.class_names[language] != saved.class_names[language] {
                     store.set_line(sd, language, data::CLASS_NAMES, open.trainer.class as usize, &open.class_names[language])?;
                 }
             }
@@ -990,6 +1010,7 @@ impl Module for Trainer {
                 });
             });
         }
+        self.follow_class(session.sd.as_ref());
         // Ctrl+Z and Ctrl+Y on the open trainer.
         if let Some(open) = self.open.as_mut() {
             self.history.track(ui, open.id as u64, open);
@@ -1020,6 +1041,38 @@ mod test {
         assert_eq!((open.id, open.trainer.class, open.team.pokemon.len()), (1, 127, 1));
         assert_eq!(open.team.pokemon[0].species, 252);
         assert!(!page.dirty());
+    }
+
+    /// With the dump: another class for the open trainer shows the data and the name of this class, and only the trainer changed.
+    #[test]
+    fn another_class_shows_its_own_data() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let mut session = Session { dump: Some(sango_core::Dump::open(&root).unwrap()), focus_page: true, ..Session::default() };
+        let mut page = Trainer::default();
+        let ctx = egui::Context::default();
+        let frames = |page: &mut Trainer, session: &mut Session| {
+            for _ in 0..2 {
+                let _ = ctx.run(Default::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| page.ui(ui, session));
+                });
+            }
+        };
+        frames(&mut page, &mut session);
+        let first = page.open.as_ref().unwrap().class_names[2].clone();
+        // A class with another name than the one of the first trainer.
+        let other = (2..data::CLASS_COUNT).find(|&class| page.store.as_mut().unwrap().game_line(2, data::CLASS_NAMES, class) != first).unwrap();
+        page.open.as_mut().unwrap().trainer.class = other as _;
+        frames(&mut page, &mut session);
+        let expected = page.store.as_mut().unwrap().class(None, other).unwrap();
+        let open = page.open.as_ref().unwrap();
+        assert_eq!(open.class_of, other);
+        assert!(open.class == expected && open.class_names[2] != first, "{} {first}", open.class_names[2]);
+        let saved = page.saved.as_ref().unwrap();
+        assert!(saved.class == open.class && saved.class_names == open.class_names, "the class itself did not change");
+        assert!(page.dirty(), "the trainer changed");
+        page.open.as_mut().unwrap().trainer.class = 127;
+        frames(&mut page, &mut session);
+        assert!(!page.dirty(), "the first class is back");
     }
 
     /// With the dump: every value of every class of the game is in a list of names (no raw number is left for the user).

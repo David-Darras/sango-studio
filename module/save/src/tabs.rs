@@ -17,8 +17,8 @@ const FACINGS: [&str; 4] = ["Up", "Down", "Left", "Right"];
 /// The species that the button "+ New Pokémon" gives: the user then chooses another one.
 const FIRST_SPECIES: u16 = 25;
 /// The tabs of the party and of the boxes.
-const PARTY_TAB: usize = 1;
-const BOX_TAB: usize = 2;
+const PARTY_TAB: usize = 0;
+const BOX_TAB: usize = 1;
 
 /// The name of a line, blue with ↺ when the value is not the one of the file. Gives true at the click on ↺.
 fn name(ui: &mut egui::Ui, text: &str, changed: bool) -> bool {
@@ -46,7 +46,8 @@ impl SavePage {
         if pokemon.is_empty() {
             return Cell { icon: None, text: String::new(), changed };
         }
-        let icon = self.icons.get(ctx, usize::from(pokemon.species())).cloned();
+        let sd = self.data.as_ref().and_then(|data| data.sd());
+        let icon = self.icons.get(ctx, sd, usize::from(pokemon.species()), usize::from(pokemon.form()), pokemon.gender() == 1).cloned();
         let mut text = if pokemon.is_egg() { "Egg".to_string() } else { pokemon.nickname() };
         // A name can be made of spaces only: the grid then shows the species.
         if text.chars().all(|c| c.is_whitespace() || c.is_control()) {
@@ -412,6 +413,13 @@ impl SavePage {
                     self.status = Some((false, "This pocket is full.".to_string()));
                 }
                 data::set_pocket(work, self.pocket, &entries);
+            }
+            ui.add_space(16.0);
+            if widget::button(ui, "Remove all items") {
+                for at in 0..POCKETS.len() {
+                    data::set_pocket(work, at, &[]);
+                }
+                self.status = Some((true, "The Bag is empty. Undo gives the items back; Save writes the change.".to_string()));
             }
         });
         ui.add_space(4.0);

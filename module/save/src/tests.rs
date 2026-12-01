@@ -89,6 +89,7 @@ fn the_keys_reach_the_tabs_and_the_places() {
     window.focus(widget::tab_id("save", 0));
     window.key(egui::Key::ArrowRight);
     assert_eq!(window.page.tab, 1, "the arrows open the tabs");
+    window.key(egui::Key::ArrowLeft);
     window.focus(controls::grid_id("party"));
     window.key(egui::Key::ArrowRight);
     window.key(egui::Key::ArrowRight);
@@ -104,8 +105,8 @@ fn the_keys_reach_the_tabs_and_the_places() {
     window.frame(sango_ui::history::test_keys(egui::Key::Z));
     assert_eq!(data::party_count(window.save()), 0, "undone");
     // In a box, down goes one row.
-    window.page.tab = 2;
-    window.focus(widget::tab_id("save", 2));
+    window.page.tab = 1;
+    window.focus(widget::tab_id("save", 1));
     window.focus(controls::grid_id("box"));
     window.key(egui::Key::ArrowDown);
     window.key(egui::Key::ArrowRight);
@@ -165,6 +166,19 @@ fn the_new_names_of_the_game_show_in_the_menus() {
     assert_eq!(window.page.items.lock().unwrap().rows[2].name, "Ultra Ball");
     assert_eq!(window.page.lists.abilities[0], "Smell");
     let _ = std::fs::remove_dir_all(folder);
+}
+
+/// The grids show the icon of the form of a Pokémon: Deoxys has another icon in each form.
+#[test]
+fn the_icon_of_a_pokemon_follows_its_form() {
+    let Some(dump) = dump() else { return };
+    let mut icons = sango_species::FormIcons::default();
+    icons.open(&dump);
+    let ctx = egui::Context::default();
+    let plain = icons.get(&ctx, None, 386, 0, false).expect("Deoxys has an icon").id();
+    let attack = icons.get(&ctx, None, 386, 1, false).expect("its Attack Forme too").id();
+    assert_ne!(plain, attack);
+    assert!(icons.get(&ctx, None, 25, 0, false).is_some() && icons.get(&ctx, None, 3, 0, true).is_some());
 }
 
 #[test]

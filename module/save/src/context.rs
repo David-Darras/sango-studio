@@ -73,6 +73,11 @@ impl GameData {
         })
     }
 
+    /// The files of the SD card that the page reads first.
+    pub fn sd(&self) -> Option<&SdCard> {
+        self.sd.as_ref()
+    }
+
     fn card(&self, path: &str) -> Option<Vec<u8>> {
         self.sd.as_ref().and_then(|sd| sd.read(path))
     }

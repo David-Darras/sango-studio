@@ -6,7 +6,7 @@ use crate::format::{self, Save};
 use crate::pokemon::Pokemon;
 use crate::{data, live};
 use sango_core::{Dump, SdCard};
-use sango_species::SpeciesIcons;
+use sango_species::FormIcons;
 use sango_ui::history::History;
 use sango_ui::item_menu::ItemList;
 use sango_ui::theme::color;
@@ -15,13 +15,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-pub const TABS: [&str; 5] = ["Trainer", "Party", "Boxes", "Bag", "Map"];
+pub const TABS: [&str; 5] = ["Party", "Boxes", "Bag", "Trainer", "Map"];
 /// The blocks that each tab changes, to mark the tabs that have changes.
 const TAB_BLOCKS: [&[usize]; 5] = [
-    &[format::TRAINER, format::MISC, format::PLAY_TIME, format::OPTIONS],
     &[format::PARTY],
     &[format::BOXES, format::BOX_NAMES],
     &[format::ITEMS],
+    &[format::TRAINER, format::MISC, format::PLAY_TIME, format::OPTIONS],
     &[format::POSITION],
 ];
 
@@ -46,7 +46,7 @@ pub struct SavePage {
     outdated: bool,
     pub(crate) data: Option<GameData>,
     pub(crate) lists: Lists,
-    pub(crate) icons: SpeciesIcons,
+    pub(crate) icons: FormIcons,
     pub(crate) items: Arc<Mutex<ItemList>>,
     error: Option<String>,
     pub(crate) status: Option<(bool, String)>,
@@ -347,10 +347,10 @@ impl SavePage {
         self.tab = tab;
         ui.add_space(6.0);
         egui::ScrollArea::both().id_salt(("save_scroll", tab)).auto_shrink([false, false]).show(ui, |ui| match tab {
-            0 => self.trainer_tab(ui, &loaded, &mut work),
-            1 => self.party_tab(ui, &loaded, &mut work),
-            2 => self.boxes_tab(ui, &loaded, &mut work),
-            3 => self.bag_tab(ui, &mut work),
+            0 => self.party_tab(ui, &loaded, &mut work),
+            1 => self.boxes_tab(ui, &loaded, &mut work),
+            2 => self.bag_tab(ui, &mut work),
+            3 => self.trainer_tab(ui, &loaded, &mut work),
             _ => self.map_tab(ui, &loaded, &mut work),
         });
         let mut changes = overrides(&loaded, &work);

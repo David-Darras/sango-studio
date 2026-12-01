@@ -442,7 +442,8 @@ impl Choreography {
                 step.condition = condition as u16;
                 ui.end_row();
                 if let Some(kind) = kind {
-                    for param in kind.params {
+                    // A value for the makers of the game: it does nothing for the user, and the file keeps it as it is.
+                    for param in kind.params.iter().filter(|param| param.name != "debug") {
                         ui.label(param.name.replace('_', " "));
                         let mut value = step.value(param);
                         let changed = param_widget(ui, &format!("choreography_param_{}_{}", place, param.name), param.kind, &mut value);

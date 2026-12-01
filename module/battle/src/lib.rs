@@ -512,6 +512,7 @@ impl Module for BattlePage {
             if open.pictures.is_empty() {
                 ui.label(widget::hint("This part has no picture that can be read."));
             }
+            let export_all = !open.pictures.is_empty() && ui.button("Export all").on_hover_text("Writes every picture of this part in a folder of your computer.").clicked();
             let mut export: Option<usize> = None;
             let mut replace: Option<usize> = None;
             let count = open.pictures.len();
@@ -537,10 +538,10 @@ impl Module for BattlePage {
                             ui.label(egui::RichText::new(&p.name).strong());
                             ui.label(widget::hint(&format!("{} × {} pixels", p.width, p.height)));
                             ui.horizontal(|ui| {
-                                if ui.button("Save PNG").clicked() {
+                                if ui.button("Export").on_hover_text("Writes the picture in a PNG file of your computer.").clicked() {
                                     export = Some(i);
                                 }
-                                if ui.button("Replace with a PNG").clicked() {
+                                if ui.button("Import").on_hover_text("Replaces the picture by a PNG file with the same size.").clicked() {
                                     replace = Some(i);
                                 }
                             });
@@ -550,7 +551,8 @@ impl Module for BattlePage {
                 if selected && scroll_picture {
                     ui.scroll_to_rect(row.response.rect, None);
                 }
-                if ui.interact(row.response.rect, egui::Id::new(("battle_picture", i)), egui::Sense::click()).clicked() {
+                // A click on the card chooses it. The card takes no click of its own: that would take the clicks of its buttons.
+                if ui.rect_contains_pointer(row.response.rect) && ui.input(|input| input.pointer.primary_clicked()) {
                     open.selected_picture = i;
                 }
             }
@@ -560,6 +562,18 @@ impl Module for BattlePage {
                 if let Some(to) = focus::stepped(open.selected_picture, focus::steps(ui, false), count) {
                     open.selected_picture = to;
                     open.scroll_picture = true;
+                }
+            }
+            if export_all {
+                if let Some(folder) = rfd::FileDialog::new().set_title("Export all the pictures").pick_folder() {
+                    let written = open.pictures.iter().try_for_each(|p| {
+                        let img = image::RgbaImage::from_raw(p.width as u32, p.height as u32, p.rgba.clone()).ok_or("Bad picture.".to_string())?;
+                        img.save(folder.join(format!("{}.png", p.name))).map_err(|e| e.to_string())
+                    });
+                    self.status = Some(match written {
+                        Ok(()) => (true, format!("{} picture(s) written in {}.", open.pictures.len(), folder.display())),
+                        Err(e) => (false, e),
+                    });
                 }
             }
             if let Some(i) = export {

@@ -203,11 +203,10 @@ impl SdCard {
             let bytes = found.iter().map(|file| std::fs::metadata(folder.join(file.trim_start_matches('/'))).map_or(0, |m| m.len())).sum();
             (found.len(), bytes)
         };
-        // The maps are the work of the user on the 3D Maps page: starting from zero does not remove them.
-        let (all, models, maps) = (count(&self.root), count(&self.models_folder()), count(&self.overworld_folder()));
+        let (all, models) = (count(&self.root), count(&self.models_folder()));
         Erased {
             computer: if self.is_split() { count(&self.local) } else { (0, 0) },
-            card: (all.0 - models.0 - maps.0, all.1 - models.1 - maps.1),
+            card: (all.0 - models.0, all.1 - models.1),
             models,
         }
     }
@@ -217,9 +216,9 @@ impl SdCard {
         self.bgm_folder().join("sango_sound.bcsar")
     }
 
-    /// Starts from zero: removes all the files of the studio on the computer and on the SD card, and the 3D models that the studio wrote on the
-    /// SD card. The folders themselves stay. The settings of the program, the dump of the game and the other files of the plugin (the maps,
-    /// the names) are not touched.
+    /// Starts from zero: removes all the files of the studio on the computer and on the SD card, with the maps and the 3D models that the
+    /// studio wrote on the SD card. The folders themselves stay. The settings of the program, the dump of the game and the files of the
+    /// plugin that are not in the folder of the studio (the names, the events) are not touched.
     pub fn erase_everything(&self) -> Result<Erased, String> {
         let done = self.count_everything();
         let counter = self.reload_state().0;
@@ -231,9 +230,6 @@ impl SdCard {
             let Ok(entries) = std::fs::read_dir(&folder) else { continue };
             for entry in entries.flatten() {
                 let path = entry.path();
-                if entry.file_name() == OVERWORLD_FOLDER && folder == self.root {
-                    continue;
-                }
                 let result = if entry.file_type().is_ok_and(|kind| kind.is_dir()) { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
                 result.map_err(|e| format!("{}: {e}", path.display()))?;
             }
@@ -728,15 +724,18 @@ mod test {
         let sd = SdCard::open_with(&card.to_string_lossy(), Some(work.clone())).unwrap();
         sd.write("species/table.bin", b"table").unwrap();
         sd.write("species/registry.json", b"{}").unwrap();
+        fs::create_dir_all(sd.overworld_folder().join("land")).unwrap();
+        fs::write(sd.overworld_folder().join("land/0.bin"), b"land").unwrap();
         fs::create_dir_all(card.join("sango-studio/species/model")).unwrap();
         fs::write(card.join("sango-studio/species/model/0.raw"), b"models").unwrap();
         fs::create_dir_all(card.join("sango/maker")).unwrap();
         fs::write(card.join("sango/maker/names.bin"), b"names").unwrap();
         let before = erase_count();
         let counted = sd.count_everything();
-        assert_eq!((counted.computer.0, counted.card.0, counted.models.0), (2, 1, 1));
+        assert_eq!((counted.computer.0, counted.card.0, counted.models.0), (2, 2, 1));
         assert_eq!(sd.erase_everything().unwrap(), counted);
         assert!(sd.files_in("species").is_empty() && !card.join("sango-studio/species/model").exists());
+        assert!(!sd.overworld_folder().join("land/0.bin").exists(), "the maps go too");
         assert!(card.join("sango/maker/names.bin").exists(), "the other files of the plugin stay");
         assert!(sd.root().is_dir() && work.is_dir(), "the folders stay");
         assert!(erase_count() > before, "the counter moved (another test may erase at the same time)");
@@ -758,7 +757,7 @@ mod test {
     }
 
     #[test]
-    fn the_maps_of_the_older_editor_come_into_the_overworld_folder_and_stay_on_the_card() {
+    fn the_maps_of_the_older_editor_come_into_the_overworld_folder_and_stay_on_the_card_only() {
         let card = folder("maps").join("sdmc");
         fs::create_dir_all(card.join("sango/land")).unwrap();
         fs::write(card.join("sango/land/0.bin"), b"land").unwrap();
@@ -769,9 +768,8 @@ mod test {
         assert_eq!(fs::read(sd.overworld_folder().join("land/0.bin")).unwrap(), b"land");
         assert_eq!(fs::read(sd.overworld_folder().join("model/index.bin")).unwrap(), b"models");
         assert!(!card.join("sango/land").exists() && !work.join("overworld").exists(), "the maps are not copied to the computer");
-        // Starting from zero keeps them.
-        sd.write("species/table.bin", b"table").unwrap();
+        // Starting from zero removes them.
         sd.erase_everything().unwrap();
-        assert!(sd.overworld_folder().join("land/0.bin").is_file());
+        assert!(!sd.overworld_folder().join("land/0.bin").exists());
     }
 }

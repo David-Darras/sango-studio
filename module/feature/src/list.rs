@@ -327,7 +327,7 @@ mod test {
         let source = std::fs::read_to_string(std::path::Path::new(&plugin).join("lib/src/core/studio_features.cc")).unwrap();
         let keys_after = |mark: &str| source.split(mark).skip(1).filter_map(|part| part.split('"').next()).map(str::to_string).collect::<Vec<_>>();
         let mut theirs = keys_after("SANGO_FEATURE(\"");
-        theirs.extend(keys_after("ApplyCheatCode(ini, \""));
+        theirs.extend(keys_after("ApplyCheatCode(line(\""));
         let mut ours: Vec<String> = SETTINGS.iter().map(|setting| setting.key.to_string()).collect();
         theirs.sort_unstable();
         ours.sort_unstable();

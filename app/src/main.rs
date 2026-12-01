@@ -8,7 +8,7 @@ use sango_ui::{widget, Module, Session};
 const SIDE_BAR_WIDTH: f32 = 210.0;
 
 /// The sections of the side bar: the place of their first page in [`App::pages`], and their title.
-const SECTIONS: [(usize, &str); 5] = [(1, "Pokémon"), (8, "Battle"), (13, "World"), (19, "Look and sound"), (23, "Tools")];
+const SECTIONS: [(usize, &str); 5] = [(2, "Pokémon"), (9, "Battle"), (14, "World"), (20, "Look and sound"), (24, "Tools")];
 
 struct App {
     modules: Vec<Box<dyn Module>>,
@@ -48,6 +48,8 @@ impl App {
     fn pages() -> Vec<Box<dyn Module>> {
         vec![
             Box::new(sango_home::Home::default()),
+            // The save of the player is used all the time: it is under Home.
+            Box::new(sango_save::SavePage::default()),
             // Pokémon.
             Box::new(sango_species::Species::default()),
             Box::new(sango_type::Type::default()),
@@ -77,7 +79,6 @@ impl App {
             // Tools.
             Box::new(sango_packs::Packs::default()),
             Box::new(sango_feature::FeaturePage::default()),
-            Box::new(sango_save::SavePage::default()),
             Box::new(sango_archive::Archive::default()),
         ]
     }
