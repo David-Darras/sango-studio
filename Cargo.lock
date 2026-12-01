@@ -2760,6 +2760,7 @@ dependencies = [
  "image",
  "rfd",
  "sango-core",
+ "sango-stage",
  "sango-ui",
 ]
 

@@ -127,6 +127,22 @@ pub struct Place {
     pub look: Look,
 }
 
+/// A piece of a place from the bytes of its file (not compressed): a bundle (the model, then the animations of the bones, of the
+/// materials and of the visibility), or a model.
+pub fn place_from_bytes(bytes: Vec<u8>) -> Option<Place> {
+    let parts = if bytes.starts_with(b"BCH") { vec![bytes] } else { bundle_parts(bytes).ok()? };
+    let mut model = parse_model(parts.first()?).ok()?;
+    for material in &mut model.materials {
+        simplify(material);
+    }
+    let textures = by_name(parse_textures(parts.first()?).unwrap_or_default());
+    let mut look = Look::default();
+    for part in parts.iter().skip(2).take(2) {
+        let _ = look.add(part);
+    }
+    Some(Place { model, textures, look })
+}
+
 /// The parts of a file of an archive: it is compressed or not, and it is a bundle.
 fn parts(garc: &Garc, file: usize) -> Result<Vec<Vec<u8>>, String> {
     let bytes = garc.first_file_decompressed(file).ok_or_else(|| format!("The file {file} is missing."))?;
@@ -438,18 +454,7 @@ impl Library {
                 Some(bytes) => bytes,
                 None => self.archive(BACKGROUNDS)?.first_file_decompressed(number)?,
             };
-            // A bundle (the model, then the animations of the bones, of the materials and of the visibility), or a model.
-            let parts = if bytes.starts_with(b"BCH") { vec![bytes] } else { bundle_parts(bytes).ok()? };
-            let mut model = parse_model(parts.first()?).ok()?;
-            for material in &mut model.materials {
-                simplify(material);
-            }
-            let textures = by_name(parse_textures(parts.first()?).unwrap_or_default());
-            let mut look = Look::default();
-            for part in parts.iter().skip(2).take(2) {
-                let _ = look.add(part);
-            }
-            Some(Rc::new(Place { model, textures, look }))
+            Some(Rc::new(place_from_bytes(bytes)?))
         })();
         self.places.insert(number, loaded.clone());
         loaded

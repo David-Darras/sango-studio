@@ -10,9 +10,9 @@ mod scene;
 mod sim;
 mod viewer;
 
-pub use assets::{Choice, Library};
+pub use assets::{place_from_bytes, Choice, Library, Place};
 pub use raster::Canvas;
-pub use scene::{picture, Surroundings, PLACES};
+pub use scene::{picture, piece_kind, piece_picture, piece_start, PieceKind, Surroundings, PLACES};
 pub use sim::{Run, Setup, State, ATTACKER, TARGET};
 pub use viewer::StageViewer;
 

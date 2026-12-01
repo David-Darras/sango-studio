@@ -6,6 +6,7 @@ description = "The Battle page of Sango Studio: the backgrounds and the plates o
 
 [dependencies]
 sango-core.workspace = true
+sango-stage.workspace = true
 sango-ui.workspace = true
 rfd.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }

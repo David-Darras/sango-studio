@@ -183,6 +183,85 @@ fn piece(place: &Place, frame: i32) -> Model {
     model
 }
 
+/// What a file of the places is in a battle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PieceKind {
+    /// The ground that the two Pokémon stand on.
+    Ground,
+    /// The plate under a Pokémon.
+    Plate,
+    /// The far side, behind the ground: the horizon or the walls.
+    Far,
+}
+
+/// What the file `number` of the archive of the places is, when it is a piece of a place of a battle: a plate, a far side or a ground.
+pub fn piece_kind(number: usize) -> Option<PieceKind> {
+    match number {
+        114..=151 => Some(PieceKind::Plate),
+        35..=113 if PLACES.iter().any(|place| place.far == number) => Some(PieceKind::Far),
+        35..=113 => Some(PieceKind::Ground),
+        _ => None,
+    }
+}
+
+/// The point of view that the page starts with for a kind of piece: the turn, the lift (both in radians) and the zoom.
+pub fn piece_start(kind: PieceKind) -> (f32, f32, f32) {
+    match kind {
+        PieceKind::Plate => (0.6, 0.55, 1.0),
+        _ => (0.0, 0.12, 1.0),
+    }
+}
+
+/// The point of view of a piece: turned by `yaw` around the middle, lifted by `pitch`, nearer when `zoom` is more than 1. A ground and a
+/// far side are seen from the point of view of a battle at rest. A plate is seen from outside, whole.
+fn piece_view(place: &Place, kind: PieceKind, yaw: f32, pitch: f32, zoom: f32) -> View {
+    let (target, distance, base_yaw, base_pitch, angle) = match kind {
+        PieceKind::Plate => {
+            let (centre, radius) = sango_core::render::bounds(&place.model);
+            (centre, radius.max(1.0) * 2.6, 0.0, 0.0, 30.0)
+        }
+        _ => {
+            let camera = crate::sim::default_camera(1, 1);
+            let offset = math::sub(camera.position, camera.target);
+            let length = math::length(offset).max(1.0);
+            (camera.target, length, offset[0].atan2(offset[2]), (offset[1] / length).clamp(-1.0, 1.0).asin(), camera.angle)
+        }
+    };
+    let (turn, lift) = match kind {
+        PieceKind::Plate => (yaw, pitch),
+        // The page's own start (turn 0, lift 0.12) is the camera of the battle.
+        _ => (base_yaw + yaw, (base_pitch + pitch - 0.12).clamp(-1.4, 1.4)),
+    };
+    let distance = distance / zoom.clamp(0.1, 10.0);
+    let lift = lift.clamp(-1.4, 1.4);
+    let eye = math::add(target, [distance * lift.cos() * turn.sin(), distance * lift.sin(), distance * lift.cos() * turn.cos()]);
+    let forward = math::normalized(math::sub(target, eye));
+    let mut right = math::normalized(math::cross(forward, [0.0, 1.0, 0.0]));
+    if right == [0.0; 3] {
+        right = [1.0, 0.0, 0.0];
+    }
+    let up = math::cross(right, forward);
+    View { eye, right, up, forward, focal: 0.5 / (angle.to_radians() / 2.0).tan(), near: CAMERA_NEAR }
+}
+
+/// The picture of one piece of a place (RGBA, `width` × `height` pixels), drawn like the choreographies draw the place of a battle: the
+/// same view, the same light, the same animation of the materials at `frame`.
+pub fn piece_picture(place: &Place, kind: PieceKind, yaw: f32, pitch: f32, zoom: f32, frame: i32, width: usize, height: usize) -> Vec<u8> {
+    let mut canvas = Canvas::new(width, height);
+    let view = piece_view(place, kind, yaw, pitch, zoom);
+    let model = piece(place, frame);
+    match kind {
+        PieceKind::Plate => canvas.gradient([226.0, 230.0, 238.0], [246.0, 248.0, 252.0]),
+        _ => canvas.gradient(SKY[0], SKY[1]),
+    }
+    let matrix = match kind {
+        PieceKind::Ground => math::matrix([0.0, GROUND, 0.0], [0.0; 3], [1.0; 3]),
+        _ => Affine::IDENTITY,
+    };
+    draw(&mut canvas, &view, &[Item { model: &model, textures: &place.textures, matrix, shade: Shade::Place }]);
+    canvas.rgba()
+}
+
 /// The picture of the stage of a run, `width` × `height` pixels.
 pub fn picture(run: &Run, library: &mut Library, sd: Option<&SdCard>, surroundings: &Surroundings, width: usize, height: usize) -> Canvas {
     let mut canvas = Canvas::new(width, height);

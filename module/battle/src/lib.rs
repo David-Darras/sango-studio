@@ -95,6 +95,8 @@ struct Open {
     parts: Vec<(usize, usize)>,
     part: usize,
     camera: Camera,
+    /// The piece of the place that the viewer of the choreographies draws, made from the bytes of the file.
+    place: Option<sango_stage::Place>,
     /// The picture of the model that is shown, and what it was made for.
     view: Option<(egui::TextureHandle, (usize, usize, u32, u32))>,
     pictures: Vec<Picture>,
@@ -141,6 +143,17 @@ fn sd_path(id: usize) -> String {
 /// places have none).
 fn front_view() -> Camera {
     Camera { yaw: 0.0, pitch: 0.12, zoom: 1.0, outline: false, inside: true }
+}
+
+/// The point of view that a file starts with: a plate is seen from outside, from above; the other files from inside the place.
+fn start_view(id: usize) -> Camera {
+    match sango_stage::piece_kind(id) {
+        Some(kind) => {
+            let (yaw, pitch, zoom) = sango_stage::piece_start(kind);
+            Camera { yaw, pitch, zoom, outline: false, inside: false }
+        }
+        None => front_view(),
+    }
 }
 
 /// Turns a picture upside down. The pictures of the models are stored from the bottom row: the decoder gives them in that order, and the
@@ -213,7 +226,8 @@ impl BattlePage {
                 compressed,
                 parts,
                 part: 0,
-                camera: front_view(),
+                camera: start_view(id),
+                place: None,
                 view: None,
                 pictures: Vec::new(),
                 pictures_for: None,
@@ -249,6 +263,7 @@ impl Open {
                 self.retired.push(p.texture);
             }
             self.pictures_for = Some(self.part);
+            self.place = None;
             self.view = None;
             self.error = None;
             match sango_core::model::parse_textures(self.part_bytes()) {
@@ -266,6 +281,21 @@ impl Open {
         let key = (self.id, self.part, self.camera.yaw.to_bits(), self.camera.pitch.to_bits() ^ self.camera.zoom.to_bits().rotate_left(7));
         let stamp = (key.0, key.1, key.2, key.3);
         if self.view.as_ref().map(|(_, s)| *s) != Some(stamp) {
+            // A ground, a plate or a far side is drawn like the choreographies draw it.
+            let kind = sango_stage::piece_kind(self.id).filter(|_| self.part == 0 && self.parts.len() > 0);
+            if let (Some(_), true) = (kind, self.place.is_none()) {
+                self.place = sango_stage::place_from_bytes(self.raw.clone());
+            }
+            if let (Some(kind), Some(place)) = (kind, &self.place) {
+                let pixels = sango_stage::piece_picture(place, kind, self.camera.yaw, self.camera.pitch, self.camera.zoom, 0, VIEW.0, VIEW.1);
+                let image = egui::ColorImage::from_rgba_unmultiplied([VIEW.0, VIEW.1], &pixels);
+                let handle = ctx.load_texture("battle/view", image, egui::TextureOptions::LINEAR);
+                if let Some((old, _)) = self.view.take() {
+                    self.retired.push(old);
+                }
+                self.view = Some((handle, stamp));
+                return;
+            }
             let bytes = self.part_bytes().to_vec();
             match sango_core::model::parse_model(&bytes) {
                 Ok(model) if !model.meshes.is_empty() => {
@@ -516,7 +546,7 @@ impl Module for BattlePage {
                     ui.label("Zoom");
                     ui.add(egui::Slider::new(&mut open.camera.zoom, 0.5..=4.0).show_value(false));
                     if ui.button("Front view").clicked() {
-                        open.camera = front_view();
+                        open.camera = start_view(open.id);
                     }
                 });
             });
@@ -692,13 +722,22 @@ mod preview {
         let (Ok(path), Ok(out)) = (std::env::var("SANGO_DUMP"), std::env::var("BATTLE_PREVIEW")) else { return };
         let dump = Dump::open(&path).unwrap();
         let garc = Garc::open(&dump.archive(ARCHIVE)).unwrap();
-        for id in [35, 60, 94, 113] {
+        // BATTLE_IDS: the files to draw, for example "115,134".
+        let ids: Vec<usize> = std::env::var("BATTLE_IDS").ok().map(|list| list.split(',').filter_map(|n| n.parse().ok()).collect()).unwrap_or_else(|| vec![35, 60, 94, 113]);
+        for id in ids {
             let (raw, _) = unpack(garc.file(id, 0).unwrap()).unwrap();
             let (_, parts) = parts_of(&raw);
             let (a, b) = parts[0];
             let part = &raw[a..b];
             let model = sango_core::model::parse_model(part).unwrap();
             let textures: HashMap<String, sango_core::model::Texture> = sango_core::model::parse_textures(part).unwrap().into_iter().map(|t| (t.name.clone(), t)).collect();
+            // The viewer of the choreographies draws the pieces of the places: the picture that the page shows.
+            if let Some(kind) = sango_stage::piece_kind(id) {
+                let place = sango_stage::place_from_bytes(raw.clone()).unwrap();
+                let (yaw, pitch, zoom) = sango_stage::piece_start(kind);
+                let pixels = sango_stage::piece_picture(&place, kind, yaw, pitch, zoom, 0, VIEW.0, VIEW.1);
+                image::RgbaImage::from_raw(VIEW.0 as u32, VIEW.1 as u32, pixels).unwrap().save(format!("{out}/stage_{id}.png")).unwrap();
+            }
             for (turn, yaw) in [(0, 0.0f32), (1, std::f32::consts::PI)] {
                 let pixels = render(&model, &textures, &Camera { yaw, ..front_view() }, VIEW.0, VIEW.1);
                 image::RgbaImage::from_raw(VIEW.0 as u32, VIEW.1 as u32, pixels).unwrap().save(format!("{out}/bg_{id}_{turn}.png")).unwrap();
