@@ -26,18 +26,20 @@ pub const PLAY_TIME: usize = 6;
 pub const MISC: usize = 11;
 pub const BOX_NAMES: usize = 12;
 pub const TRAINER: usize = 17;
+pub const EVENTS: usize = 19;
 pub const PARTY: usize = 18;
 pub const OPTIONS: usize = 23;
 pub const BOXES: usize = 56;
 
 /// The sizes of these blocks: a file with other sizes is not a save of the game.
-const SIZES: [(usize, usize); 9] = [
+const SIZES: [(usize, usize); 10] = [
     (ITEMS, 0xB90),
     (POSITION, 0x150),
     (PLAY_TIME, 8),
     (MISC, 0x130),
     (BOX_NAMES, 0x440),
     (TRAINER, 0x170),
+    (EVENTS, 0x504),
     (PARTY, 0x61C),
     (OPTIONS, 4),
     (BOXES, 0x34AD0),
@@ -52,6 +54,7 @@ pub fn block_name(block: usize) -> String {
         MISC => "the money and the badges".to_string(),
         BOX_NAMES => "the names of the boxes".to_string(),
         TRAINER => "the trainer".to_string(),
+        EVENTS => "the events".to_string(),
         PARTY => "the party".to_string(),
         OPTIONS => "the options".to_string(),
         BOXES => "the boxes".to_string(),

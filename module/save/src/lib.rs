@@ -8,6 +8,8 @@ mod context;
 mod controls;
 mod data;
 mod editor;
+mod event_names;
+mod events;
 mod format;
 mod live;
 mod page;

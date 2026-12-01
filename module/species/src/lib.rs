@@ -14,6 +14,8 @@ mod cry_tab;
 mod bulk;
 mod cry_bulk;
 mod icon_tab;
+mod picture_files;
+mod picture_tab;
 mod learnset;
 mod learnset_csv;
 mod learners;
@@ -158,6 +160,7 @@ pub struct Species {
     /// The state of the icon card of the General tab.
     icon_tab: icon_tab::IconTab,
     cry_tab: cry_tab::CryTab,
+    picture_tab: picture_tab::PictureTab,
     /// The state of the Model tab.
     model_tab: model_tab::ModelTab,
     /// The list of items (the rows and the pictures) that the fields of held items use.
@@ -208,6 +211,7 @@ impl Default for Species {
             text: text_tab::TextTab::default(),
             icon_tab: icon_tab::IconTab::default(),
             cry_tab: cry_tab::CryTab::default(),
+            picture_tab: picture_tab::PictureTab::default(),
             model_tab: model_tab::ModelTab::default(),
             item_list: Default::default(),
             tools: data_tools::Tools::default(),
@@ -1044,9 +1048,9 @@ impl Species {
                 self.tools.focus_window |= clicks.export || clicks.import;
                 // The history is for the data of the first tab.
                 self.history.buttons(ui, self.tab == 0 && self.loaded.is_some() && self.data.is_some());
-                if self.data.is_some() && (self.data != self.baseline || self.shape != self.shape_baseline || self.learnset.changed() || self.evolution.changed() || self.text.changed() || self.icon_tab.changed() || self.cry_tab.changed()) {
+                if self.data.is_some() && (self.data != self.baseline || self.shape != self.shape_baseline || self.learnset.changed() || self.evolution.changed() || self.text.changed() || self.icon_tab.changed() || self.cry_tab.changed() || self.picture_tab.changed()) {
                     widget::badge(ui, "Not saved", color::AMBER);
-                } else if self.from_sd || self.pokedex_from_sd || self.mega_from_sd || self.learnset.from_card() || self.evolution.from_card() || self.text.from_card() || self.icon_tab.from_card() || self.cry_tab.from_card() {
+                } else if self.from_sd || self.pokedex_from_sd || self.mega_from_sd || self.learnset.from_card() || self.evolution.from_card() || self.text.from_card() || self.icon_tab.from_card() || self.cry_tab.from_card() || self.picture_tab.from_card() {
                     widget::badge(ui, "From the SD card", color::TEAL);
                 } else if self.data.is_some() {
                     widget::badge(ui, "From the romfs", color::GREEN);
@@ -1312,6 +1316,8 @@ impl Species {
             } else if let Err(message) = self.icon_tab.save(sd) {
                 result = Err(message);
             } else if let Err(message) = self.cry_tab.save(sd) {
+                result = Err(message);
+            } else if let Err(message) = self.picture_tab.save(sd) {
                 result = Err(message);
             }
         }
@@ -2323,7 +2329,7 @@ fn group_ev_yield(ui: &mut egui::Ui, d: &mut SpeciesData, _shape: &mut u8) {
 
 /// The cards of the General tab. At the left, the texts, then the icon and the cry side by side; in the middle, the
 /// characteristics; at the right, the base stats and the EV yield. A narrow window has two columns or one. `side` draws the
-/// texts (0), the icon (1) and the cry (2).
+/// texts (0), the icon (1), the cry (2) and the picture of the Pokédex (3), which comes under the icon and the cry.
 fn general_tab(ui: &mut egui::Ui, d: &mut SpeciesData, shape: &mut u8, mut side: impl FnMut(&mut egui::Ui, usize)) {
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         let room = ui.available_width();
@@ -2347,6 +2353,7 @@ fn general_tab(ui: &mut egui::Ui, d: &mut SpeciesData, shape: &mut u8, mut side:
                                     ui.vertical(|ui| side(ui, 1));
                                     ui.vertical(|ui| side(ui, 2));
                                 });
+                                side(ui, 3);
                             }
                             Card::Characteristics => group_characteristics(ui, d, shape),
                             Card::Stats => group_statistics(ui, d, shape),
@@ -2382,7 +2389,7 @@ impl Module for Species {
     }
 
     fn unsaved(&self) -> bool {
-        self.data.is_some() && (self.data != self.baseline || self.shape != self.shape_baseline || self.learnset.changed() || self.evolution.changed() || self.text.changed() || self.icon_tab.changed() || self.cry_tab.changed())
+        self.data.is_some() && (self.data != self.baseline || self.shape != self.shape_baseline || self.learnset.changed() || self.evolution.changed() || self.text.changed() || self.icon_tab.changed() || self.cry_tab.changed() || self.picture_tab.changed())
     }
 
     fn title(&self) -> &str {
@@ -2414,6 +2421,13 @@ impl Module for Species {
         let models_folder = session.sd.as_ref().map(|sd| sd.models_folder());
         self.model_tab.set_sd_folder(models_folder, packs_changed);
         self.model_tab.set_sd_root(session.sd.as_ref().map(|sd| sd.root().to_string_lossy().to_string()));
+        // A model was imported: the Pokédex shows its picture.
+        if let Some((species, form, female)) = self.model_tab.take_imported() {
+            if self.picture_tab.is_automatic() {
+                let status = self.picture_tab.from_model(&self.model_tab, session.sd.as_ref(), species, form, female);
+                self.picture_tab.set_status(status);
+            }
+        }
         // Another page asked for a species.
         if let Some((species, form)) = ui.ctx().data_mut(|d| d.remove_temp::<(usize, usize)>(egui::Id::new(OPEN_SPECIES))) {
             self.species = if extras::is_species(species) { species } else { species.clamp(1, SPECIES_COUNT) };
@@ -2447,6 +2461,7 @@ impl Module for Species {
             self.text.open(&dump);
             self.icon_tab.open(&dump);
             self.cry_tab.open(&dump);
+            self.picture_tab.open(&dump);
             self.model_tab.open(&dump);
             battle_icons::load(&dump);
             if let Ok(mut list) = self.item_list.lock() {
@@ -2574,7 +2589,8 @@ impl Module for Species {
                     general_tab(ui, &mut data, &mut shape, |ui, card| match card {
                         0 => self.text.compact_ui(ui, session, self.species, self.form, place),
                         1 => self.icon_tab.ui(ui, session, self.species, self.form),
-                        _ => self.cry_tab.ui(ui, session, self.species, self.form),
+                        2 => self.cry_tab.ui(ui, session, self.species, self.form),
+                        _ => self.picture_tab.ui(ui, session, &self.model_tab, self.species, self.form),
                     });
                     if let (Some(key), Some(game)) = (ui.ctx().data_mut(|d| d.remove_temp::<String>(egui::Id::new(REVERT_ID))), &self.game) {
                         if let Some(value) = field_value(&key, game) {

@@ -15,14 +15,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-pub const TABS: [&str; 5] = ["Party", "Boxes", "Bag", "Map", "Trainer"];
+pub const TABS: [&str; 6] = ["Party", "Boxes", "Bag", "Map", "Trainer", "Events"];
 /// The blocks that each tab changes, to mark the tabs that have changes.
-const TAB_BLOCKS: [&[usize]; 5] = [
+const TAB_BLOCKS: [&[usize]; 6] = [
     &[format::PARTY],
     &[format::BOXES, format::BOX_NAMES],
     &[format::ITEMS],
     &[format::POSITION],
     &[format::TRAINER, format::MISC, format::PLAY_TIME, format::OPTIONS],
+    &[format::EVENTS],
 ];
 
 /// The changed blocks of the save: what the undo and the redo keep.
@@ -55,6 +56,9 @@ pub struct SavePage {
     pub(crate) box_number: usize,
     pub(crate) box_slot: usize,
     pub(crate) pocket: usize,
+    /// The kind of events that the tab Events shows, and the text that it looks for.
+    pub(crate) events_group: usize,
+    pub(crate) events_search: String,
     /// The Pokémon that the button Copy keeps.
     pub(crate) copied: Option<Pokemon>,
     copies_open: bool,
@@ -351,7 +355,8 @@ impl SavePage {
             1 => self.boxes_tab(ui, &loaded, &mut work),
             2 => self.bag_tab(ui, &mut work),
             3 => self.map_tab(ui, &loaded, &mut work),
-            _ => self.trainer_tab(ui, &loaded, &mut work),
+            4 => self.trainer_tab(ui, &loaded, &mut work),
+            _ => self.events_tab(ui, &loaded, &mut work),
         });
         let mut changes = overrides(&loaded, &work);
         if self.history.track(ui, self.reads, &mut changes) {

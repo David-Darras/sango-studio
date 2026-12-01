@@ -253,8 +253,37 @@ pub struct ModelTab {
     dump_root: Option<String>,
     /// The size factor of an imported model.
     import_scale: f32,
+    /// The species, the form and the sex of the import that runs, and of the last import that ended well (the page takes it).
+    import_for: Option<(usize, usize, bool)>,
+    imported: Option<(usize, usize, bool)>,
     /// Asks the user for the file to import: the file window of the system (the tests give a file without it).
     pick_model_file: fn() -> Option<PathBuf>,
+}
+
+/// Reads a model with its motions, and the motion that the tab starts with (the first motion of the battle file, else of the Pokémon-Amie
+/// file).
+fn read_loaded(archive: &dyn Files, file: usize, shiny: bool, species: usize, form: u8) -> Result<(Loaded, Option<Playing>), String> {
+    let (model, textures) = read_model(archive, file, shiny)?;
+    let by_name = textures.iter().map(|texture| (texture.name.clone(), texture.clone())).collect();
+    let (battle, amie) = (read_motion_file(archive, file + BATTLE_MOTION_OFFSET), read_motion_file(archive, file + AMIE_MOTION_OFFSET));
+    let idle = [(true, &battle), (false, &amie)].into_iter().find_map(|(is_battle, motions)| {
+        let pack = &motions.as_ref()?.pack;
+        let index = (0..pack.len()).find(|&i| pack.has(i))?;
+        pack.motion(index).ok().map(|motion| Playing { battle: is_battle, index, motion })
+    });
+    let endless = read_endless(archive, file);
+    Ok((Loaded { species, form, shiny, model, textures, by_name, battle, amie, endless }, idle))
+}
+
+/// The place of the model of a form among the models of a species. A species with a female model has it after the normal model, so the
+/// models of its forms are one place later.
+fn wanted_slot(form: usize, has_female: bool, female: bool) -> usize {
+    match (form, has_female) {
+        (0, true) if female => 1,
+        (0, _) => 0,
+        (f, true) => f + 1,
+        (f, false) => f,
+    }
 }
 
 /// The file window of the system for a model to import.
@@ -264,7 +293,7 @@ fn pick_model_file() -> Option<PathBuf> {
 
 impl Default for ModelTab {
     fn default() -> Self {
-        ModelTab { archive: None, sd_folder: None, sd_models: None, form: 0, shiny: false, camera: Camera::default(), loaded: None, error: None, picture: None, dirty: true, thumbnails: HashMap::new(), retired: Default::default(), status: None, playing: None, running: false, frame: 0.0, clock: 0.0, last_tick: None, focus: None, slow: false, female: false, shows_own_model: true, top_form: 0, variants: Vec::new(), variants_of: None, job: None, sd_root: None, dump_root: None, import_scale: 1.0, pick_model_file }
+        ModelTab { archive: None, sd_folder: None, sd_models: None, form: 0, shiny: false, camera: Camera::default(), loaded: None, error: None, picture: None, dirty: true, thumbnails: HashMap::new(), retired: Default::default(), status: None, playing: None, running: false, frame: 0.0, clock: 0.0, last_tick: None, focus: None, slow: false, female: false, shows_own_model: true, top_form: 0, variants: Vec::new(), variants_of: None, job: None, sd_root: None, dump_root: None, import_scale: 1.0, import_for: None, imported: None, pick_model_file }
     }
 }
 
@@ -612,17 +641,9 @@ impl ModelTab {
             return;
         };
         let file = variant.file;
-        match read_model(archive, file, self.shiny) {
-            Ok((model, textures)) => {
-                let by_name = textures.iter().map(|texture| (texture.name.clone(), texture.clone())).collect();
-                let (battle, amie) = (read_motion_file(archive, file + BATTLE_MOTION_OFFSET), read_motion_file(archive, file + AMIE_MOTION_OFFSET));
-                let idle = [(true, &battle), (false, &amie)].into_iter().find_map(|(is_battle, motions)| {
-                    let pack = &motions.as_ref()?.pack;
-                    let index = (0..pack.len()).find(|&i| pack.has(i))?;
-                    pack.motion(index).ok().map(|motion| Playing { battle: is_battle, index, motion })
-                });
-                let endless = read_endless(archive, file);
-                self.loaded = Some(Loaded { species, form, shiny: self.shiny, model, textures, by_name, battle, amie, endless });
+        match read_loaded(archive, file, self.shiny, species, form) {
+            Ok((loaded, idle)) => {
+                self.loaded = Some(loaded);
                 // When loading a new model or form, start in its idle motion, with the whole model in the picture. The frame
                 // comes from the model, so it is chosen after the model is in place.
                 if !only_shiny {
@@ -662,12 +683,7 @@ impl ModelTab {
         // The model follows the form of the menu at the top of the page. A species with a female model has it after the normal model, so
         // the models of its forms are one place later.
         let has_female = available.iter().any(|v| v.slot == 1 && v.label == "Female");
-        let wanted = match (form, has_female) {
-            (0, true) if self.female => 1,
-            (0, _) => 0,
-            (f, true) => f + 1,
-            (f, false) => f,
-        };
+        let wanted = wanted_slot(form, has_female, self.female);
         let own = available.iter().find(|v| v.slot as usize == wanted);
         // A form that has no model of its own (a new form) shows the first model, and an import gives it a model of its own.
         self.shows_own_model = own.is_some();
@@ -805,12 +821,42 @@ impl ModelTab {
         Some((Target::Pack(sango_pack::Ref::key(&name), self.top_form as u16), format!("pm{species:04}_{:02}", self.top_form)))
     }
 
+    /// The species, the form and the sex of the model that was imported since the last call: the page makes the picture of the Pokédex from
+    /// the new model.
+    pub fn take_imported(&mut self) -> Option<(usize, usize, bool)> {
+        self.imported.take()
+    }
+
+    /// The picture that the Pokédex shows for a model: 120 × 120 pixels of RGBA, the model seen from a little at the side on a clear
+    /// background, with the colours of a shiny Pokémon when `shiny` is true. `form` is the form of the menu at the top of the page.
+    pub fn pokedex_picture(&self, species: usize, form: usize, female: bool, shiny: bool) -> Result<Vec<u8>, String> {
+        let variants = self.models_of(species);
+        let has_female = variants.iter().any(|v| v.slot == 1 && v.label == "Female");
+        let wanted = wanted_slot(form, has_female, female);
+        let variant = variants.iter().find(|v| usize::from(v.slot) == wanted).or(variants.first()).ok_or("This species has no model.")?;
+        let files = self.files_of(variant.sd).ok_or("The model files are not there.")?;
+        let (loaded, idle) = read_loaded(files, variant.file, shiny, species, variant.slot)?;
+        // The model stands in its first motion, as the Pokédex shows it, without the dark line around it.
+        let moved = idle.and_then(|playing| loaded.at(&playing, 0.0, 0.0));
+        let camera = Camera { outline: false, yaw: std::f32::consts::PI + 0.5, ..Camera::default() };
+        let size = crate::picture_tab::SIZE;
+        Ok(match moved {
+            Some(moved) => render_framed_at(&moved, &loaded.by_name, &camera, frame_of(std::slice::from_ref(&moved)), size, size, 2),
+            None => render(&loaded.model, &loaded.by_name, &camera, size, size),
+        })
+    }
+
     /// Takes the result of the import when the thread is done.
     fn poll_job(&mut self, ctx: &egui::Context) {
         let Some(receiver) = &self.job else { return };
         match receiver.try_recv() {
             Ok(result) => {
                 self.job = None;
+                // A model that was imported: the page makes the pictures of the Pokédex from it.
+                let import_for = self.import_for.take();
+                if result.is_ok() {
+                    self.imported = import_for;
+                }
                 self.status = Some(match result {
                     Ok(message) => (true, message),
                     Err(message) => (false, message),
@@ -870,6 +916,8 @@ impl ModelTab {
             }
         });
         if let Some(request) = request {
+            let is_import = matches!(request, crate::model_import::Request::Import { .. } | crate::model_import::Request::ImportGame { .. });
+            self.import_for = is_import.then_some((species, self.top_form, self.female));
             let (sender, receiver) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
                 let _ = sender.send(crate::model_import::run(&sd_root, &dump_root, &request));

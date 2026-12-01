@@ -1,8 +1,9 @@
-//! The five tabs of the page: the trainer, the party, the boxes, the Bag and the map.
+//! The tabs of the page: the party, the boxes, the Bag, the map, the trainer and the events.
 
 use crate::controls::{self, menu, text_field, Cell};
 use crate::data::{self, Place, Trainer, BOX_COUNT, BOX_SLOTS, PARTY_SLOTS, POCKETS, TILE};
 use crate::editor::{self, Origin};
+use crate::{event_names, events};
 use crate::format::{self, Save};
 use crate::page::SavePage;
 use crate::pokemon::Pokemon;
@@ -462,6 +463,59 @@ impl SavePage {
         if entries != before {
             data::set_pocket(work, pocket, &entries);
         }
+    }
+
+    pub(crate) fn events_tab(&mut self, ui: &mut egui::Ui, loaded: &Save, work: &mut Save) {
+        let groups = event_names::GROUPS;
+        let names: Vec<String> = groups.iter().map(|g| g.name.to_string()).collect();
+        self.events_group = self.events_group.min(groups.len() - 1);
+        widget::card(ui, |ui| {
+            ui.label(widget::title("Events of the game")).on_hover_text("An event that is set already happened in the game. Clear it to play it again, or set it to skip it. Only the events that have a name are here.");
+            ui.horizontal(|ui| {
+                ui.label("Kind");
+                menu(ui, "events_group", &mut self.events_group, &names, 240.0);
+                ui.label("Search");
+                text_field(ui, "events_search", &mut self.events_search, 40, 220.0);
+            });
+        });
+        ui.add_space(8.0);
+        let search = self.events_search.trim().to_lowercase();
+        // A search looks in all the kinds; without it, the page shows the chosen kind.
+        let shown: Vec<&event_names::Event> = if search.is_empty() {
+            groups[self.events_group].events.iter().collect()
+        } else {
+            groups.iter().flat_map(|g| g.events.iter()).filter(|e| e.name.to_lowercase().contains(&search)).collect()
+        };
+        widget::card(ui, |ui| {
+            let set = shown.iter().filter(|e| events::is_set(work, e.flag)).count();
+            ui.horizontal(|ui| {
+                ui.label(widget::hint(&format!("{set} of {} are set", shown.len())));
+                if widget::button(ui, "Set all") {
+                    for event in &shown {
+                        events::set(work, event.flag, true);
+                    }
+                }
+                if widget::button(ui, "Clear all") {
+                    for event in &shown {
+                        events::set(work, event.flag, false);
+                    }
+                }
+            });
+            ui.add_space(4.0);
+            egui::Grid::new("save_events").num_columns(3).spacing([24.0, 6.0]).show(ui, |ui| {
+                for (at, event) in shown.iter().enumerate() {
+                    let mut on = events::is_set(work, event.flag);
+                    let changed = on != events::is_set(loaded, event.flag);
+                    let label = if changed { format!("{} ↺", event.name) } else { event.name.to_string() };
+                    if widget::checkbox(ui, &mut on, &label).changed() {
+                        events::set(work, event.flag, on);
+                    }
+                    if at % 3 == 2 {
+                        ui.end_row();
+                    }
+                }
+            });
+        });
     }
 
     pub(crate) fn map_tab(&mut self, ui: &mut egui::Ui, loaded: &Save, work: &mut Save) {

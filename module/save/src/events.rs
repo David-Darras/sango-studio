@@ -1,0 +1,63 @@
+//! The event flags of the save: one bit for each event that happened in the game.
+//!
+//! The block of the events starts with the 376 numbers of the game (two bytes each), then the flags: the flag `n` is the bit
+//! `n % 8` (from the lowest bit) of the byte `n / 8` after them.
+
+use crate::format::{self, Save};
+
+/// Where the flags start in the block.
+const FLAGS_AT: usize = 0x2F0;
+
+/// The place of a flag: its byte in the block and its bit.
+fn place(flag: u16) -> (usize, u8) {
+    (FLAGS_AT + usize::from(flag >> 3), 1 << (flag & 7))
+}
+
+/// True when the event happened.
+pub fn is_set(save: &Save, flag: u16) -> bool {
+    let (byte, bit) = place(flag);
+    save.block(format::EVENTS).get(byte).is_some_and(|value| value & bit != 0)
+}
+
+/// Sets or clears an event.
+pub fn set(save: &mut Save, flag: u16, on: bool) {
+    let (byte, bit) = place(flag);
+    if let Some(value) = save.block_mut(format::EVENTS).get_mut(byte) {
+        if on {
+            *value |= bit;
+        } else {
+            *value &= !bit;
+        }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::event_names::GROUPS;
+
+    #[test]
+    fn a_flag_is_one_bit_after_the_numbers() {
+        // The flag 2965 is the bit 5 of the byte 370 after the numbers.
+        assert_eq!(place(2965), (0x2F0 + 370, 1 << 5));
+        let mut save = format::empty_for_test();
+        assert!(!is_set(&save, 2965));
+        set(&mut save, 2965, true);
+        assert!(is_set(&save, 2965) && !is_set(&save, 2964) && !is_set(&save, 2966));
+        assert_eq!(save.block(format::EVENTS)[0x2F0 + 370], 1 << 5);
+        set(&mut save, 2965, false);
+        assert!(!is_set(&save, 2965));
+    }
+
+    #[test]
+    fn every_named_event_is_in_the_block_once() {
+        let mut seen = std::collections::HashSet::new();
+        let save = format::empty_for_test();
+        for event in GROUPS.iter().flat_map(|g| g.events.iter()) {
+            assert!(seen.insert(event.flag), "{} is twice", event.name);
+            let (byte, _) = place(event.flag);
+            assert!(byte < save.block(format::EVENTS).len(), "{} is outside of the block", event.name);
+        }
+        assert!(seen.len() > 100);
+    }
+}

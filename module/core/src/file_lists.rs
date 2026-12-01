@@ -12,6 +12,7 @@ use crate::SdCard;
 pub fn folders() -> Vec<(String, usize)> {
     let mut found = vec![
         ("species/icon".to_string(), 91),
+        ("species/picture".to_string(), 263),
         ("species/cry".to_string(), 100),
         ("species/level_up_moves".to_string(), 191),
         ("species/egg_moves".to_string(), 190),

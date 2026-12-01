@@ -117,6 +117,32 @@ fn the_keys_reach_the_tabs_and_the_places() {
     let _ = std::fs::remove_dir_all(folder);
 }
 
+/// The tab Events works with the keys only: from the tabs, Ctrl and the arrows reach the check boxes, and Enter sets an event.
+#[test]
+fn the_keys_set_an_event() {
+    let Some(dump) = dump() else { return };
+    let folder = folder("events");
+    let mut window = Window::new(&folder, &format::empty_for_test().to_bytes(), dump);
+    window.frame(Default::default());
+    window.page.tab = 5;
+    window.focus(widget::tab_id("save", 5));
+    let before = window.save().clone();
+    let ctrl = egui::Modifiers::CTRL;
+    let mut presses = 0;
+    while window.save().changed_blocks(&before).is_empty() && presses < 12 {
+        window.frame(egui::RawInput {
+            modifiers: ctrl,
+            events: vec![egui::Event::Key { key: egui::Key::ArrowDown, physical_key: None, pressed: true, repeat: false, modifiers: ctrl }],
+            ..Default::default()
+        });
+        window.key(egui::Key::Enter);
+        window.key(egui::Key::Escape);
+        presses += 1;
+    }
+    assert_eq!(window.save().changed_blocks(&before), vec![format::EVENTS], "the keys reach an event");
+    let _ = std::fs::remove_dir_all(folder);
+}
+
 /// A new ability and a new nature that another page writes while the Save page is open show in its menus, and the changes of the save stay.
 #[test]
 fn the_names_of_the_other_pages_are_read_again() {
