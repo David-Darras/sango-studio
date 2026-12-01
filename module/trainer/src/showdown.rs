@@ -16,7 +16,7 @@
 //! The blocks are separated by an empty line. Only what the trainers can use is kept: the happiness has no place in the data.
 
 use sango_core::trainer::{BattleExtras, PokemonExtras, Team, TrainerPokemon, MAX_TEAM, NICKNAME_LETTERS};
-use sango_species::{ABILITY_NAMES, ITEM_NAMES, MOVE_NAMES, SPECIES};
+use sango_species::{live, ABILITY_NAMES, ITEM_NAMES, MOVE_NAMES, SPECIES};
 
 /// The natures, in the order of the game.
 pub const NATURES: [&str; 25] = [
@@ -49,9 +49,25 @@ fn find(list: &[&str], text: &str) -> usize {
     list.iter().position(|name| simple(name) == wanted).map_or(0, |at| at + 1)
 }
 
+/// The number of a name that Showdown knows, else of a name that the user gave.
+fn find_any(list: &[&str], own: &[String], text: &str) -> usize {
+    match find(list, text) {
+        0 => find(&own.iter().map(String::as_str).collect::<Vec<_>>(), text),
+        at => at,
+    }
+}
+
 /// The name of a thing, or an empty text.
 fn name_of(list: &[&str], number: usize) -> String {
     number.checked_sub(1).and_then(|at| list.get(at)).map(|name| name.to_string()).unwrap_or_default()
+}
+
+/// The name that Showdown knows for a thing of the game, else the name that the user gave to a new one.
+fn shown_name(list: &[&str], own: &[String], number: usize) -> String {
+    match name_of(list, number) {
+        name if !name.is_empty() => name,
+        _ => number.checked_sub(1).and_then(|at| own.get(at)).cloned().unwrap_or_default(),
+    }
 }
 
 /// Writes a team in the format. `ability_of` gives the ability of a species for a place of the data (1, 2 or 3), for the Pokémon that
@@ -60,7 +76,8 @@ pub fn export(team: &Team, extras: &BattleExtras, ability_of: &dyn Fn(usize, u8)
     let mut blocks = Vec::new();
     for (place, pokemon) in team.pokemon.iter().enumerate() {
         let more = extras.pokemon.get(place).cloned().unwrap_or_else(PokemonExtras::none);
-        let species = name_of(&SPECIES, pokemon.species as usize);
+        let number = pokemon.species as usize;
+        let species = if number <= SPECIES.len() { name_of(&SPECIES, number) } else { sango_species::species_name(number) };
         let mut header = if more.nickname.is_empty() { species } else { format!("{} ({})", more.nickname, species) };
         match pokemon.gender {
             1 => header.push_str(" (M)"),
@@ -68,12 +85,12 @@ pub fn export(team: &Team, extras: &BattleExtras, ability_of: &dyn Fn(usize, u8)
             _ => {}
         }
         if team.items && pokemon.item != 0 {
-            header.push_str(&format!(" @ {}", name_of(&ITEM_NAMES, pokemon.item as usize)));
+            header.push_str(&format!(" @ {}", shown_name(&ITEM_NAMES, &live::items(), pokemon.item as usize)));
         }
         let mut lines = vec![header];
         let ability = if more.ability != 0 { more.ability } else { ability_of(pokemon.species as usize, pokemon.ability.max(1)) };
         if ability != 0 {
-            lines.push(format!("Ability: {}", name_of(&ABILITY_NAMES, ability as usize)));
+            lines.push(format!("Ability: {}", shown_name(&ABILITY_NAMES, &live::abilities(), ability as usize)));
         }
         if pokemon.level != 100 {
             lines.push(format!("Level: {}", pokemon.level));
@@ -85,7 +102,7 @@ pub fn export(team: &Team, extras: &BattleExtras, ability_of: &dyn Fn(usize, u8)
         if !evs.is_empty() {
             lines.push(format!("EVs: {}", evs.join(" / ")));
         }
-        if let Some(nature) = NATURES.get(more.nature as usize) {
+        if let Some(nature) = NATURES.get(more.nature as usize).map(|name| name.to_string()).or_else(|| live::natures().natures.get(more.nature as usize).map(|n| n.name.clone())) {
             lines.push(format!("{nature} Nature"));
         }
         let ivs: Vec<String> = more.ivs.iter().enumerate().filter(|(_, &value)| value < 31).map(|(stat, value)| format!("{value} {}", STATS[stat])).collect();
@@ -94,7 +111,7 @@ pub fn export(team: &Team, extras: &BattleExtras, ability_of: &dyn Fn(usize, u8)
         }
         if team.moves {
             for &mv in pokemon.moves.iter().filter(|&&mv| mv != 0) {
-                lines.push(format!("- {}", name_of(&MOVE_NAMES, mv as usize)));
+                lines.push(format!("- {}", shown_name(&MOVE_NAMES, &live::moves(), mv as usize)));
             }
         }
         blocks.push(lines.join("\n"));
@@ -146,6 +163,11 @@ fn species_of(name: &str) -> Option<usize> {
         if at != 0 {
             return Some(at);
         }
+        // A species that the user renamed, or a species of a pack.
+        let wanted = simple(name);
+        if let Some(at) = sango_species::species_ids().into_iter().find(|&id| !wanted.is_empty() && simple(&sango_species::species_name(id)) == wanted) {
+            return Some(at);
+        }
         name = &name[..name.rfind('-')?];
     }
 }
@@ -179,7 +201,7 @@ fn import_block(lines: &[&str], problems: &mut Vec<String>) -> Option<Imported> 
     };
     pokemon.species = number as u16;
     if let Some(item) = item {
-        let at = find(&ITEM_NAMES, item);
+        let at = find_any(&ITEM_NAMES, &live::items(), item);
         if at == 0 {
             problems.push(format!("The item \"{item}\" is not in the game."));
         }
@@ -193,7 +215,7 @@ fn import_block(lines: &[&str], problems: &mut Vec<String>) -> Option<Imported> 
                 continue;
             }
             // "Hidden Power Fire" is the move Hidden Power: the type comes from the IVs.
-            let mut at = find(&MOVE_NAMES, wanted);
+            let mut at = find_any(&MOVE_NAMES, &live::moves(), wanted);
             if at == 0 && simple(wanted).starts_with("hiddenpower") {
                 at = find(&MOVE_NAMES, "Hidden Power");
             }
@@ -207,7 +229,7 @@ fn import_block(lines: &[&str], problems: &mut Vec<String>) -> Option<Imported> 
             let value = value.trim();
             match key.trim().to_ascii_lowercase().as_str() {
                 "ability" => {
-                    let at = find(&ABILITY_NAMES, value);
+                    let at = find_any(&ABILITY_NAMES, &live::abilities(), value);
                     if at == 0 {
                         problems.push(format!("The ability \"{value}\" is not in the game."));
                     }
@@ -224,7 +246,8 @@ fn import_block(lines: &[&str], problems: &mut Vec<String>) -> Option<Imported> 
                 _ => {}
             }
         } else if let Some(nature) = line.strip_suffix(" Nature") {
-            match NATURES.iter().position(|name| name.eq_ignore_ascii_case(nature.trim())) {
+            let wanted = nature.trim();
+            match NATURES.iter().position(|name| name.eq_ignore_ascii_case(wanted)).or_else(|| live::natures().natures.iter().position(|n| n.name.eq_ignore_ascii_case(wanted))) {
                 Some(at) => more.nature = at as u8,
                 None => problems.push(format!("The nature \"{nature}\" is not in the game.")),
             }

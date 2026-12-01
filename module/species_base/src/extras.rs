@@ -96,10 +96,10 @@ pub fn is_species(species: usize) -> bool {
     (1..=GAME_SPECIES).contains(&species) || pack_species(species).is_some()
 }
 
-/// The name of a species of the game or of a pack, or "-" for a number that is not a species.
+/// The name of a species of the game (as the user named it) or of a pack, or "-" for a number that is not a species.
 pub fn species_name(species: usize) -> String {
     if (1..=GAME_SPECIES).contains(&species) {
-        names::SPECIES[species - 1].to_string()
+        crate::live::renamed_species(species).unwrap_or_else(|| names::SPECIES[species - 1].to_string())
     } else {
         pack_species(species).map_or("-".to_string(), |s| s.name)
     }

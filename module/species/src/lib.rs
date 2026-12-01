@@ -35,7 +35,7 @@ pub use names::ABILITY as ABILITY_NAMES;
 pub use names::ITEM as ITEM_NAMES;
 pub use names::TYPE as TYPE_NAMES;
 
-pub use sango_species_base::{battle_icons, data, extras, form_names, icons, move_names, names};
+pub use sango_species_base::{battle_icons, data, extras, form_names, icons, live, move_names, names};
 pub use sango_species_base::{icon_filter, form_choices, form_key, form_leveling_rates, from_form_key, menu_form_count, species_form_menu, species_form_name, game_type_menu, leveling_rates, open_species, open_species_form, searchable_picker, species_abilities, summaries, type_menu, SpeciesAbilities, SpeciesIcons, Summary};
 use sango_species_base::{file_index, game_data, menu, name_from, sd_path, OPEN_SPECIES, SPECIES_COUNT};
 use data::SpeciesData;
@@ -138,6 +138,8 @@ pub struct Species {
     form_icon_textures: HashMap<(usize, usize), Option<egui::TextureHandle>>,
     /// The types and the base stats of all the species, for the species list.
     list_rows: Option<Vec<ListEntry>>,
+    /// The names that the rows of the list were made with (see `live::generation`).
+    names_generation: u64,
     /// The column that sorts the species list.
     sort_column: SortColumn,
     /// True when the species list goes from the largest value to the smallest one.
@@ -194,6 +196,7 @@ impl Default for Species {
             icon_textures: HashMap::new(),
             form_icon_textures: HashMap::new(),
             list_rows: None,
+            names_generation: 0,
             sort_column: SortColumn::Number,
             sort_descending: false,
             examples: None,
@@ -512,14 +515,14 @@ fn match_entries(entries: &[ListEntry], query: &str) -> Vec<usize> {
 
 /// Sorts the places of the list on one column. Equal lines stay in the order of the numbers and of the forms.
 fn sort_entries(list: &mut [usize], entries: &[ListEntry], column: SortColumn, descending: bool) {
-    let type_name = |t: u8| names::TYPE.get(t as usize).copied().unwrap_or("-");
+    let type_name = sango_species_base::type_name;
     list.sort_by(|&a, &b| {
         let (x, y) = (&entries[a], &entries[b]);
         let order = match column {
             SortColumn::Number => (x.species, x.form).cmp(&(y.species, y.form)),
             SortColumn::Name => x.name.cmp(&y.name),
-            SortColumn::Type1 => type_name(x.row.types[0]).cmp(type_name(y.row.types[0])),
-            SortColumn::Type2 => second_type(&x.row).cmp(second_type(&y.row)),
+            SortColumn::Type1 => type_name(x.row.types[0]).cmp(&type_name(y.row.types[0])),
+            SortColumn::Type2 => second_type(&x.row).cmp(&second_type(&y.row)),
             SortColumn::Stat(place) => x.row.stats[place].cmp(&y.row.stats[place]),
             SortColumn::Total => x.row.total.cmp(&y.row.total),
         };
@@ -569,11 +572,11 @@ fn stat_column(column: SortColumn) -> bool {
 }
 
 /// The name of the second type, or "-" when it is the first one again.
-fn second_type(row: &ListRow) -> &'static str {
+fn second_type(row: &ListRow) -> String {
     if row.types[1] == row.types[0] {
-        "-"
+        "-".to_string()
     } else {
-        names::TYPE.get(row.types[1] as usize).copied().unwrap_or("-")
+        sango_species_base::type_name(row.types[1])
     }
 }
 
@@ -666,7 +669,7 @@ fn paint_named_row(ui: &egui::Ui, rect: egui::Rect, number: usize, name: &str, r
     if let Some(row) = row {
         // The icons of the types; the text when the dump has no icons.
         if battle_icons::paint_type(ui.painter(), row.types[0], egui::pos2(left + 236.0, y)).is_none() {
-            let type_1 = names::TYPE.get(row.types[0] as usize).copied().unwrap_or("-");
+            let type_1 = sango_species_base::type_name(row.types[0]);
             ui.painter().text(egui::pos2(left + 240.0, y), egui::Align2::LEFT_CENTER, type_1, egui::FontId::proportional(12.5), color::TEXT);
         }
         let type_2 = second_type(row);
@@ -2382,6 +2385,12 @@ impl Module for Species {
         widget::update_navigation(ui);
         // The packs may have added or removed species: the lists, the data and the models are read again.
         let packs_changed = extras::refresh(session.sd.as_ref());
+        // A name that the user changed shows in the list of the species at once.
+        live::refresh(session);
+        if self.names_generation != live::generation() {
+            self.names_generation = live::generation();
+            self.list_rows = None;
+        }
         if packs_changed {
             self.list_rows = None;
             // The open species is read again, unless its changes would be lost (an import of a model changes the table too).

@@ -15,7 +15,6 @@ use crate::data::SpeciesData;
 use crate::learnset_csv;
 use crate::machines::{machine_name, BP_TUTORS, MACHINES};
 use crate::move_names::MOVE;
-use crate::names;
 use sango_core::learnset::{self, EggMoves, LevelUp, LevelUpMove, MAX_LEVEL_UP_MOVES};
 use sango_core::moves::{Category, MoveTable};
 use sango_core::{Dump, Garc, SdCard};
@@ -112,9 +111,9 @@ fn compare_moves(
         }
         SortColumn::Move => move_name(a_id).to_lowercase().cmp(&move_name(b_id).to_lowercase()),
         SortColumn::Type => {
-            let a_type = a_info.map_or("-", |m| names::TYPE.get(m.kind as usize).copied().unwrap_or("-"));
-            let b_type = b_info.map_or("-", |m| names::TYPE.get(m.kind as usize).copied().unwrap_or("-"));
-            a_type.cmp(b_type)
+            let a_type = a_info.map_or_else(|| "-".to_string(), |m| sango_species_base::type_name(m.kind));
+            let b_type = b_info.map_or_else(|| "-".to_string(), |m| sango_species_base::type_name(m.kind));
+            a_type.cmp(&b_type)
         }
         SortColumn::Category => {
             let cat_val = |c: Option<sango_core::moves::Move>| match c.map(|m| m.category) {
@@ -278,7 +277,7 @@ pub(crate) fn type_pill(painter: &egui::Painter, left_center: egui::Pos2, kind: 
     let fill = type_color(kind);
     let light = fill.r() as u32 * 299 + fill.g() as u32 * 587 + fill.b() as u32 * 114 > 170_000;
     let ink = if light { egui::Color32::from_rgb(40, 40, 50) } else { color::WHITE };
-    pill(painter, left_center, names::TYPE.get(kind as usize).copied().unwrap_or("-"), fill, ink, font_size)
+    pill(painter, left_center, &sango_species_base::type_name(kind), fill, ink, font_size)
 }
 
 /// An entry of a list of choices.
@@ -338,7 +337,7 @@ pub(crate) fn choose(ui: &mut egui::Ui, id: egui::Id, anchor: &egui::Response, o
                         let width = if crate::battle_icons::type_texture(ui.ctx(), kind).is_some() {
                             crate::battle_icons::ICON_SIZE.x
                         } else {
-                            ui.painter().layout_no_wrap(names::TYPE.get(kind as usize).copied().unwrap_or("-").to_string(), egui::FontId::proportional(11.5), color::WHITE).size().x + 18.0
+                            ui.painter().layout_no_wrap(sango_species_base::type_name(kind), egui::FontId::proportional(11.5), color::WHITE).size().x + 18.0
                         };
                         type_pill(ui.painter(), egui::pos2(rect.right() - width - 6.0, rect.center().y), kind, 11.5);
                     }
@@ -715,9 +714,9 @@ impl Learnset {
             let ord = match col {
                 MoveSortColumn::Move => move_name(a).to_lowercase().cmp(&move_name(b).to_lowercase()),
                 MoveSortColumn::Type => {
-                    let a_type = a_info.map_or("-", |m| names::TYPE.get(m.kind as usize).copied().unwrap_or("-"));
-                    let b_type = b_info.map_or("-", |m| names::TYPE.get(m.kind as usize).copied().unwrap_or("-"));
-                    a_type.cmp(b_type).then_with(|| move_name(a).cmp(&move_name(b)))
+                    let a_type = a_info.map_or_else(|| "-".to_string(), |m| sango_species_base::type_name(m.kind));
+                    let b_type = b_info.map_or_else(|| "-".to_string(), |m| sango_species_base::type_name(m.kind));
+                    a_type.cmp(&b_type).then_with(|| move_name(a).cmp(&move_name(b)))
                 }
                 MoveSortColumn::Category => {
                     let cat_val = |c: Option<sango_core::moves::Move>| match c.map(|m| m.category) {
@@ -769,7 +768,7 @@ impl Learnset {
             let is_num = num_query == Some(id as usize);
             let type_match = self
                 .move_info(id)
-                .and_then(|m| names::TYPE.get(m.kind as usize).copied())
+                .map(|m| sango_species_base::type_name(m.kind))
                 .map_or(false, |t| t.to_lowercase().starts_with(&query));
 
             if is_num || name.starts_with(&query) {

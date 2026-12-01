@@ -3099,6 +3099,7 @@ dependencies = [
  "sango-save",
  "sango-script",
  "sango-species",
+ "sango-species-base",
  "sango-stage",
  "sango-title",
  "sango-trainer",

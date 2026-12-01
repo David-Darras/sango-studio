@@ -69,6 +69,8 @@ pub struct Choreography {
     names: Vec<String>,
     /// The sounds that the choreographies of the game play, for the menu of a sound.
     sounds: Vec<(i32, String)>,
+    /// The names of the moves that the lists were made with (see `live::generation`).
+    names_generation: u64,
     file: usize,
     choreography: Option<MoveChoreography>,
     /// The bytes of the file as they were loaded or saved: to know what changed.
@@ -91,7 +93,7 @@ pub struct Choreography {
 
 impl Default for Choreography {
     fn default() -> Self {
-        Choreography { reset_open: false, garc: None, root: None, error: None, names: Vec::new(), sounds: Vec::new(), file: FILE_OF_NO_MOVE + 1, choreography: None, baseline: Vec::new(), selected: None, zoom: 6.0, status: None, new_kind: 1, pending_file: None, history: Default::default(), viewer: None, shown_step: None, cut_frames: (0, 0) }
+        Choreography { reset_open: false, garc: None, root: None, error: None, names: Vec::new(), sounds: Vec::new(), names_generation: 0, file: FILE_OF_NO_MOVE + 1, choreography: None, baseline: Vec::new(), selected: None, zoom: 6.0, status: None, new_kind: 1, pending_file: None, history: Default::default(), viewer: None, shown_step: None, cut_frames: (0, 0) }
     }
 }
 
@@ -110,6 +112,22 @@ fn family_color(name: &str) -> egui::Color32 {
         "Overlay" | "Screen" | "Backdrop" => egui::Color32::from_rgb(236, 72, 153),
         _ => color::MUTED,
     }
+}
+
+/// The file of the choreography of the move 0: the move `n` has the file `MOVE_FILES + n`.
+const MOVE_FILES: usize = 119;
+
+/// The label of a choreography file. The label of a move has the name that the move has now.
+fn file_label(file: usize) -> String {
+    let label = schema::FILE_LABELS.get(file).copied().unwrap_or("Choreography");
+    let number = file.saturating_sub(MOVE_FILES);
+    if let Some(game) = number.checked_sub(1).and_then(|at| sango_species_base::MOVE_NAMES.get(at)) {
+        // The label is the name of the move, sometimes with a word between brackets after it.
+        if let Some(rest) = label.strip_prefix(*game).filter(|rest| rest.is_empty() || rest.starts_with(" (")) {
+            return format!("{}{rest}", sango_species_base::live::move_name(number));
+        }
+    }
+    label.to_string()
 }
 
 /// The name of a resource.
@@ -148,15 +166,22 @@ impl Choreography {
         self.error = None;
         match Garc::open(&dump.archive(ARCHIVE)) {
             Ok(garc) => {
-                // The menu counts from 1: the name at the place n is the one of the file n + 1.
-                self.names = (1..garc.file_count()).map(|id| schema::FILE_LABELS.get(id).copied().unwrap_or("Choreography").to_string()).collect();
-                self.sounds = sounds_of(&garc, &self.names);
                 self.garc = Some(garc);
+                self.make_names();
             }
             Err(message) => self.error = Some(message),
         }
         self.choreography = None;
         self.history.clear();
+    }
+
+    /// Makes the names of the files and of the sounds, with the names that the moves have now.
+    fn make_names(&mut self) {
+        self.names_generation = sango_species_base::live::generation();
+        let Some(garc) = self.garc.as_ref() else { return };
+        // The menu counts from 1: the name at the place n is the one of the file n + 1.
+        self.names = (1..garc.file_count()).map(file_label).collect();
+        self.sounds = sounds_of(garc, &self.names);
     }
 
     /// Reads the open choreography: the SD card first, then the game.
@@ -734,6 +759,11 @@ impl Module for Choreography {
             self.root = Some(root);
             self.open(dump);
         }
+        // A move that the user renamed has its new name in the lists.
+        sango_species_base::live::refresh(session);
+        if self.names_generation != sango_species_base::live::generation() {
+            self.make_names();
+        }
         if let Some(message) = &self.error {
             ui.label(egui::RichText::new(message).color(color::ROSE));
             return;
@@ -792,6 +822,12 @@ mod test {
         assert_eq!(choreography.last_frame(), 200);
         assert_eq!(choreography.cut(50, 10), 0);
         assert_eq!(MoveChoreography::parse(&choreography.to_bytes()).unwrap(), choreography);
+    }
+
+    #[test]
+    fn the_file_of_a_move_has_the_name_of_the_move() {
+        assert_eq!((file_label(120), file_label(MOVE_FILES + 503)), ("Pound".to_string(), "Scald".to_string()));
+        assert_eq!(file_label(1), "Battle Scene 1");
     }
 
     /// With the dump: the menu of the sounds says which choreographies play each sound.

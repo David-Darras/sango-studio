@@ -70,8 +70,8 @@ pub fn export(library: &Library) -> String {
     for species in 1..=SPECIES_COUNT {
         for form in 0..library.form_count(species) {
             let Some(evolutions) = library.current(species, form) else { continue };
-            let into: Vec<&str> = evolutions.list.iter().map(|e| names::SPECIES.get((e.species as usize).wrapping_sub(1)).copied().unwrap_or("-")).collect();
-            let _ = write!(out, "{species},{form},{},{}", names::SPECIES[species - 1], into.join(";"));
+            let into: Vec<String> = evolutions.list.iter().map(|e| crate::species_name(e.species as usize)).collect();
+            let _ = write!(out, "{species},{form},{},{}", crate::species_name(species), into.join(";"));
             for slot in 0..SLOTS {
                 let e = evolutions.list.get(slot).copied().unwrap_or_default();
                 let _ = write!(out, ",{},{},{}", e.method, e.argument, e.species);

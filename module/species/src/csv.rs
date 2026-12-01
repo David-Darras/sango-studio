@@ -103,7 +103,7 @@ pub fn export(garc: &Garc, sd: Option<&SdCard>, pokedex: Option<&PokedexData>) -
                 "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
                 species,
                 form,
-                names::SPECIES[species - 1],
+                crate::species_name(species),
                 d.base_hp,
                 d.base_attack,
                 d.base_defense,

@@ -327,6 +327,8 @@ impl App {
         let margin = if self.modules.get(self.current).is_some_and(|module| module.title() == "3D Maps") { 0.0 } else { 18.0 };
         let frame = egui::Frame::none().fill(color::WHITE).inner_margin(egui::Margin::same(margin));
         // The menus of Pokémon, items and moves read the dump and the SD card of the session.
+        // The names that the user changed show in every page.
+        sango_species_base::live::refresh(&self.session);
         sango_species::menus::set_source(&self.session);
         // Another save file gives the menus of the languages another first language.
         let seen = egui::Id::new("sango_language_save");

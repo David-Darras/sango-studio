@@ -29,7 +29,7 @@ use crate::data::SpeciesData;
 use crate::learnset::{machine_is_set, move_name, set_machine, Slot};
 use crate::machines::MACHINES;
 use crate::move_names::MOVE;
-use crate::{file_index, names, sd_path, SPECIES_COUNT};
+use crate::{file_index, sd_path, SPECIES_COUNT};
 use sango_core::learnset::{self, EggMoves, LevelUp, LevelUpMove, MAX_LEVEL_UP_MOVES};
 use sango_core::{Garc, SdCard};
 use std::collections::{BTreeMap, HashSet};
@@ -128,7 +128,7 @@ pub fn export(library: &Library) -> String {
     out.push('\n');
     let line = |out: &mut String, species: usize, form: usize, group: Group, level: Option<u16>, id: u16| {
         let level = level.map_or(String::new(), |level| level.to_string());
-        let _ = writeln!(out, "{species},{form},{},{},{level},{id},{}", names::SPECIES[species - 1], group.name(), move_name(id));
+        let _ = writeln!(out, "{species},{form},{},{},{level},{id},{}", crate::species_name(species), group.name(), move_name(id));
     };
     for species in 1..=SPECIES_COUNT {
         for form in 0..library.form_count(species) {

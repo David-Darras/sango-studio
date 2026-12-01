@@ -7,6 +7,7 @@ pub mod data;
 pub mod extras;
 pub mod form_names;
 pub mod icons;
+pub mod live;
 pub mod move_names;
 pub mod names;
 
@@ -22,6 +23,11 @@ use sango_core::{Clim, Garc};
 use sango_ui::theme::color;
 use sango_ui::{egui, widget, Session};
 use std::collections::HashMap;
+
+/// The name of a type: a type of the game or a new type of the user, or "-".
+pub fn type_name(kind: u8) -> String {
+    battle_icons::custom_type_name(kind).or_else(|| names::TYPE.get(kind as usize).map(|name| name.to_string())).unwrap_or_else(|| "-".to_string())
+}
 
 /// The number of the archive that has the data of the species.
 pub const ARCHIVE: usize = 195;

@@ -5,11 +5,11 @@
 //! The tiers (Uber, OU, UU...), the learnable moves and the sets come from `gen6.rs` (see `tools/gen_gen6.js`).
 
 use crate::gen6::{self, Set};
-use crate::showdown::{self, NATURES};
+use crate::showdown;
 use sango_ui::focus;
 use sango_ui::picker::{picker, Group};
 use sango_core::trainer::{self as data, BattleExtras, PokemonExtras, Team, TrainerPokemon};
-use sango_species::{battle_icons, SpeciesIcons, Summary, ABILITY_NAMES, ITEM_NAMES, MOVE_NAMES, SPECIES, TYPE_NAMES};
+use sango_species::{battle_icons, live, species_name, SpeciesIcons, Summary, MOVE_NAMES, TYPE_NAMES};
 use sango_ui::theme::color;
 use sango_ui::{egui, widget, Session};
 
@@ -18,8 +18,6 @@ pub const SHOWDOWN_LINK: &str = "https://play.pokemonshowdown.com/teambuilder";
 
 /// The stats, in the order of the files.
 const STATS: [&str; 6] = ["HP", "Attack", "Defense", "Sp. Atk", "Sp. Def", "Speed"];
-/// The stat that a nature raises or lowers, from the number of the nature: Attack, Defense, Speed, Sp. Atk, Sp. Def.
-const NATURE_STATS: [usize; 5] = [1, 2, 5, 3, 4];
 /// The most EVs of a stat and in all, in the games.
 const EV_STAT_MAX: u32 = 252;
 const EV_TOTAL_MAX: u32 = 510;
@@ -78,12 +76,9 @@ fn used_by_sets(species: usize, pick: impl Fn(&Set) -> Vec<u16>) -> Vec<u16> {
     counts.into_iter().map(|(thing, _)| thing).collect()
 }
 
-fn species_name(species: usize) -> &'static str {
-    SPECIES.get(species.wrapping_sub(1)).copied().unwrap_or("?")
-}
-
-fn entry(list: &[&str], number: u16) -> (u16, String) {
-    (number, list.get((number as usize).wrapping_sub(1)).copied().unwrap_or("?").to_string())
+/// The entry of a menu: a number and its name in a list of names.
+fn entry(list: &[String], number: u16) -> (u16, String) {
+    (number, live::name_in(list, number as usize))
 }
 
 /// The stat of a Pokémon at a level, with the formula of the games.
@@ -92,39 +87,28 @@ fn final_stat(stat: usize, base: u32, level: u32, iv: u32, ev: u32, nature: u8) 
     if stat == 0 {
         return core + level + 10;
     }
-    let plain = core + 5;
-    match nature_change(nature, stat) {
-        1 => plain * 110 / 100,
-        -1 => plain * 90 / 100,
-        _ => plain,
-    }
+    live::natures().apply(nature as usize, stat - 1, core + 5)
 }
 
-/// 1 when the nature raises the stat, -1 when it lowers it, else 0.
+/// 1 when the nature raises the stat (1 Attack to 5 Speed), -1 when it lowers it, else 0.
 fn nature_change(nature: u8, stat: usize) -> i32 {
-    if nature >= 25 {
-        return 0;
-    }
-    let (up, down) = (NATURE_STATS[nature as usize / 5], NATURE_STATS[nature as usize % 5]);
-    if up == down {
-        0
-    } else if stat == up {
-        1
-    } else if stat == down {
-        -1
-    } else {
-        0
-    }
+    live::natures().natures.get(nature as usize).and_then(|n| n.change.get(stat.wrapping_sub(1))).map_or(0, |&change| i32::from(change.signum()))
 }
 
 /// The text of a nature with the stats that it changes: "Adamant (+Atk, -Sp. Atk)".
 fn nature_text(nature: u8) -> String {
-    let Some(name) = NATURES.get(nature as usize) else { return "Of the game".to_string() };
-    let find = |sign: i32| (1..6).find(|&stat| nature_change(nature, stat) == sign).map(|stat| STATS[stat]);
-    match (find(1), find(-1)) {
-        (Some(up), Some(down)) => format!("{name} (+{up}, -{down})"),
-        _ => format!("{name} (neutral)"),
+    let Some(name) = live::natures().natures.get(nature as usize).map(|n| n.name.clone()) else { return "Of the game".to_string() };
+    let changes: Vec<String> = (1..6).filter_map(|stat| match nature_change(nature, stat) {
+        1 => Some(format!("+{}", STATS[stat])),
+        -1 => Some(format!("-{}", STATS[stat])),
+        _ => None,
+    }).collect();
+    if changes.is_empty() {
+        return format!("{name} (neutral)");
     }
+    // The raised stats come first.
+    let (up, down): (Vec<String>, Vec<String>) = changes.into_iter().partition(|change| change.starts_with('+'));
+    format!("{name} ({})", up.into_iter().chain(down).collect::<Vec<_>>().join(", "))
 }
 
 impl Builder {
@@ -163,18 +147,18 @@ impl Builder {
         if team.moves {
             for &mv in pokemon.moves.iter().filter(|&&mv| mv != 0) {
                 if learns(species, mv as usize) == Some(false) {
-                    list.push(format!("{} cannot learn {} in Gen 6.", species_name(species), MOVE_NAMES.get((mv as usize).wrapping_sub(1)).unwrap_or(&"?")));
+                    list.push(format!("{} cannot learn {} in Gen 6.", species_name(species), live::move_name(mv as usize)));
                 }
             }
             for (at, &mv) in pokemon.moves.iter().enumerate() {
                 if mv != 0 && pokemon.moves[..at].contains(&mv) {
-                    list.push(format!("{} is twice in the moves.", MOVE_NAMES.get((mv as usize).wrapping_sub(1)).unwrap_or(&"?")));
+                    list.push(format!("{} is twice in the moves.", live::move_name(mv as usize)));
                 }
             }
         }
         if let (Some(summary), ability) = (self.summary(species), self.ability_shown(pokemon, more)) {
             if ability != 0 && !summary.abilities.iter().any(|&a| u16::from(a) == ability) {
-                list.push(format!("{} does not have the ability {}.", species_name(species), ABILITY_NAMES.get((ability as usize).wrapping_sub(1)).unwrap_or(&"?")));
+                list.push(format!("{} does not have the ability {}.", species_name(species), live::ability_name(ability as usize)));
             }
         }
         let total: u32 = more.evs.iter().map(|&v| u32::from(v)).sum();
@@ -286,7 +270,7 @@ impl Builder {
                     let icon = egui::Rect::from_min_size(egui::pos2(rect.left() + 6.0, rect.center().y - 15.0), egui::vec2(40.0, 30.0));
                     ui.painter().image(texture.id(), icon, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
                 }
-                let name = extras.pokemon.get(place).map(|m| m.nickname.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| SPECIES.get((pokemon.species as usize).wrapping_sub(1)).unwrap_or(&"?").to_string());
+                let name = extras.pokemon.get(place).map(|m| m.nickname.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| species_name(pokemon.species as usize));
                 ui.painter().text(egui::pos2(rect.left() + 52.0, rect.center().y - 8.0), egui::Align2::LEFT_CENTER, name, egui::FontId::proportional(14.0), color::TEXT);
                 ui.painter().text(egui::pos2(rect.left() + 52.0, rect.center().y + 9.0), egui::Align2::LEFT_CENTER, format!("Lv. {} · {}", pokemon.level, gen6::TIER_NAMES[tier_of(pokemon.species as usize)]), egui::FontId::proportional(12.0), color::MUTED);
                 if response.clicked() {
@@ -330,7 +314,7 @@ impl Builder {
                 if let Some(texture) = self.icons.get(ui.ctx(), pokemon.species as usize) {
                     ui.image((texture.id(), egui::vec2(40.0, 30.0)));
                 }
-                ui.label(egui::RichText::new(SPECIES.get((pokemon.species as usize).wrapping_sub(1)).copied().unwrap_or("?")).strong().size(18.0));
+                ui.label(egui::RichText::new(species_name(pokemon.species as usize)).strong().size(18.0));
                 widget::badge(ui, gen6::TIER_NAMES[tier_of(pokemon.species as usize)], color::ACCENT);
                 if let Some(summary) = summary {
                     for kind in if summary.types[0] == summary.types[1] { vec![summary.types[0]] } else { summary.types.to_vec() } {
@@ -468,7 +452,7 @@ impl Builder {
         }
         row(ui, "Ability", &mut |ui| {
             let mut value = if more.ability != 0 { more.ability } else { summary_ability(&summary, pokemon.ability.max(1) as usize - 1) };
-            let shown = if value == 0 { "(random of the first two)".to_string() } else { entry(&ABILITY_NAMES, value).1 };
+            let shown = if value == 0 { "(random of the first two)".to_string() } else { entry(&live::abilities(), value).1 };
             let own: Vec<u16> = summary.map(|s| s.abilities.iter().map(|&a| u16::from(a)).collect()).unwrap_or_default();
             if picker(ui, &format!("builder_ability_{place}"), &shown, width, &mut value, None, || {
                 let used = used_by_sets(species, |set| vec![set.ability]);
@@ -480,12 +464,12 @@ impl Builder {
                 }
                 let hidden = own.get(2).copied().unwrap_or(0);
                 let name = |a: u16| {
-                    let (number, text) = entry(&ABILITY_NAMES, a);
+                    let (number, text) = entry(&live::abilities(), a);
                     (number, if a == hidden && own.get(..2).is_some_and(|first| !first.contains(&a)) { format!("{text} (hidden)") } else { text })
                 };
                 let mut groups = vec![Group { title: "Abilities of the species".to_string(), entries: legal_list.iter().map(|&a| name(a)).collect() }];
                 if !legal {
-                    groups.push(Group { title: "Other abilities (not legal)".to_string(), entries: (1..=ABILITY_NAMES.len() as u16).filter(|a| !legal_list.contains(a) && !ABILITY_NAMES[*a as usize - 1].is_empty()).map(|a| entry(&ABILITY_NAMES, a)).collect() });
+                    groups.push(Group { title: "Other abilities (not legal)".to_string(), entries: (1..=live::abilities().len() as u16).filter(|a| !legal_list.contains(a) && !live::abilities()[*a as usize - 1].is_empty()).map(|a| entry(&live::abilities(), a)).collect() });
                 }
                 groups
             }) {
@@ -497,7 +481,7 @@ impl Builder {
             let mut value = u16::from(more.nature);
             let shown = nature_text(more.nature);
             if picker(ui, &format!("builder_nature_{place}"), &shown, width, &mut value, None, || {
-                vec![Group { title: "Natures".to_string(), entries: std::iter::once((255u16, "Of the game".to_string())).chain((0..25u8).map(|n| (u16::from(n), nature_text(n)))).collect() }]
+                vec![Group { title: "Natures".to_string(), entries: std::iter::once((255u16, "Of the game".to_string())).chain((0..live::natures().natures.len() as u8).map(|n| (u16::from(n), nature_text(n)))).collect() }]
             }) {
                 more.nature = value as u8;
             }
@@ -528,7 +512,7 @@ impl Builder {
             row(ui, "Popular set", &mut |ui| {
                 let mut chosen = 0u16;
                 if picker(ui, &format!("builder_set_{place}"), "Load a set of the players", width, &mut chosen, None, || {
-                    vec![Group { title: "Sets of Smogon".to_string(), entries: sets.iter().enumerate().map(|(at, set)| (at as u16 + 1, format!("{} — {}", set.name, entry(&ITEM_NAMES, set.item).1))).collect() }]
+                    vec![Group { title: "Sets of Smogon".to_string(), entries: sets.iter().enumerate().map(|(at, set)| (at as u16 + 1, format!("{} — {}", set.name, entry(&live::items(), set.item).1))).collect() }]
                 }) && chosen > 0 {
                     let set = &sets[chosen as usize - 1];
                     pokemon.item = set.item;
@@ -640,6 +624,30 @@ mod test {
         assert_eq!(nature_change(3, 1), 1);
         assert_eq!(nature_change(3, 3), -1);
         assert_eq!(nature_change(0, 1), 0);
+    }
+
+    #[test]
+    fn a_nature_of_the_user_has_its_name_and_changes_the_stats() {
+        let folder = std::env::temp_dir().join(format!("sango_builder_natures_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let sd = sango_core::SdCard::open_with(folder.to_str().unwrap(), None).unwrap();
+        sd.write("nature/natures.csv", b"25,900,0,0,0,700,xxx").unwrap();
+        let session = Session { dump: None, sd: Some(sd), save_file: None, focus_page: false };
+        live::refresh(&session);
+        assert_eq!(nature_text(25), "xxx (+Attack, +Speed)");
+        // Attack: (2 x 100 + 31) x 50 / 100 + 5 = 120, then 120 x 1000 / 100.
+        assert_eq!(final_stat(1, 100, 50, 31, 0, 25), 1200);
+        // The Showdown text keeps the nature.
+        let mut team = Team { moves: false, items: false, pokemon: vec![TrainerPokemon::new(25, 50)] };
+        let mut extras = BattleExtras { weather: 0, terrain: 0, field: 0, pokemon: vec![PokemonExtras::none()] };
+        extras.pokemon[0].nature = 25;
+        let text = showdown::export(&team, &extras, &|_, _| 0);
+        assert!(text.contains("xxx Nature"), "{text}");
+        let (found, problems) = showdown::import(&text);
+        assert_eq!((found[0].more.nature, problems.len()), (25, 0), "{problems:?}");
+        team.pokemon.clear();
+        live::refresh(&Session { dump: None, sd: None, save_file: None, focus_page: false });
     }
 
     #[test]
