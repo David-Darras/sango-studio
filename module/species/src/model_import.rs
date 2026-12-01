@@ -2,9 +2,11 @@
 //!
 //! The work runs in a thread: the conversion and the writing of all the model files of the packs take some seconds.
 
+use sango_core::model::Texture;
 use sango_core::{Dump, Garc, SdCard};
 use sango_modelport::convert::{Templates, POOL};
 use sango_modelport::files::TemplatePacks;
+use sango_pack::pack::ModelRef;
 use sango_pack::{Library, Ref};
 use std::path::PathBuf;
 
@@ -45,6 +47,141 @@ fn templates(archive: &Garc) -> Result<(Templates, TemplatePacks), String> {
     Ok((templates, packs))
 }
 
+/// The places of the model, of its pictures and of its shiny pictures among the files of a model.
+const SHAPE: usize = 0;
+const PICTURES: usize = 2;
+const SHINY_PICTURES: usize = 3;
+
+/// The most that two pictures of the same material can differ (the mean difference of a colour, 0 to 255) so that the new one still
+/// takes the shiny colours of the old one: another art keeps its own colours.
+const MOST_DIFFERENCE: u64 = 24;
+
+/// The files of a model that was there: the model, the pictures and the shiny pictures.
+struct Colours {
+    model: Vec<u8>,
+    pictures: Vec<u8>,
+    shiny: Vec<u8>,
+}
+
+/// The pictures of a file of pictures of a model.
+fn pictures(file: &[u8]) -> Result<(Vec<u8>, Vec<Texture>), String> {
+    let inside = sango_modelport::pc::entries(file)?.first().ok_or("A file of pictures is empty.")?.to_vec();
+    let found = sango_core::model::parse_textures(&inside)?;
+    Ok((inside, found))
+}
+
+/// The picture with another size: each pixel takes the nearest pixel of the picture.
+fn resized(picture: &Texture, width: usize, height: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(width * height * 4);
+    for y in 0..height {
+        for x in 0..width {
+            let at = ((y * picture.height / height) * picture.width + x * picture.width / width) * 4;
+            out.extend_from_slice(&picture.rgba[at..at + 4]);
+        }
+    }
+    out
+}
+
+/// The rows of a picture from the last one to the first one.
+fn upside_down(rgba: &[u8], width: usize) -> Vec<u8> {
+    rgba.chunks(width * 4).rev().flatten().copied().collect()
+}
+
+/// How much two pictures of the same size differ.
+fn distance(a: &[u8], b: &[u8]) -> u64 {
+    a.iter().zip(b).map(|(x, y)| u64::from(x.abs_diff(*y))).sum()
+}
+
+/// The name of the picture of each material of the model of a file.
+fn material_pictures(file: &[u8]) -> Result<Vec<(String, String)>, String> {
+    let inside = sango_modelport::pc::entries(file)?.first().ok_or("A model file is empty.")?.to_vec();
+    let model = sango_core::model::parse_model(&inside)?;
+    Ok(model.materials.into_iter().map(|m| (m.name, m.texture.trim_end_matches(".tga").to_string())).collect())
+}
+
+/// Gives the new files the shiny colours of a model that was there. The picture of a material of the new model takes the colours of the
+/// picture of the material with the same name, when this one has other colours when shiny and looks like the new picture. Gives the
+/// number of pictures that took them.
+fn keep_shiny(files: &mut [Vec<u8>], before: &Colours) -> Result<usize, String> {
+    let new_materials = material_pictures(files.get(SHAPE).ok_or("The model has no shape.")?)?;
+    let old_materials = material_pictures(&before.model)?;
+    let (mut shiny, new) = pictures(files.get(SHINY_PICTURES).ok_or("The model has no shiny pictures.")?)?;
+    let (_, normal) = pictures(&before.pictures)?;
+    let (_, old) = pictures(&before.shiny)?;
+    let mut kept = 0;
+    for picture in &new {
+        // The name that the model before gave to the picture of a material that the new model draws with this picture.
+        let names = new_materials.iter().filter(|(_, used)| *used == picture.name);
+        let found = names.filter_map(|(material, _)| old_materials.iter().find(|(name, _)| name == material)).find_map(|(_, name)| {
+            Some((normal.iter().find(|t| t.name == *name)?, old.iter().find(|t| t.name == *name)?))
+        });
+        let Some((plain, coloured)) = found else { continue };
+        // A picture that is the same when shiny (the eyes) stays the new one.
+        if (plain.width, plain.height) == (coloured.width, coloured.height) && plain.rgba == coloured.rgba {
+            continue;
+        }
+        // A file of the pictures can keep its rows in the other order: the normal picture tells.
+        let like_new = resized(plain, picture.width, picture.height);
+        let (straight, turned) = (distance(&picture.rgba, &like_new), distance(&picture.rgba, &upside_down(&like_new, picture.width)));
+        let flipped = turned < straight;
+        if straight.min(turned) / picture.rgba.len().max(1) as u64 > MOST_DIFFERENCE {
+            continue;
+        }
+        let mut colours = resized(coloured, picture.width, picture.height);
+        if flipped {
+            colours = upside_down(&colours, picture.width);
+        }
+        shiny = sango_core::model::replace_texture(&shiny, &picture.name, &colours)?;
+        kept += 1;
+    }
+    if kept > 0 {
+        files[SHINY_PICTURES] = sango_modelport::pc::pack(&[shiny]);
+    }
+    Ok(kept)
+}
+
+/// The files of a model of the game that hold its colours.
+fn game_colours(archive: &Garc, species: u32, slot: usize) -> Result<Colours, String> {
+    let base = first_file(archive, species)? + slot * 8;
+    Ok(Colours { model: game_file(archive, base + SHAPE)?, pictures: game_file(archive, base + PICTURES)?, shiny: game_file(archive, base + SHINY_PICTURES)? })
+}
+
+/// The colours of the models that the target of an import has: the models of the packs first (the newest first), then the model of
+/// the game.
+fn colours_before(library: &Library, archive: &Garc, request: &Request) -> Vec<Colours> {
+    let of_files = |files: Vec<Vec<u8>>| Some(Colours { model: files.get(SHAPE)?.clone(), pictures: files.get(PICTURES)?.clone(), shiny: files.get(SHINY_PICTURES)?.clone() });
+    let of_game = |species: u32, slot: usize| game_colours(archive, species, slot).ok();
+    let mut found = Vec::new();
+    match request {
+        Request::ImportGame { species, slot, .. } => {
+            for pack in library.packs.iter().rev() {
+                for replacement in pack.replacements.iter().filter(|r| r.species == *species && r.slot == *slot) {
+                    found.extend(pack.read_model(&replacement.model).ok().and_then(of_files));
+                }
+            }
+            found.extend(of_game(u32::from(*species), usize::from(*slot)));
+        }
+        Request::Import { species, form, .. } => {
+            for pack in library.packs.iter().rev() {
+                let own = match (species, *form) {
+                    (Ref::Key(name), 0) => pack.species.iter().find(|s| s.name == *name).map(|s| Some(&s.model)),
+                    _ => pack.forms.iter().find(|f| f.species == *species && f.form == *form).map(|f| f.model.as_ref()),
+                };
+                match own.flatten() {
+                    Some(ModelRef::File { file }) => found.extend(pack.read_model(file).ok().and_then(of_files)),
+                    Some(ModelRef::Native { native }) => found.extend(of_game(u32::from(*native), 0)),
+                    None => {}
+                }
+            }
+            if let Ref::Game(number) = species {
+                found.extend(of_game(u32::from(*number), usize::from(*form)));
+            }
+        }
+        _ => {}
+    }
+    found
+}
+
 /// Does the work and writes everything on the SD card (the pack, the registry, the table and the model files of the plugin).
 pub fn run(sd_root: &str, dump_root: &str, request: &Request) -> Result<String, String> {
     let sd = SdCard::open(sd_root)?;
@@ -55,13 +192,26 @@ pub fn run(sd_root: &str, dump_root: &str, request: &Request) -> Result<String, 
             let source = sango_modelport::gltf::read(file)?;
             let archive = Garc::open(&dump.archive(8))?;
             let (templates, packs) = templates(&archive)?;
-            let files = sango_modelport::files::model_files(&source, &templates, &packs, model_name, *scale)?;
+            let mut files = sango_modelport::files::model_files(&source, &templates, &packs, model_name, *scale)?;
+            // The glTF file has one set of colours: the shiny ones come from the model that was there, when the names fit.
+            let mut kept = 0;
+            for before in colours_before(&library, &archive, request) {
+                // A model before that cannot be read gives no colours: the import goes on.
+                kept = keep_shiny(&mut files, &before).unwrap_or(0);
+                if kept > 0 {
+                    break;
+                }
+            }
             match request {
                 Request::Import { species, form, model_name, .. } => library.set_form_model(&sd, species, *form, Some(files), model_name)?,
                 Request::ImportGame { species, slot, .. } => library.replace_game_model(&sd, *species, *slot, Some(files))?,
                 _ => unreachable!(),
             }
-            format!("Imported {}. Restart the game to see it.", file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
+            let colours = match kept {
+                0 => "Its shiny colours are the normal ones: no picture of the model before has the same name.".to_string(),
+                kept => format!("The shiny colours of the model before were kept ({kept} picture(s))."),
+            };
+            format!("Imported {}. {colours} Restart the game to see it.", file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
         }
         Request::Reset { species, form } => {
             library.set_form_model(&sd, species, *form, None, "")?;
@@ -83,7 +233,7 @@ pub fn run(sd_root: &str, dump_root: &str, request: &Request) -> Result<String, 
 #[cfg(test)]
 mod test {
     use super::*;
-    use sango_pack::pack::{self, ModelRef, Pack, PackSpecies};
+    use sango_pack::pack::{self, Pack, PackSpecies};
 
     struct VecFiles(Vec<Vec<u8>>);
 
@@ -100,6 +250,51 @@ mod test {
         let rz = [[cz, -sz, 0.0], [sz, cz, 0.0], [0.0, 0.0, 1.0]];
         let mul = |a: [[f32; 3]; 3], b: [[f32; 3]; 3]| -> [[f32; 3]; 3] { std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| a[i][k] * b[k][j]).sum())) };
         mul(rz, mul(ry, rx))
+    }
+
+    /// With the dump: a model of the game that is exported and imported again keeps its shiny colours.
+    #[test]
+    fn an_imported_model_keeps_its_shiny_colours() {
+        let Ok(dump_root) = std::env::var("SANGO_DUMP") else { return };
+        let dump = Dump::open(&dump_root).unwrap();
+        let archive = Garc::open(&dump.archive(8)).unwrap();
+        let (templates, packs) = templates(&archive).unwrap();
+        for species in [25u32, 252, 6] {
+            let glb = crate::model_tab::glb_of_game_model(&archive, species as usize).unwrap();
+            let source = sango_modelport::gltf::read_bytes(&glb, None).unwrap();
+            let mut files = sango_modelport::files::model_files(&source, &templates, &packs, "pm0724_00", 1.0).unwrap();
+            assert!(files[PICTURES] == files[SHINY_PICTURES], "a glTF file has one set of colours");
+            let before = game_colours(&archive, species, 0).unwrap();
+            let kept = keep_shiny(&mut files, &before).unwrap();
+            assert!(kept > 0, "{species}: no picture kept its colours");
+            assert!(files[PICTURES] != files[SHINY_PICTURES], "{species}");
+            // Each picture that has other colours when shiny is now nearer to the shiny picture of the game than to the normal one.
+            let (_, new) = pictures(&files[SHINY_PICTURES]).unwrap();
+            let (_, normal) = pictures(&before.pictures).unwrap();
+            let (_, shiny) = pictures(&before.shiny).unwrap();
+            let (new_materials, old_materials) = (material_pictures(&files[SHAPE]).unwrap(), material_pictures(&before.model).unwrap());
+            let mut compared = 0;
+            for picture in &new {
+                let Some((material, _)) = new_materials.iter().find(|(_, used)| *used == picture.name) else { continue };
+                let Some((_, name)) = old_materials.iter().find(|(other, _)| other == material) else { continue };
+                let Some(old) = shiny.iter().find(|t| t.name == *name) else { continue };
+                let plain = normal.iter().find(|t| t.name == *name).unwrap();
+                if plain.rgba == old.rgba {
+                    continue;
+                }
+                let near = |other: &Texture| {
+                    let same = resized(other, picture.width, picture.height);
+                    distance(&picture.rgba, &same).min(distance(&picture.rgba, &upside_down(&same, picture.width)))
+                };
+                assert!(near(old) < near(plain), "{species} {}: {} {}", picture.name, near(old), near(plain));
+                compared += 1;
+            }
+            assert_eq!(compared, kept, "{species}");
+            // A model with other materials keeps its own colours.
+            let mut other = sango_modelport::files::model_files(&source, &templates, &packs, "pm0724_00", 1.0).unwrap();
+            let stranger = game_colours(&archive, 150, 0).unwrap();
+            assert_eq!(keep_shiny(&mut other, &stranger).unwrap(), 0, "{species}");
+        }
     }
 
     /// With the dump of the game (`SANGO_DUMP`): the motion of a model that is exported, imported and read again moves like the original.
