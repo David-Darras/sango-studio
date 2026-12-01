@@ -72,6 +72,16 @@ pub fn order() -> impl Iterator<Item = usize> {
     std::iter::once(first).chain((0..LANGUAGES.len()).filter(move |i| *i != first))
 }
 
+/// The language of the texts of a page, on a line of its own. A page draws it above the area that scrolls: the user changes the
+/// language wherever it is in the page.
+pub fn bar(ui: &mut egui::Ui, id: impl std::hash::Hash, language: &mut usize) {
+    ui.horizontal(|ui| {
+        ui.label("Language").on_hover_text("The language of the texts that the page shows and changes.");
+        menu(ui, id, language, None);
+    });
+    ui.add_space(6.0);
+}
+
 /// The menu of the languages: a button with the tag and the name of the chosen language, and a list of the languages with their tags. `width` is the width of
 /// the list button (`None`: 190 points). The response says when the choice changed.
 pub fn menu(ui: &mut egui::Ui, id: impl std::hash::Hash, language: &mut usize, width: Option<f32>) -> egui::Response {

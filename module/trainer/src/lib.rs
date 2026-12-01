@@ -216,11 +216,6 @@ fn named_menu(ui: &mut egui::Ui, id: &str, value: &mut u32, entries: &[(u32, Str
     }
 }
 
-/// The menu of the languages.
-fn language_menu(ui: &mut egui::Ui, id: &str, language: &mut usize, width: f32) {
-    sango_ui::language::menu(ui, id, language, Some(width));
-}
-
 impl Trainer {
     /// Opens the archives of the dump and reads the names for the list.
     fn open_store(&mut self, session: &Session) {
@@ -512,7 +507,6 @@ impl Trainer {
             egui::Grid::new("trainer_general").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
                 name!(ui, "Name", open, game, names[language]);
                 ui.horizontal(|ui| {
-                    language_menu(ui, "trainer_language", &mut self.language, 150.0);
                     ui.add(egui::TextEdit::singleline(&mut open.names[language]).desired_width(240.0));
                 });
                 ui.end_row();
@@ -652,7 +646,6 @@ impl Trainer {
             egui::Grid::new("trainer_class_grid").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
                 name!(ui, "Name", open, game, class_names[language]);
                 ui.horizontal(|ui| {
-                    language_menu(ui, "class_language", &mut self.language, 150.0);
                     ui.add(egui::TextEdit::singleline(&mut open.class_names[language]).desired_width(240.0));
                 });
                 ui.end_row();
@@ -711,8 +704,6 @@ impl Trainer {
             ui.label(widget::title("Messages"));
             ui.label(widget::hint("What the trainer says: before the battle, when it loses, after the battle... Only the messages that the game gives to this trainer are here. A message can be shared with another trainer: it changes for both."));
             ui.add_space(4.0);
-            language_menu(ui, "trainer_messages_language", &mut self.language, 180.0);
-            ui.add_space(6.0);
             if open.messages.is_empty() {
                 ui.label(widget::hint("This trainer has no message."));
             }
@@ -1002,6 +993,10 @@ impl Module for Trainer {
                 ui.add_space(8.0);
                 widget::tabs(ui, "trainer", &TABS, &mut self.tab);
                 ui.add_space(6.0);
+                // The team has no text.
+                if self.tab != 1 {
+                    sango_ui::language::bar(ui, "trainer_language", &mut self.language);
+                }
                 egui::ScrollArea::vertical().id_salt("trainer_tab").auto_shrink([false, false]).show(ui, |ui| match self.tab {
                     0 => self.general_tab(ui),
                     1 => self.team_tab(ui),

@@ -1349,7 +1349,7 @@ impl Viewer {
             }
             Confirm::FlattenBlock => {
                 self.status = match self.editor.flatten_ground() {
-                    Ok(()) => "The terrain is flat. (Undo with Ctrl+Z.) Export to write the block.".into(),
+                    Ok(()) => "The terrain is flat. (Undo with Ctrl+Z.) Save to write the block.".into(),
                     Err(message) => format!("Cannot flatten the terrain: {message}"),
                 };
                 self.heights = None;
@@ -1641,7 +1641,7 @@ impl Viewer {
                         Ok(_) => {
                             self.ev.matrix = Some(layout);
                             self.ev.neigh_key = None;
-                            format!("The cell ({c}, {r}) is empty. Export, then start the game again.")
+                            format!("The cell ({c}, {r}) is empty. Save, then start the game again.")
                         }
                         Err(message) => format!("Cannot empty the cell: {message}"),
                     };
@@ -1776,7 +1776,7 @@ impl Viewer {
             events::write_matrix_override(&self.arc_dir, &sd, at.matrix, &layout)?;
             // 3. The file of the map: a copy of the file of a real map of the world, with no event.
             events::write_zone_pack(&self.arc_dir, &sd, zone, template, &MapEvents::default())?;
-            Ok(format!("The map {zone} is made in the cell ({c}, {r}) of the world {}, with the block {block}{}. It has no name yet (the game calls it as the map {zone} of the test world). {pictures} Export, then start the game again.", at.matrix, if self.newmap_share { format!(" (shared with the block {source})") } else { format!(", a copy of the block {source}") }))
+            Ok(format!("The map {zone} is made in the cell ({c}, {r}) of the world {}, with the block {block}{}. It has no name yet (the game calls it as the map {zone} of the test world). {pictures} Save, then start the game again.", at.matrix, if self.newmap_share { format!(" (shared with the block {source})") } else { format!(", a copy of the block {source}") }))
         })();
         match result {
             Ok(message) => {
@@ -1951,7 +1951,7 @@ impl Viewer {
             self.events_save();
         }
         self.refresh(frame);
-        self.status = format!("Block {} is clear: no object, no grass, no ledge, {doors} door models, {removed} events taken away. Export to write the block.", self.editor.block_id());
+        self.status = format!("Block {} is clear: no object, no grass, no ledge, {doors} door models, {removed} events taken away. Save to write the block.", self.editor.block_id());
     }
 
     /// Gives a block back to the game: its file is taken off the SD card and
@@ -2116,7 +2116,7 @@ impl Viewer {
                     self.heights = Some(self.ground_heights());
                     self.refresh(frame);
                 }
-                self.status = format!("What went out of the block is cut ({removed} triangles, and the objects outside). Export to write the block. Restore the original block to go back.");
+                self.status = format!("What went out of the block is cut ({removed} triangles, and the objects outside). Save to write the block. Restore the original block to go back.");
             }
             Err(message) => self.status = format!("Cannot cut the block: {message}"),
         }
@@ -2155,7 +2155,7 @@ impl Viewer {
                     self.heights = Some(self.ground_heights());
                     self.refresh(frame);
                 }
-                self.status = format!("{}The block is turned (ground, objects, grass, collision, tiles, door models). The events (characters, signs, warps, triggers) did not turn. Turn it the other way to go back. Export to write the block.", shared.map_or(String::new(), |b| format!("This cell has its own block now ({b}); the other cells keep theirs. ")));
+                self.status = format!("{}The block is turned (ground, objects, grass, collision, tiles, door models). The events (characters, signs, warps, triggers) did not turn. Turn it the other way to go back. Save to write the block.", shared.map_or(String::new(), |b| format!("This cell has its own block now ({b}); the other cells keep theirs. ")));
             }
             Err(message) => self.status = format!("Cannot turn the block: {message}"),
         }
@@ -2568,7 +2568,7 @@ impl Viewer {
             Action::Launch => {
                 let exported = self.export_all();
                 self.status = match exported {
-                    Err(message) => format!("Export failed, the game is not started: {message}"),
+                    Err(message) => format!("Save failed, the game is not started: {message}"),
                     Ok(message) => match {
                         crate::config::save_launch(&self.emulator_path, &self.game_path);
                         std::process::Command::new(&self.emulator_path).arg(&self.game_path).spawn()
@@ -2583,7 +2583,7 @@ impl Viewer {
                 let result = self.export_all();
                 self.status = match result {
                     Ok(message) => message,
-                    Err(message) => format!("Export failed: {message}"),
+                    Err(message) => format!("Save failed: {message}"),
                 };
                 return;
             }
@@ -3364,10 +3364,10 @@ impl Viewer {
                         ui.label("Project file");
                         ui.text_edit_singleline(&mut self.project_path);
                         ui.horizontal(|ui| {
-                            if ui.button("Save").on_hover_text("Save the project (Ctrl+S)").clicked() {
+                            if ui.button("Export").on_hover_text("Export the project (Ctrl+E)").clicked() {
                                 action = Some(Action::SaveProject);
                             }
-                            if ui.button("Load").on_hover_text("Load the project (Ctrl+O)").clicked() {
+                            if ui.button("Import").on_hover_text("Import a project (Ctrl+O)").clicked() {
                                 action = Some(Action::LoadProject);
                             }
                         });

@@ -65,7 +65,7 @@ type Edited = (Vec<rules::CustomAbility>, std::collections::HashMap<(usize, usiz
 
 impl Default for Ability {
     fn default() -> Self {
-        Ability { root: None, id: 1, status: None, list_names: None, modified: Default::default(), usage: Vec::new(), usage_ready: false, species_table: SpeciesTable::default(), texts: texts::AbilityTexts::default(), tools: tools::Tools::default(), store: custom::Store::default(), custom_language: 2, draft: None, history: Default::default() }
+        Ability { root: None, id: 1, status: None, list_names: None, modified: Default::default(), usage: Vec::new(), usage_ready: false, species_table: SpeciesTable::default(), texts: texts::AbilityTexts::default(), tools: tools::Tools::default(), store: custom::Store::default(), custom_language: sango_ui::language::preferred(), draft: None, history: Default::default() }
     }
 }
 
@@ -324,6 +324,12 @@ impl Ability {
 
     /// The page: the texts and the reactions on the left, the Pokémon that have the ability on the right.
     fn page_view(&mut self, ui: &mut egui::Ui, session: &Session) {
+        let id = self.id;
+        if self.store.find(id).is_some_and(|entry| !entry.is_game()) {
+            sango_ui::language::bar(ui, "ability_new_language", &mut self.custom_language);
+        } else {
+            sango_ui::language::bar(ui, "ability_text_language", &mut self.texts.language);
+        }
         egui::ScrollArea::vertical().id_salt("ability_page").auto_shrink([false, false]).show(ui, |ui| {
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {

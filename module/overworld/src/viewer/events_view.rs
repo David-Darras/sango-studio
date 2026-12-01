@@ -697,7 +697,7 @@ impl Viewer {
             }
         }
         if moved > 0 && self.editor.set_props(props).is_ok() {
-            self.status = format!("{} The door model of the warp moved with it (export the block to keep it).", self.status);
+            self.status = format!("{} The door model of the warp moved with it (save the block to keep it).", self.status);
         }
     }
 
@@ -2070,7 +2070,7 @@ fn prop_fields(ui: &mut egui::Ui, d: &mut crate::edit::Prop) -> bool {
     c |= number(ui, "Scale x", &mut d.scale[0]);
     c |= number(ui, "Scale y", &mut d.scale[1]);
     c |= number(ui, "Scale z", &mut d.scale[2]);
-    ui.label("The props are saved with the block: use Export the block.");
+    ui.label("The props are saved with the block: use Save the block.");
     c
 }
 

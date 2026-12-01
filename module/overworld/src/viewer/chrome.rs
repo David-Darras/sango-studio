@@ -216,13 +216,13 @@ impl Viewer {
         let (ctrl, shift, alt) = ctx.input(|i| (i.modifiers.command, i.modifiers.shift, i.modifiers.alt));
         let pressed = |key: egui::Key| ctx.input(|i| i.key_pressed(key));
         if ctrl && pressed(egui::Key::S) {
-            cmd.action = Some(Action::SaveProject);
+            cmd.action = Some(Action::Export);
         }
         if ctrl && pressed(egui::Key::O) {
             cmd.action = Some(Action::LoadProject);
         }
         if ctrl && pressed(egui::Key::E) {
-            cmd.action = Some(Action::Export);
+            cmd.action = Some(Action::SaveProject);
         }
         // Undo and redo work whatever is selected (an object or an event).
         if ctrl && pressed(egui::Key::Z) {
@@ -291,17 +291,17 @@ impl Viewer {
         egui::TopBottomPanel::top("menu_bar").frame(panel_frame()).show_inside(parent, |ui| {
             egui::menu::bar(ui, |ui| {
                 ui.menu_button("File", |ui| {
-                    if menu_item(ui, "Save the project", "Ctrl+S", true) {
+                    if menu_item(ui, "Export the project", "Ctrl+E", true) {
                         cmd.action = Some(Action::SaveProject);
                     }
-                    if menu_item(ui, "Load the project", "Ctrl+O", true) {
+                    if menu_item(ui, "Import a project", "Ctrl+O", true) {
                         cmd.action = Some(Action::LoadProject);
                     }
                     ui.separator();
-                    if menu_item(ui, "Export the block", "Ctrl+E", true) {
+                    if menu_item(ui, "Save the block", "Ctrl+S", true) {
                         cmd.action = Some(Action::Export);
                     }
-                    if menu_item(ui, "Export and play", "F5", true) {
+                    if menu_item(ui, "Save and play", "F5", true) {
                         cmd.action = Some(Action::Launch);
                     }
                     ui.separator();
@@ -444,10 +444,10 @@ impl Viewer {
                     self.confirm = Some(Confirm::ResetWorld);
                 }
                 ui.separator();
-                if ui.add(egui::Button::new("Export").min_size(egui::vec2(66.0, 28.0))).on_hover_text("Write the block on the SD card (Ctrl+E)").clicked() {
+                if ui.add(egui::Button::new("Save").min_size(egui::vec2(66.0, 28.0))).on_hover_text("Write the block on the SD card (Ctrl+S)").clicked() {
                     cmd.action = Some(Action::Export);
                 }
-                let play = egui::Button::new(egui::RichText::new("Export and play").strong().color(egui::Color32::WHITE)).fill(color::ACCENT).min_size(egui::vec2(120.0, 30.0));
+                let play = egui::Button::new(egui::RichText::new("Save and play").strong().color(egui::Color32::WHITE)).fill(color::ACCENT).min_size(egui::vec2(120.0, 30.0));
                 if ui.add(play).on_hover_text("Write the block on the SD card, then start the game in the emulator (F5)").clicked() {
                     cmd.action = Some(Action::Launch);
                 }
@@ -463,7 +463,7 @@ impl Viewer {
     pub(super) fn status_bar(&mut self, parent: &mut egui::Ui) {
         egui::TopBottomPanel::bottom("status_bar").frame(panel_frame()).show_inside(parent, |ui| {
             ui.horizontal(|ui| {
-                let bad = ["Cannot", "Export failed", "failed", "Warning"].iter().any(|w| self.status.contains(w));
+                let bad = ["Cannot", "Save failed", "failed", "Warning"].iter().any(|w| self.status.contains(w));
                 let colour = if bad { color::ROSE } else { color::MUTED };
                 ui.add(egui::Label::new(egui::RichText::new(&self.status).color(colour)).truncate());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -540,7 +540,7 @@ impl Viewer {
                     ],
                 ),
                 ("When an event is selected", &[("Click", "select an event (a character, a warp, a sign...)"), ("G then click", "move it to a tile"), ("Arrows", "move one tile"), ("Delete", "remove it")]),
-                ("Project", &[("Ctrl+S / Ctrl+O", "save / load the project of the block"), ("Ctrl+E / F5", "export / export and play"), ("Ctrl+Z / Ctrl+Y", "undo / redo")]),
+                ("Project", &[("Ctrl+E / Ctrl+O", "export / import the project of the block"), ("Ctrl+S / F5", "save / save and play"), ("Ctrl+Z / Ctrl+Y", "undo / redo")]),
             ];
             for (title, list) in rows {
                 ui.label(section_title(title));

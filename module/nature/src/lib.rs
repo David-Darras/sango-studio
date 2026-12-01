@@ -149,15 +149,6 @@ impl Nature {
 
     fn table_card(&mut self, ui: &mut egui::Ui) {
         widget::card(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Language:");
-                // The places of NAME_LANGUAGES in the languages of the game: English, then the order of the game.
-                const GAME_PLACE: [usize; 8] = [2, 0, 1, 3, 4, 5, 6, 7];
-                let mut chosen = GAME_PLACE.get(self.language).copied().unwrap_or(2);
-                sango_ui::language::menu(ui, "nature_language_combo", &mut chosen, Some(180.0));
-                self.language = GAME_PLACE.iter().position(|&p| p == chosen).unwrap_or(0);
-            });
-            ui.add_space(6.0);
             let language = self.language;
             let mut remove = None;
             let mut reset = None;
@@ -301,6 +292,11 @@ impl Module for Nature {
             self.status = Some((true, "The natures of the game are back. Save to keep them.".to_string()));
         }
         ui.add_space(6.0);
+        // The places of NAME_LANGUAGES in the languages of the game: English, then the order of the game.
+        const GAME_PLACE: [usize; 8] = [2, 0, 1, 3, 4, 5, 6, 7];
+        let mut chosen = GAME_PLACE.get(self.language).copied().unwrap_or(2);
+        sango_ui::language::bar(ui, "nature_language_combo", &mut chosen);
+        self.language = GAME_PLACE.iter().position(|&p| p == chosen).unwrap_or(0);
         egui::ScrollArea::both().id_salt("nature_scroll").auto_shrink([false, false]).show(ui, |ui| {
             self.table_card(ui);
         });

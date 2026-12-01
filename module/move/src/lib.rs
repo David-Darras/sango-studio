@@ -699,6 +699,12 @@ impl Move {
     /// The page: the card of the texts, the card of the reactions, then the groups of the data in one or two columns.
     fn page_view(&mut self, ui: &mut egui::Ui, session: &Session) {
         let Some(mut data) = self.data.take() else { return };
+        let id = self.id;
+        if self.store.find(id).is_some() {
+            sango_ui::language::bar(ui, "move_new_language", &mut self.custom_language);
+        } else {
+            sango_ui::language::bar(ui, "move_text_language", &mut self.texts.language);
+        }
         egui::ScrollArea::vertical().id_salt("move_page").auto_shrink([false, false]).show(ui, |ui| {
             let columns = (((ui.available_width() + 10.0) / (COLUMN_WIDTH + 10.0)).floor() as usize).clamp(1, 2);
             let width = COLUMN_WIDTH * columns as f32 + 10.0 * (columns - 1) as f32;

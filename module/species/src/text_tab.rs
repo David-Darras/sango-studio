@@ -69,7 +69,7 @@ pub struct TextTab {
     /// The species and the form that the boxes are for.
     current: Option<(usize, usize)>,
     /// The chosen language (0 to 7).
-    language: usize,
+    pub(crate) language: usize,
 }
 
 impl TextTab {
@@ -168,9 +168,6 @@ impl TextTab {
                 }
             });
             egui::Grid::new("species_texts").num_columns(2).spacing(egui::vec2(8.0, 6.0)).show(ui, |ui| {
-                ui.label("Language");
-                sango_ui::language::menu(ui, "species_text_language", &mut self.language, None);
-                ui.end_row();
                 for field in fields {
                     // The name of the field is blue when the text is not as in the game, and ↺ puts back the text of the game.
                     let (language, line) = (self.language, Self::line_of(field, species, place));

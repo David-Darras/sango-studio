@@ -341,9 +341,6 @@ impl Store {
 pub fn texts_ui(ui: &mut egui::Ui, item: &mut CustomItem, language: &mut usize) {
     let place = (*language).min(7);
     egui::Grid::new("custom_item_texts").num_columns(2).spacing(egui::vec2(8.0, 6.0)).show(ui, |ui| {
-        ui.label("Language");
-        crate::texts::language_menu(ui, "custom_item_language", language);
-        ui.end_row();
         ui.label("Name");
         sango_ui::game_text::edit(ui, ("custom_item_name", item.id, place), &mut item.names[place], 1, 300.0).on_hover_text("A new item starts with the same text in every language: write the text of each language.");
         ui.end_row();

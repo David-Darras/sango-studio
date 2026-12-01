@@ -819,6 +819,12 @@ impl Item {
     fn page_view(&mut self, ui: &mut egui::Ui, session: &Session) {
         let Some(mut item) = self.data.take() else { return };
         let mut pockets_table = std::mem::take(&mut self.pockets);
+        let id = self.item;
+        if self.store.find(id).is_some() {
+            sango_ui::language::bar(ui, "item_new_language", &mut self.custom_language);
+        } else {
+            sango_ui::language::bar(ui, "item_text_language", &mut self.texts.language);
+        }
         egui::ScrollArea::vertical().id_salt("item_page").auto_shrink([false, false]).show(ui, |ui| {
             let columns = (((ui.available_width() + 10.0) / (COLUMN_WIDTH + 10.0)).floor() as usize).clamp(1, 2);
             let width = COLUMN_WIDTH * columns as f32 + 10.0 * (columns - 1) as f32;

@@ -316,15 +316,17 @@ impl Type {
     fn page_view(&mut self, ui: &mut egui::Ui, session: &Session) {
         let sd = session.sd.as_ref();
         let mut asked = None;
+        ui.horizontal(|ui| {
+            ui.label("Language").on_hover_text("The language of the texts that the page shows and changes.");
+            self.texts.language_menu(ui);
+        });
+        ui.add_space(6.0);
         egui::ScrollArea::both().id_salt("type_chart_scroll").auto_shrink([false, false]).show(ui, |ui| {
             let ids = self.list.ids();
             let names: Vec<String> = ids.iter().map(|&id| self.name_in_language(sd, id)).collect();
             let language = self.texts.language();
             widget::card(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("Language");
-                    self.texts.language_menu(ui);
-                    ui.add_space(12.0);
                     ui.label(widget::hint("Row: the type of the move. Column: the type of the target. Click a cell: ×1, ×2, ×½, ×0."))
                         .on_hover_text("A right click goes back. With the keyboard: the arrows move, Space changes the cell, and 0, 5, 1 and 2 give ×0, ×½, ×1 and ×2.");
                 });

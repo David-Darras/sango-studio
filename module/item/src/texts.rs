@@ -62,7 +62,7 @@ pub struct ItemTexts {
     /// The item that the boxes are for.
     current: Option<usize>,
     /// The chosen language (0 to 7). The page starts with English.
-    language: usize,
+    pub(crate) language: usize,
 }
 
 impl ItemTexts {
@@ -144,9 +144,6 @@ impl ItemTexts {
             self.errors.clear();
         }
         egui::Grid::new("item_texts").num_columns(2).spacing(egui::vec2(8.0, 6.0)).show(ui, |ui| {
-            ui.label("Language");
-            language_menu(ui, "item_text_language", &mut self.language);
-            ui.end_row();
             for field in &FIELDS {
                 // The name of the field is blue when the text is not as in the game, and ↺ puts back the text of the game.
                 let language = self.language;
@@ -226,11 +223,6 @@ impl ItemTexts {
             ui.label(egui::RichText::new(format!("{message} The change is not kept until the text is right.")).color(color::ROSE).size(13.0));
         }
     }
-}
-
-/// A menu of the eight languages, English first. The value is the place of the language in `LANGUAGES`.
-pub(crate) fn language_menu(ui: &mut egui::Ui, id: &str, language: &mut usize) {
-    sango_ui::language::menu(ui, id, language, None);
 }
 
 /// What the CSV functions need to read the texts.

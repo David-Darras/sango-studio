@@ -2546,6 +2546,7 @@ impl Module for Species {
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(MODIFIED_ID), modified));
                     let mut shape = self.shape;
                     let place = self.pokedex.as_ref().map_or(self.species, |pokedex| pokedex.place(self.species, self.form));
+                    sango_ui::language::bar(ui, "species_text_language", &mut self.text.language);
                     general_tab(ui, &mut data, &mut shape, |ui| {
                         self.text.compact_ui(ui, session, self.species, self.form, place);
                         ui.add_space(8.0);

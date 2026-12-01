@@ -377,7 +377,6 @@ impl ZonePage {
                 })
                 .inner;
             ui.horizontal(|ui| {
-                sango_ui::language::menu(ui, "zone_language", &mut self.language, None);
                 let key = (self.language, line);
                 if let Some(text) = edit.names.get_mut(&key) {
                     sango_ui::game_text::edit_line(ui, ("zone_name", key), text, 280.0);
@@ -583,6 +582,10 @@ impl ZonePage {
         widget::tabs(ui, "zone", &TABS, &mut self.tab);
         ui.add_space(6.0);
         let count = self.store.as_ref().map_or(0, Store::zone_count);
+        // Only the first tab has a text: the name of the place.
+        if self.tab == 0 {
+            sango_ui::language::bar(ui, "zone_language", &mut self.language);
+        }
         egui::ScrollArea::vertical().id_salt("zone_tab").auto_shrink([false, false]).show(ui, |ui| {
             widget::card(ui, |ui| match self.tab {
                 0 => self.place_tab(ui, &mut edit, &game),

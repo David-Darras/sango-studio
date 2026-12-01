@@ -275,7 +275,7 @@ impl NaviView {
             let editable = texture.is_some();
             let mut message = None;
             ui.horizontal_wrapped(|ui| {
-                if widget::button(ui, "Export as PNG") {
+                if widget::button(ui, "Export") {
                     if let Some(path) = rfd::FileDialog::new().set_file_name(format!("{}.png", entry.name.trim_end_matches(".bclim"))).add_filter("PNG", &["png"]).save_file() {
                         message = Some(match self.export(at, &path) {
                             Ok(()) => (true, format!("Exported to {}.", path.display())),
@@ -284,7 +284,7 @@ impl NaviView {
                     }
                 }
                 ui.add_enabled_ui(editable, |ui| {
-                    if widget::button(ui, "Import a PNG") {
+                    if widget::button(ui, "Import") {
                         if let Some(path) = rfd::FileDialog::new().add_filter("PNG", &["png"]).pick_file() {
                             message = Some(match self.import(at, &path) {
                                 Ok(()) => (true, "The picture is changed. Save the DexNav to use it in the game.".to_string()),
