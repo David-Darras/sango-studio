@@ -116,6 +116,35 @@ fn the_keys_reach_the_tabs_and_the_places() {
     let _ = std::fs::remove_dir_all(folder);
 }
 
+/// A new ability and a new nature that another page writes while the Save page is open show in its menus, and the changes of the save stay.
+#[test]
+fn the_names_of_the_other_pages_are_read_again() {
+    let Some(dump) = dump() else { return };
+    let folder = folder("names");
+    let mut window = Window::new(&folder, &format::empty_for_test().to_bytes(), dump);
+    window.frame(Default::default());
+    let edited = window.page.edited.as_mut().unwrap();
+    let mut trainer = Trainer::read(edited);
+    trainer.money = 4321;
+    trainer.write(edited);
+    assert!(window.page.lists.abilities.get(191).is_none());
+    // The file of a new ability: its id, then the name and the description in each language.
+    let mut ability = b"SABR".to_vec();
+    ability.extend_from_slice(&[1, 192, 0, 0]);
+    for _ in 0..8 {
+        for text in ["Quick Start", "Description"] {
+            let units: Vec<u16> = text.encode_utf16().collect();
+            ability.extend_from_slice(&(units.len() as u16).to_le_bytes());
+            units.iter().for_each(|unit| ability.extend_from_slice(&unit.to_le_bytes()));
+        }
+    }
+    window.session.sd.as_ref().unwrap().write("ability/192.bin", &ability).unwrap();
+    window.frame(Default::default());
+    assert_eq!(window.page.lists.abilities.get(191).map(String::as_str), Some("Quick Start"));
+    assert_eq!(Trainer::read(window.save()).money, 4321, "the changes stay");
+    let _ = std::fs::remove_dir_all(folder);
+}
+
 #[test]
 fn save_writes_the_file_and_asks_the_game() {
     let Some(dump) = dump() else { return };

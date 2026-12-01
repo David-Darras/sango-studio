@@ -90,6 +90,19 @@ pub fn default_workspace() -> Option<PathBuf> {
 /// How many times the files of the studio were all erased in this session: the pages that keep a copy of them read them again when it changes.
 static ERASED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// How many times the files of the studio changed in this session. See [`change_count`].
+static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A number that grows each time that the studio writes or removes a file: a page that shows data of other pages (names, lists) reads it
+/// again when the number is not the one of its last read.
+pub fn change_count() -> u64 {
+    CHANGES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn count_change() {
+    CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// How many times [`SdCard::erase_everything`] ran.
 pub fn erase_count() -> u32 {
     ERASED.load(std::sync::atomic::Ordering::Relaxed)
@@ -209,6 +222,7 @@ impl SdCard {
     /// the names) are not touched.
     pub fn erase_everything(&self) -> Result<Erased, String> {
         let done = self.count_everything();
+        let counter = self.reload_state().0;
         let mut folders = vec![self.root.clone()];
         if self.is_split() {
             folders.push(self.local.clone());
@@ -225,6 +239,8 @@ impl SdCard {
             }
         }
         ERASED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // A game that runs must forget the files that are gone.
+        self.write_reload(counter.wrapping_add(1), &[])?;
         Ok(done)
     }
 
@@ -415,9 +431,38 @@ impl SdCard {
             }
             std::fs::write(&copy, bytes).map_err(|e| format!("{}: {e}", copy.display()))?;
         }
+        count_change();
         // The files that replace a file of an archive of the game are copied where the plugin reads them.
         crate::file_lists::update(self, relative)?;
+        if Self::is_file_list(relative) {
+            self.bump_reload()?;
+        }
         Ok(path)
+    }
+
+    /// A list of the files of a folder, which the plugin reads: when it changes, the plugin must read it again.
+    fn is_file_list(relative: &str) -> bool {
+        relative.ends_with("/index.bin")
+    }
+
+    /// Tells the plugin that a list of files changed, so that it reads the lists again while the game runs. Call it after the files and
+    /// their list are written. [`SdCard::write`] and [`SdCard::remove`] call it for the lists that they write.
+    pub fn bump_reload(&self) -> Result<(), String> {
+        let (counter, paths) = self.reload_state();
+        self.write_reload(counter.wrapping_add(1), &paths)
+    }
+
+    fn write_reload(&self, counter: u32, paths: &[String]) -> Result<(), String> {
+        let mut bytes = Vec::with_capacity(12 + paths.len() * RELOAD_PATH_SIZE);
+        bytes.extend_from_slice(RELOAD_SIGNATURE);
+        bytes.extend_from_slice(&counter.to_le_bytes());
+        bytes.extend_from_slice(&(paths.len() as u32).to_le_bytes());
+        for path in paths {
+            let mut field = [0u8; RELOAD_PATH_SIZE];
+            field[..path.len()].copy_from_slice(path.as_bytes());
+            bytes.extend_from_slice(&field);
+        }
+        self.write(RELOAD_FILE, &bytes).map(|_| ())
     }
 
     /// Tells the plugin that a file changed, so that it loads the file again while the game runs.
@@ -445,16 +490,7 @@ impl SdCard {
             paths.push(relative.to_string());
         }
         counter = counter.wrapping_add(1);
-        let mut bytes = Vec::with_capacity(12 + paths.len() * RELOAD_PATH_SIZE);
-        bytes.extend_from_slice(RELOAD_SIGNATURE);
-        bytes.extend_from_slice(&counter.to_le_bytes());
-        bytes.extend_from_slice(&(paths.len() as u32).to_le_bytes());
-        for path in &paths {
-            let mut field = [0u8; RELOAD_PATH_SIZE];
-            field[..path.len()].copy_from_slice(path.as_bytes());
-            bytes.extend_from_slice(&field);
-        }
-        self.write(RELOAD_FILE, &bytes).map(|_| ())
+        self.write_reload(counter, &paths)
     }
 
     /// Reads `reload.bin`: the counter and the paths. A missing or bad file is an empty state.
@@ -483,7 +519,11 @@ impl SdCard {
         }
         match std::fs::remove_file(&path) {
             Ok(()) => {
+                count_change();
                 crate::file_lists::update(self, relative)?;
+                if Self::is_file_list(relative) {
+                    self.bump_reload()?;
+                }
                 Ok(true)
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -531,6 +571,35 @@ mod test {
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    /// Each change of a list of files makes the counter grow, so a game that runs reads the list again. The paths stay.
+    #[test]
+    fn a_change_of_a_list_of_files_is_told_to_the_plugin() {
+        let folder = std::env::temp_dir().join(format!("sango_lists_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let sd = SdCard::open_with(&folder.to_string_lossy(), Some(folder.join("work"))).unwrap();
+        sd.mark_changed("species/data/25_0.bin").unwrap();
+        let first = sd.reload_state().0;
+        // A new file, then the same file with another size: both change the list.
+        sd.write("game_text/en/98.bin", &[1, 2, 3, 4]).unwrap();
+        let (second, paths) = sd.reload_state();
+        assert!(second > first);
+        assert_eq!(paths, ["species/data/25_0.bin"], "no path is added");
+        sd.write("game_text/en/98.bin", &[1; 40]).unwrap();
+        let third = sd.reload_state().0;
+        assert!(third > second);
+        sd.remove("game_text/en/98.bin").unwrap();
+        let fourth = sd.reload_state().0;
+        assert!(fourth > third);
+        // A file without a list changes nothing.
+        sd.write("species/data/25_0.bin", &[0; 80]).unwrap();
+        assert_eq!(sd.reload_state().0, fourth);
+        // After "Start from zero" the counter still grows.
+        sd.erase_everything().unwrap();
+        assert!(sd.reload_state().0 > fourth);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

@@ -1097,6 +1097,8 @@ impl Library {
     pub fn apply(&mut self, sd: &SdCard, dump: &Dump) -> Result<usize, String> {
         self.save(sd)?;
         let models = self.write_models(&sd.models_folder(), dump)?;
+        // The list of the models is written without the SD card object: the plugin must read it again.
+        sd.bump_reload()?;
         self.write_icons(sd)?;
         Ok(models)
     }

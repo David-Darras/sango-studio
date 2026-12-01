@@ -5,6 +5,7 @@ use crate::editor::Lists;
 use crate::format::{self, Save};
 use crate::pokemon::Pokemon;
 use crate::{data, live};
+use sango_core::{Dump, SdCard};
 use sango_species::SpeciesIcons;
 use sango_ui::history::History;
 use sango_ui::item_menu::ItemList;
@@ -33,6 +34,8 @@ type Source = (PathBuf, PathBuf, Option<PathBuf>);
 #[derive(Default)]
 pub struct SavePage {
     source: Option<Source>,
+    /// The number of changes of the files of the studio at the last read of the lists (see `sango_core::change_count`).
+    lists_read_at: u64,
     /// The save as the file has it, and with the changes of the page.
     pub(crate) loaded: Option<Save>,
     pub(crate) edited: Option<Save>,
@@ -107,25 +110,40 @@ impl SavePage {
         };
         let source: Source = (file.clone(), dump.root().to_path_buf(), session.sd.as_ref().map(|sd| sd.root().to_path_buf()));
         if self.source.as_ref() == Some(&source) {
+            // Another page wrote files: the names and the data are read again. The changes of the save stay.
+            if self.lists_read_at != sango_core::change_count() {
+                self.read_lists(dump, session.sd.as_ref());
+            }
             return;
         }
         self.source = Some(source);
         self.status = None;
         self.icons.open(dump);
+        if !self.read_lists(dump, session.sd.as_ref()) {
+            return;
+        }
+        self.read(file.clone().as_path());
+    }
+
+    /// Reads the names of the menus and the data of the game, with the files of the other pages. False when the game cannot be read.
+    fn read_lists(&mut self, dump: &Dump, sd: Option<&SdCard>) -> bool {
+        self.lists_read_at = sango_core::change_count();
         if let Ok(mut items) = self.items.lock() {
             items.open(dump);
-            items.refresh_custom(session.sd.as_ref());
+            items.refresh_custom(sd);
         }
-        self.lists.abilities = sango_core::custom_ability::list(&sango_species::ABILITY_NAMES, session.sd.as_ref());
-        match GameData::open(dump, session.sd.as_ref()) {
-            Ok(data) => self.data = Some(data),
+        self.lists.abilities = sango_core::custom_ability::list(&sango_species::ABILITY_NAMES, sd);
+        match GameData::open(dump, sd) {
+            Ok(data) => {
+                self.data = Some(data);
+                true
+            }
             Err(message) => {
                 self.data = None;
                 self.error = Some(message);
-                return;
+                false
             }
         }
-        self.read(file.clone().as_path());
     }
 
     /// Reads the file again. The changes of the page are lost.

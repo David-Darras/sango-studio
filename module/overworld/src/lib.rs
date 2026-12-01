@@ -116,6 +116,12 @@ impl Module for Overworld {
         if let Some(viewer) = self.viewer.as_mut() {
             viewer.ui(ui);
         }
+        // The viewer writes the files of the maps by itself.
+        if edit::take_lists_changed() {
+            if let Err(message) = sd.bump_reload() {
+                self.error = Some(message);
+            }
+        }
     }
 }
 

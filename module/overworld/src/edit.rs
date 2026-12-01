@@ -1380,6 +1380,14 @@ impl EditableBlock {
     }
 }
 
+/// True when a list `index.bin` changed since the last call of [`take_lists_changed`].
+static LISTS_CHANGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// True once after a change of a list: the page then tells the plugin to read the lists again.
+pub fn take_lists_changed() -> bool {
+    LISTS_CHANGED.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Adds a file to the list `index.bin` of a folder of the SD card (see `sango_core::file_lists`).
 pub fn write_index(folder: &Path, id: usize, size: usize) -> Result<(), String> {
     let index_path = folder.join("index.bin");
@@ -1396,6 +1404,7 @@ pub fn remove_index(folder: &Path, id: usize) -> Result<(), String> {
     let mut entries: BTreeMap<u32, u32> = sango_core::file_lists::parse_index(&old)?.into_iter().collect();
     entries.remove(&(id as u32));
     if entries.is_empty() {
+        LISTS_CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
         return std::fs::remove_file(&index_path).map_err(|e| format!("{}: {e}", index_path.display()));
     }
     save_index(&index_path, entries)
@@ -1403,5 +1412,6 @@ pub fn remove_index(folder: &Path, id: usize) -> Result<(), String> {
 
 fn save_index(path: &Path, entries: BTreeMap<u32, u32>) -> Result<(), String> {
     let files: Vec<(u32, u32)> = entries.into_iter().collect();
+    LISTS_CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
     std::fs::write(path, sango_core::file_lists::index_bytes(&files)).map_err(|e| format!("{}: {e}", path.display()))
 }
