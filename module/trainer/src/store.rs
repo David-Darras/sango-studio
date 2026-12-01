@@ -141,6 +141,23 @@ impl Store {
         Ok(())
     }
 
+    /// Gives a class a new picture of the whole body, and makes its two other pictures from it: the upper body and its shadow.
+    /// `files` are the three pictures of the class. A picture of another size takes the size of the picture of the game.
+    pub fn save_body(&self, sd: &SdCard, files: [usize; 3], source: &image::RgbaImage) -> Result<(), String> {
+        let size = |file: usize| self.game_picture_size(file).map(|(w, h)| (w as u32, h as u32)).ok_or("The picture of the game is not there.");
+        let (whole, upper, dark) = (size(files[0])?, size(files[1])?, size(files[2])?);
+        let body = image::imageops::resize(source, whole.0, whole.1, image::imageops::FilterType::Lanczos3);
+        let half = crate::pictures::upper_body(source, upper.0, upper.1)?;
+        let mut shadow = crate::pictures::shadow(&half);
+        if (shadow.width(), shadow.height()) != dark {
+            shadow = image::imageops::resize(&shadow, dark.0, dark.1, image::imageops::FilterType::Lanczos3);
+        }
+        for (file, picture) in files.into_iter().zip([body, half, shadow]) {
+            self.save_picture(sd, file, picture.width() as usize, picture.height() as usize, picture.as_raw())?;
+        }
+        Ok(())
+    }
+
     /// Gives back a picture of the game.
     pub fn reset_picture(&self, sd: &SdCard, file: usize) -> Result<(), String> {
         sd.remove(&path(PICTURE_FOLDER, file))?;

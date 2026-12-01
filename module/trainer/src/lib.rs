@@ -5,6 +5,7 @@
 //! reads these files instead of the files of the game (restart the game after a change). See [`sango_core::trainer`] for the formats.
 
 mod csv;
+mod pictures;
 pub mod store;
 
 use sango_core::text::LANGUAGES;
@@ -735,7 +736,7 @@ impl Trainer {
         let mut action: Option<(usize, u8)> = None;
         widget::card(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.label(widget::title("2D pictures of the class")).on_hover_text("The pictures of the trainer in the battle (the whole body and two upper bodies). Export a picture as a PNG, change it, and import it: it keeps the size of the picture of the game.");
+            ui.label(widget::title("2D pictures of the class")).on_hover_text("The pictures of the trainer in the battle (the whole body and two upper bodies). Export a picture as a PNG, change it, and import it: it keeps the size of the picture of the game. The import of the whole body makes the upper body and its shadow too: import another upper body after it to choose it yourself.");
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 for kind in 0..data::PICTURE_KINDS.len() {
@@ -769,12 +770,19 @@ impl Trainer {
             });
         });
         if let Some((file, what)) = action {
-            self.picture_action(file, what, session);
+            // The whole body brings the two other pictures with it.
+            let others = [data::picture_file(&class, 1), data::picture_file(&class, 2)];
+            let all = match others {
+                [Some(upper), Some(shadow)] if data::picture_file(&class, 0) == Some(file) => Some([file, upper, shadow]),
+                _ => None,
+            };
+            self.picture_action(file, all, what, session);
         }
     }
 
-    /// Exports, imports or resets a picture.
-    fn picture_action(&mut self, file: usize, what: u8, session: &Session) {
+    /// Exports, imports or resets a picture. `all` is given for the picture of the whole body: its import makes the three
+    /// pictures of the class, and its reset gives them all back.
+    fn picture_action(&mut self, file: usize, all: Option<[usize; 3]>, what: u8, session: &Session) {
         let Some(store) = self.store.as_ref() else { return };
         let result = (|| -> Result<String, String> {
             match what {
@@ -789,6 +797,10 @@ impl Trainer {
                     let Some(path) = rfd::FileDialog::new().add_filter("PNG image", &["png"]).pick_file() else { return Ok("Nothing was changed.".into()) };
                     let (width, height) = store.game_picture_size(file).ok_or("The picture of the game is not there.")?;
                     let mut picture = image::open(&path).map_err(|e| format!("{}: {e}", path.display()))?.to_rgba8();
+                    if let Some(files) = all {
+                        store.save_body(sd, files, &picture)?;
+                        return Ok("The three pictures are changed: the upper body and its shadow come from this one.".into());
+                    }
                     if picture.width() as usize != width || picture.height() as usize != height {
                         picture = image::imageops::resize(&picture, width as u32, height as u32, image::imageops::FilterType::Lanczos3);
                     }
@@ -797,13 +809,21 @@ impl Trainer {
                 }
                 _ => {
                     let sd = session.sd.as_ref().ok_or("The SD card is not chosen.")?;
+                    if let Some(files) = all {
+                        for file in files {
+                            store.reset_picture(sd, file)?;
+                        }
+                        return Ok("The three pictures of the game are back.".into());
+                    }
                     store.reset_picture(sd, file)?;
                     Ok("The picture of the game is back.".into())
                 }
             }
         })();
-        if let Some(old) = self.pictures.remove(&file).flatten() {
-            self.retired.keep(old);
+        for file in all.map_or_else(|| vec![file], |files| files.to_vec()) {
+            if let Some(old) = self.pictures.remove(&file).flatten() {
+                self.retired.keep(old);
+            }
         }
         self.status = Some(match result {
             Ok(message) => (true, message),
@@ -1232,6 +1252,40 @@ Timid Nature
         assert_eq!((trainer.pokemon_count, team.pokemon[0].level), (1, 5));
         assert!(Store::changed_trainers(Some(&sd)).is_empty() && Store::changed_classes(Some(&sd)).is_empty(), "the extras go with the trainer");
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// With the dump: the two pictures that are made from a whole body of the game are near the ones of the game.
+    #[test]
+    fn the_pictures_made_from_a_body_look_like_the_ones_of_the_game() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let dump = sango_core::Dump::open(&root).unwrap();
+        let store = Store::open(&dump).unwrap();
+        let picture = |file: usize| {
+            let (width, height, rgba) = store.picture(None, file).unwrap();
+            image::RgbaImage::from_raw(width as u32, height as u32, rgba).unwrap()
+        };
+        let apart = |a: &image::RgbaImage, b: &image::RgbaImage| a.pixels().zip(b.pixels()).map(|(a, b)| (f32::from(a[3]) - f32::from(b[3])).abs() / 255.0).sum::<f32>() / (a.width() * a.height()) as f32;
+        for class in [2usize, 10, 40, 100] {
+            let (body, upper, shadow) = (picture(class * 3), picture(class * 3 + 1), picture(class * 3 + 2));
+            // The shadow from the upper body of the game.
+            let made = crate::pictures::shadow(&upper);
+            assert!(apart(&made, &shadow) < 0.01, "class {class}: shadow {}", apart(&made, &shadow));
+            // The upper body from the whole body: the head has about the same size (the game places each one by hand).
+            let made = crate::pictures::upper_body(&body, upper.width(), upper.height()).unwrap();
+            // The width of the 80 first lines of the character.
+            let width = |p: &image::RgbaImage| {
+                let shown: Vec<(u32, u32)> = p.enumerate_pixels().filter(|(_, _, pixel)| pixel[3] >= 128).map(|(x, y, _)| (x, y)).collect();
+                let top = shown.iter().map(|&(_, y)| y).min().unwrap();
+                let columns: Vec<u32> = shown.iter().filter(|&&(_, y)| y < top + 80).map(|&(x, _)| x).collect();
+                columns.iter().max().unwrap() - columns.iter().min().unwrap()
+            };
+            let (ours, theirs) = (width(&made) as f32, width(&upper) as f32);
+            assert!((ours - theirs).abs() < theirs * 0.12, "class {class}: {ours} wide, {theirs} in the game");
+            if let Ok(folder) = std::env::var("SANGO_TR_OUT") {
+                made.save(format!("{folder}/made_{class}_1.png")).unwrap();
+                crate::pictures::shadow(&made).save(format!("{folder}/made_{class}_2.png")).unwrap();
+            }
+        }
     }
 
     /// With the dump: a picture of a class is changed on the SD card, read back, and reset.

@@ -343,6 +343,25 @@ pub enum ActionKind {
     LeaveOneHp = 23,
 }
 
+/// The groups of the menu of the conditions, each with its title. Every kind is in one group.
+pub const CONDITION_GROUPS: &[(&str, &[ConditionKind])] = &[
+    ("Who", &[ConditionKind::PokemonIsOwner, ConditionKind::MoveUserIsOwner, ConditionKind::DefenderIsOwner, ConditionKind::PokemonIsFoe, ConditionKind::CausedByOther]),
+    ("The move", &[ConditionKind::MoveTypeIs, ConditionKind::MoveCategoryIs, ConditionKind::MoveIsStab, ConditionKind::PowerAtMost, ConditionKind::MoveMakesContact, ConditionKind::MoveHasFlag, ConditionKind::MoveInGroup, ConditionKind::MoveTypeWasChanged, ConditionKind::SuperEffective, ConditionKind::NotVeryEffective, ConditionKind::CriticalHit, ConditionKind::NoSubstitute, ConditionKind::TargetFainted]),
+    ("The owner", &[ConditionKind::HpBelow, ConditionKind::HpNotFull, ConditionKind::HpFull, ConditionKind::OwnerHasStatus, ConditionKind::OwnerHoldsNoItem]),
+    ("The other Pok\u{e9}mon", &[ConditionKind::OtherHpBelow, ConditionKind::OtherHasStatus, ConditionKind::OtherHasAbility]),
+    ("The battle", &[ConditionKind::WeatherIs, ConditionKind::Chance, ConditionKind::OnlyOnce]),
+];
+
+/// The groups of the menu of the actions, each with its title. Every kind is in one group.
+pub const ACTION_GROUPS: &[(&str, &[ActionKind])] = &[
+    ("HP", &[ActionKind::Heal, ActionKind::DamageHp, ActionKind::FixedDamage, ActionKind::LeaveOneHp]),
+    ("Stats and values", &[ActionKind::ChangeStat, ActionKind::MultiplyValue, ActionKind::RaiseCritical, ActionKind::ForceCritical, ActionKind::MultiplyEffectChance]),
+    ("Status, weather and terrain", &[ActionKind::GiveStatus, ActionKind::SetWeather, ActionKind::SetTerrain]),
+    ("The move", &[ActionKind::UseMove, ActionKind::ChangeMoveType, ActionKind::RaisePriority, ActionKind::NeverMiss]),
+    ("Type and item", &[ActionKind::ChangeType, ActionKind::ConsumeItem]),
+    ("Block", &[ActionKind::BlockMove, ActionKind::BlockStatDrop, ActionKind::BlockStatus, ActionKind::BlockFlinch, ActionKind::BlockCritical]),
+];
+
 impl ActionKind {
     pub const ALL: [ActionKind; 23] = [
         ActionKind::MultiplyValue,
@@ -906,7 +925,7 @@ pub fn condition_sentence(condition: &Condition) -> String {
         ConditionKind::CausedByOther => "another Pokémon causes it".into(),
         ConditionKind::OwnerHasStatus => format!("this Pokémon has {}", status_or_any_name(condition.arg)),
         ConditionKind::OtherHasStatus => format!("the other Pokémon has {}", status_or_any_name(condition.arg)),
-        ConditionKind::OtherHasAbility => format!("the other Pokémon has the ability {}", condition.arg),
+        ConditionKind::OtherHasAbility => format!("the other Pokémon has the ability {}", sango_species_base::live::ability_name(condition.arg.max(0) as usize)),
         ConditionKind::PowerAtMost => format!("the power of the move is {} or less", condition.arg),
         ConditionKind::MoveIsStab => "the move has a type of its user".into(),
         ConditionKind::CriticalHit => "the move is a critical hit".into(),
@@ -947,7 +966,7 @@ pub fn action_sentence(action: &Action) -> String {
         ActionKind::GiveStatus => format!("give {} to {who}", find(&STATUSES, action.a).to_lowercase()),
         ActionKind::Heal => format!("heal {who} by {}% of its maximum HP", action.a),
         ActionKind::ChangeType => format!("change the type of {who} to {}", type_name(action.a)),
-        ActionKind::UseMove => format!("this Pokémon uses move {}", action.a),
+        ActionKind::UseMove => format!("this Pokémon uses {}", sango_species_base::live::move_name(action.a.max(0) as usize)),
         ActionKind::MultiplyValue => format!("multiply the value by {}", action.b as f32 / 100.0),
         ActionKind::DamageHp => format!("{who} loses {}% of its maximum HP", action.a),
         ActionKind::ConsumeItem => "use up the item".into(),

@@ -339,7 +339,7 @@ pub const MODEL_ARCHIVE: usize = 133;
 pub const PICTURE_ARCHIVE: usize = 160;
 pub const PICTURE_COUNT: usize = 684;
 /// The kinds of pictures of a class.
-pub const PICTURE_KINDS: [&str; 3] = ["Whole body", "Upper body", "Upper body (second)"];
+pub const PICTURE_KINDS: [&str; 3] = ["Whole body", "Upper body", "Shadow"];
 
 /// The file of a picture of a class, when the class has it.
 pub fn picture_file(class: &TrainerClass, kind: usize) -> Option<usize> {

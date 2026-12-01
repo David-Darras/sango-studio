@@ -3,7 +3,9 @@
 
 use crate::{moments, rule_sentence, ActionKind, Argument, Condition, ConditionKind, Context, Rule, Action};
 use crate::{moment_label, stats_or_all, statuses_or_any, target_label, DAMAGE_KINDS, MAX_ACTIONS, MAX_CONDITIONS, MAX_RULES, MOVE_FLAGS, MOVE_GROUPS, STATS, STATUSES, TARGETS, TERRAINS, WEATHERS};
+use crate::{ACTION_GROUPS, CONDITION_GROUPS};
 use sango_species_base::battle_icons;
+use sango_ui::picker::Group;
 use sango_ui::theme::color;
 use sango_ui::{egui, widget};
 
@@ -19,6 +21,28 @@ fn pick(ui: &mut egui::Ui, salt: impl std::hash::Hash, value: &mut i16, list: &[
     let values: Vec<i16> = list.iter().map(|(v, _)| *v).collect();
     sango_ui::focus::combo_arrows(ui, &combo.response, value, &values);
     *value != before
+}
+
+/// A menu of the conditions or of the actions, in groups, with a search box. Gives the kind that the user chose.
+fn kind_menu<K: Copy + PartialEq>(ui: &mut egui::Ui, salt: &str, width: f32, kind: K, groups: &[(&str, &[K])], number: fn(K) -> u16, label: fn(K) -> &'static str) -> K {
+    let mut chosen = number(kind);
+    sango_ui::picker::picker(ui, salt, label(kind), width, &mut chosen, None, || {
+        groups.iter().map(|(title, kinds)| Group { title: title.to_string(), entries: kinds.iter().map(|&k| (number(k), label(k).to_string())).collect() }).collect()
+    });
+    groups.iter().flat_map(|(_, kinds)| kinds.iter().copied()).find(|&k| number(k) == chosen).unwrap_or(kind)
+}
+
+/// A menu of the moves or of the abilities of the game, by their names, with a search box.
+fn name_menu(ui: &mut egui::Ui, salt: &str, value: &mut i16, names: sango_species_base::live::Names) {
+    let mut chosen = (*value).max(0) as u16;
+    let shown = sango_species_base::live::name_in(&names, usize::from(chosen));
+    let changed = sango_ui::picker::picker(ui, salt, &shown, 220.0, &mut chosen, None, || {
+        let entries = names.iter().enumerate().filter(|(_, name)| !name.is_empty()).map(|(place, name)| (place as u16 + 1, name.clone())).collect();
+        vec![Group { title: String::new(), entries }]
+    });
+    if changed {
+        *value = chosen as i16;
+    }
 }
 
 /// The types that a menu lists: the types of the game, then the new types of the user.
@@ -54,9 +78,7 @@ fn argument_ui(ui: &mut egui::Ui, salt: String, argument: Argument, value: &mut 
         Argument::Percent => {
             ui.add(egui::DragValue::new(value).range(1..=100).suffix("% of the maximum HP"));
         }
-        Argument::Move => {
-            ui.add(egui::DragValue::new(value).range(1..=1000).prefix("move number "));
-        }
+        Argument::Move => name_menu(ui, &salt, value, sango_species_base::live::moves()),
         Argument::Stages => {
             ui.add(egui::DragValue::new(value).range(-12..=12).suffix(" stages"));
         }
@@ -75,9 +97,7 @@ fn argument_ui(ui: &mut egui::Ui, salt: String, argument: Argument, value: &mut 
         Argument::StatusOrAny => {
             pick(ui, salt, value, &statuses_or_any());
         }
-        Argument::Ability => {
-            ui.add(egui::DragValue::new(value).range(1..=255).prefix("ability number "));
-        }
+        Argument::Ability => name_menu(ui, &salt, value, sango_species_base::live::abilities()),
         Argument::Power => {
             ui.add(egui::DragValue::new(value).range(1..=250).prefix("power "));
         }
@@ -126,13 +146,8 @@ fn rule_ui(ui: &mut egui::Ui, id: &str, number: usize, rule: &mut Rule, context:
     let mut remove = None;
     for (i, condition) in rule.conditions.iter_mut().enumerate() {
         ui.horizontal(|ui| {
-            let mut kind = condition.kind;
-            let combo = egui::ComboBox::from_id_salt(salt("condition", i)).width(260.0).selected_text(kind.label()).show_ui(ui, |ui| {
-                for option in ConditionKind::ALL {
-                    ui.selectable_value(&mut kind, option, option.label()).on_hover_text(option.help());
-                }
-            });
-            sango_ui::focus::combo_arrows(ui, &combo.response, &mut kind, &ConditionKind::ALL);
+            let kind = kind_menu(ui, &salt("condition", i), 260.0, condition.kind, CONDITION_GROUPS, |k| k as u16, ConditionKind::label);
+            widget::help(ui, condition.kind.help());
             if kind != condition.kind {
                 *condition = Condition { kind, arg: kind.default_argument() };
             }
@@ -159,13 +174,8 @@ fn rule_ui(ui: &mut egui::Ui, id: &str, number: usize, rule: &mut Rule, context:
     let mut remove = None;
     for (i, action) in rule.actions.iter_mut().enumerate() {
         ui.horizontal_wrapped(|ui| {
-            let mut kind = action.kind;
-            let combo = egui::ComboBox::from_id_salt(salt("action", i)).width(200.0).selected_text(kind.label()).show_ui(ui, |ui| {
-                for option in ActionKind::ALL {
-                    ui.selectable_value(&mut kind, option, option.label()).on_hover_text(option.help());
-                }
-            });
-            sango_ui::focus::combo_arrows(ui, &combo.response, &mut kind, &ActionKind::ALL);
+            let kind = kind_menu(ui, &salt("action", i), 220.0, action.kind, ACTION_GROUPS, |k| k as u16, ActionKind::label);
+            widget::help(ui, action.kind.help());
             if kind != action.kind {
                 *action = Action { target: action.target, banner: action.banner, ..Action::new(kind) };
             }
@@ -231,3 +241,60 @@ pub fn rules_editor(ui: &mut egui::Ui, id: &str, rules: &mut Vec<Rule>, context:
     });
 }
 
+#[cfg(test)]
+mod test_menus {
+    use super::*;
+
+    #[test]
+    fn every_condition_and_every_action_is_in_one_group() {
+        let mut conditions: Vec<u16> = CONDITION_GROUPS.iter().flat_map(|(_, kinds)| kinds.iter().map(|&k| k as u16)).collect();
+        let mut actions: Vec<u16> = ACTION_GROUPS.iter().flat_map(|(_, kinds)| kinds.iter().map(|&k| k as u16)).collect();
+        conditions.sort_unstable();
+        actions.sort_unstable();
+        let mut all: Vec<u16> = ConditionKind::ALL.iter().map(|&k| k as u16).collect();
+        all.sort_unstable();
+        assert_eq!(conditions, all);
+        let mut all: Vec<u16> = ActionKind::ALL.iter().map(|&k| k as u16).collect();
+        all.sort_unstable();
+        assert_eq!(actions, all);
+    }
+
+    /// With the keys alone: Ctrl and an arrow reach the menu of the action, then the arrows give the next action of its group.
+    #[test]
+    fn the_keys_change_an_action() {
+        let reached = (0..12).any(|walk| (0..4).any(|aside| {
+            let mut rules = vec![Rule::new()];
+            rules[0].moment = moments(Context::Ability)[0].value;
+            rules[0].conditions.clear();
+            rules[0].actions = vec![Action::new(ActionKind::Heal)];
+            let ctx = egui::Context::default();
+            let frame = |rules: &mut Vec<Rule>, key: Option<(egui::Key, egui::Modifiers)>| {
+                let events = key.map(|(key, modifiers)| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
+                let modifiers = key.map_or_else(Default::default, |(_, modifiers)| modifiers);
+                let screen = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 900.0)));
+                for input in [egui::RawInput { screen_rect: screen, events: events.into_iter().collect(), modifiers, ..Default::default() }, egui::RawInput { screen_rect: screen, ..Default::default() }] {
+                    let _ = ctx.run(input, |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            widget::set_page_focus(ctx, true);
+                            widget::update_navigation(ui);
+                            rules_editor(ui, "test", rules, Context::Ability);
+                        });
+                    });
+                }
+            };
+            for _ in 0..3 {
+                frame(&mut rules, None);
+            }
+            for _ in 0..walk {
+                frame(&mut rules, Some((egui::Key::ArrowDown, egui::Modifiers::CTRL)));
+            }
+            for _ in 0..aside {
+                frame(&mut rules, Some((egui::Key::ArrowUp, egui::Modifiers::CTRL)));
+            }
+            frame(&mut rules, Some((egui::Key::ArrowDown, egui::Modifiers::NONE)));
+            let found = rules[0].actions.first().is_some_and(|action| action.kind == ActionKind::DamageHp);
+            found
+        }));
+        assert!(reached);
+    }
+}
