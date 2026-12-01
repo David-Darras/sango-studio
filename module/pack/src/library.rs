@@ -101,7 +101,10 @@ pub struct InstalledPack {
 /// The first file number for the icons of the species of the packs. The archive of the icons of the game has fewer files.
 pub const FIRST_PACK_ICON: u16 = 5000;
 
-/// The path on the SD card of the table that gives the plugin the icon file of each species of a pack.
+/// The first file number for the icons of the forms that the packs add.
+pub const FIRST_FORM_ICON: u16 = 7000;
+
+/// The path on the SD card of the table that gives the plugin the icon file of each species and form of the packs.
 ///
 /// Little-endian: the signature `SICM`, a `u32` count, then for each entry three `u16`: the species number, the form and the file.
 pub const ICON_MAP_PATH: &str = "species/icon_map.bin";
@@ -577,20 +580,40 @@ impl Library {
     /// creates. Call [`Library::write_species_icon`] to write the change on the SD card.
     pub fn set_species_icon(&mut self, sd: &SdCard, name: &str, png: Option<Vec<u8>>) -> Result<(), String> {
         let number = self.number_of(name).ok_or_else(|| format!("The species '{name}' has no number."))?;
+        self.set_icon(sd, Ref::key(name), 0, format!("species-{number:04}"), name, png)
+    }
+
+    /// Gives a form that a pack adds an icon of its own (`png`, 40 × 30 pixels), or takes it away (None). Call
+    /// [`Library::write_form_icon`] to write the change on the SD card.
+    pub fn set_form_icon(&mut self, sd: &SdCard, species: &Ref, form: u16, png: Option<Vec<u8>>) -> Result<(), String> {
+        let number = self.resolve(species).ok_or("The species of the form has no number.")?;
+        if form == 0 || self.form_icon_file(species, form).is_none() {
+            return Err(format!("The form {form} is not a form that a pack adds."));
+        }
+        self.set_icon(sd, species.clone(), form, format!("form-{number:04}-{form:02}"), &format!("Form {form}"), png)
+    }
+
+    /// The file of the icons of a form that a pack adds: each one has its own number.
+    pub fn form_icon_file(&self, species: &Ref, form: u16) -> Option<u16> {
+        if form == 0 {
+            return None;
+        }
+        self.registry.forms.iter().position(|f| f.species == *species && f.form == form).map(|place| FIRST_FORM_ICON + place as u16)
+    }
+
+    fn set_icon(&mut self, sd: &SdCard, key: Ref, form: u16, file: String, label: &str, png: Option<Vec<u8>>) -> Result<(), String> {
         if let Some(png) = &png {
             icon_file_bytes(png)?;
         }
         let old = self.packs.iter().find(|p| p.id == REPLACEMENT_PACK).cloned();
         let mut pack = old.clone().unwrap_or_else(|| Pack { id: REPLACEMENT_PACK.into(), name: "My models".into(), version: "1".into(), ..Pack::default() });
-        let key = Ref::key(name);
-        let had = pack.icons.iter().any(|i| i.species == key && i.form == 0);
+        let had = pack.icons.iter().any(|i| i.species == key && i.form == form);
         if png.is_none() && !had {
             return Ok(());
         }
-        pack.icons.retain(|i| !(i.species == key && i.form == 0));
-        let file = format!("species-{number:04}");
+        pack.icons.retain(|i| !(i.species == key && i.form == form));
         pack.icon_files.remove(&file);
-        let icon = crate::pack::PackIcon { species: key, form: 0, file: file.clone(), game_file: None, label: name.to_string() };
+        let icon = crate::pack::PackIcon { species: key, form, file: file.clone(), game_file: None, label: label.to_string() };
         let enabled = icon.key();
         if let Some(png) = png {
             pack.icon_files.insert(file, png);
@@ -628,6 +651,8 @@ impl Library {
         let old = self.packs[place].clone();
         let mut pack = old.clone();
         pack.forms.retain(|f| !(f.species == *species && f.form == form));
+        pack.icons.retain(|i| !(i.species == *species && i.form == form && i.game_file.is_none()));
+        pack.icon_files.retain(|file, _| pack.icons.iter().any(|i| i.file == *file));
         self.store_user_pack(sd, Some(&old), pack, None)
     }
 
@@ -952,7 +977,16 @@ impl Library {
     /// Writes the icon of one species of a pack on the SD card, and the table of the icons: the other files stay as they are.
     pub fn write_species_icon(&self, sd: &SdCard, name: &str) -> Result<(), String> {
         let number = self.number_of(name).ok_or_else(|| format!("The species '{name}' has no number."))?;
-        let file = FIRST_PACK_ICON + (number - FIRST_PACK_SPECIES);
+        self.write_one_icon(sd, FIRST_PACK_ICON + (number - FIRST_PACK_SPECIES))
+    }
+
+    /// Writes the icon of one form that a pack adds on the SD card, and the table of the icons.
+    pub fn write_form_icon(&self, sd: &SdCard, species: &Ref, form: u16) -> Result<(), String> {
+        let file = self.form_icon_file(species, form).ok_or_else(|| format!("The form {form} is not a form that a pack adds."))?;
+        self.write_one_icon(sd, file)
+    }
+
+    fn write_one_icon(&self, sd: &SdCard, file: u16) -> Result<(), String> {
         let (files, map) = self.icon_choices();
         let mut state: Vec<u16> = sd.read(ICON_STATE_PATH).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         state.retain(|&other| other != file);
@@ -988,6 +1022,10 @@ impl Library {
                     (Ref::Key(name), None) if icon.form == 0 => {
                         let Some(place) = self.registry.species.iter().position(|s| &s.name == name) else { continue };
                         (FIRST_PACK_ICON + place as u16, Some((FIRST_PACK_SPECIES + place as u16, 0u16)))
+                    }
+                    (species, None) if icon.form != 0 => {
+                        let (Some(number), Some(file)) = (self.resolve(species), self.form_icon_file(species, icon.form)) else { continue };
+                        (file, Some((number, icon.form)))
                     }
                     _ => continue,
                 };

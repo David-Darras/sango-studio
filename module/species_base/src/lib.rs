@@ -248,8 +248,8 @@ pub fn name_from(list: &[&str], number: usize, first: usize) -> String {
 struct IconSource {
     /// The folder `species/icon` on the computer.
     folder: Option<std::path::PathBuf>,
-    /// The icon file of the species of the packs (form 0), from `species/icon_map.bin`.
-    files: std::collections::BTreeMap<usize, u16>,
+    /// The icon file of the species and of the forms of the packs, by species and form, from `species/icon_map.bin`.
+    files: std::collections::BTreeMap<(usize, usize), u16>,
     /// The bytes of the table and the time of the folder: when they change, the textures are made again.
     stamp: (Vec<u8>, Option<std::time::SystemTime>),
     checked: Option<std::time::Instant>,
@@ -284,9 +284,7 @@ pub fn refresh_icons(sd: Option<&sango_core::SdCard>) {
         let count = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
         for entry in bytes[8..].chunks_exact(6).take(count) {
             let (species, form, file) = (u16::from_le_bytes([entry[0], entry[1]]), u16::from_le_bytes([entry[2], entry[3]]), u16::from_le_bytes([entry[4], entry[5]]));
-            if form == 0 {
-                source.files.insert(species as usize, file);
-            }
+            source.files.insert((species as usize, form as usize), file);
         }
     }
     source.stamp = (bytes, time);
@@ -305,13 +303,18 @@ pub fn icon_generation(sd: Option<&sango_core::SdCard>) -> u32 {
 /// then the archive of the game. A species without an icon gets the black Poké Ball, as in the game.
 fn icon_bytes(garc: Option<&Garc>, species: usize) -> Option<Vec<u8>> {
     let (folder, mapped) = match ICON_SOURCE.lock() {
-        Ok(guard) => guard.as_ref().map_or((None, None), |s| (s.folder.clone(), s.files.get(&species).copied())),
+        Ok(guard) => guard.as_ref().map_or((None, None), |s| (s.folder.clone(), s.files.get(&(species, 0)).copied())),
         Err(_) => (None, None),
     };
     let file = mapped.map(usize::from).or_else(|| icons::ICON_FILES.get(species).map(|&f| f as usize)).filter(|_| species != 0).unwrap_or(UNKNOWN_ICON_FILE);
     let on_card = folder.and_then(|f| std::fs::read(f.join(format!("{file}.bin"))).ok());
     let bytes = on_card.or_else(|| garc?.first_file(file).map(|b| b.to_vec()))?;
     Some(if sango_core::lz::is_compressed(&bytes) { sango_core::lz::decompress(&bytes).ok()? } else { bytes })
+}
+
+/// The icon file that the packs give to a species or to a form, when they give one.
+pub fn mapped_icon(species: usize, form: usize) -> Option<usize> {
+    ICON_SOURCE.lock().ok()?.as_ref()?.files.get(&(species, form)).map(|&file| usize::from(file))
 }
 
 pub use sango_ui::textures::icon_filter;

@@ -36,6 +36,25 @@ pub fn icon_file(species: usize, form: usize, female: bool) -> Option<usize> {
     ICON_FILES.get(species).map(|&file| file as usize)
 }
 
+/// True for a form that a pack adds and that has no file in the game: its icon is its own. Without this, the card would write over
+/// the icon of the first form.
+pub fn added_form(species: usize, form: usize) -> bool {
+    let in_game = FORMS.iter().any(|(number, files)| *number as usize == species && form < files.len());
+    form > 0 && !in_game && crate::extras::pack_forms(species).iter().any(|f| usize::from(f.form) == form)
+}
+
+/// The place in the changes of the icon of an added form: its file has a number after the first save.
+const ADDED: usize = 1 << 24;
+
+/// Who owns an icon that goes in the pack of the user.
+#[derive(Clone, Debug)]
+enum Owner {
+    /// A species of a pack, by its name.
+    Species(String),
+    /// A form that a pack adds.
+    Form(sango_pack::Ref, u16),
+}
+
 /// True when the species has an icon of its own for the females.
 pub fn has_female_icon(species: usize) -> bool {
     FEMALE.iter().any(|(number, _)| *number as usize == species)
@@ -63,9 +82,9 @@ pub struct IconTab {
     pending: HashMap<usize, Vec<u8>>,
     /// The files that were read from the SD card, or written on it.
     from_card: HashSet<usize>,
-    /// For a changed file that is the icon of a species of a pack: the name of the species and the picture (PNG), which go in the pack
-    /// of the user.
-    pending_species: HashMap<usize, (String, Vec<u8>)>,
+    /// For a changed icon that is the one of a species of a pack or of an added form: its owner and the picture (PNG), which go in the
+    /// pack of the user.
+    pending_species: HashMap<usize, (Owner, Vec<u8>)>,
     /// Asks the user for a picture: None is the file window of the system (the tests give a file without it).
     pick: Option<fn() -> Option<std::path::PathBuf>>,
     /// True for the icon of the females, when the species has one.
@@ -126,11 +145,23 @@ impl IconTab {
         let mut written = Vec::new();
         for file in files {
             let path = sd_path(file);
-            if let Some((name, png)) = self.pending_species.get(&file) {
+            let mut path = path;
+            if let Some((owner, png)) = self.pending_species.get(&file) {
                 let mut library = sango_pack::Library::open(sd)?;
-                library.set_species_icon(sd, name, Some(png.clone()))?;
-                library.save(sd)?;
-                library.write_species_icon(sd, name)?;
+                match owner {
+                    Owner::Species(name) => {
+                        library.set_species_icon(sd, name, Some(png.clone()))?;
+                        library.save(sd)?;
+                        library.write_species_icon(sd, name)?;
+                    }
+                    Owner::Form(species, form) => {
+                        library.set_form_icon(sd, species, *form, Some(png.clone()))?;
+                        library.save(sd)?;
+                        library.write_form_icon(sd, species, *form)?;
+                        let number = library.form_icon_file(species, *form).ok_or("The form has no icon file.")?;
+                        path = sd_path(usize::from(number));
+                    }
+                }
                 self.pending_species.remove(&file);
             } else {
                 sd.write(&path, &self.pending[&file]).and_then(|_| sd.mark_changed(&path))?;
@@ -159,9 +190,8 @@ impl IconTab {
         Ok(lz::compress_lz11(&image.to_bytes()))
     }
 
-    /// Reads a PNG file and makes it the icon of a file of the archive. `own` is the name of the species when the file is the icon of
-    /// a species of a pack.
-    fn import(&mut self, path: &std::path::Path, file: usize, own: Option<&str>) -> Result<(), String> {
+    /// Reads a PNG file and makes it the icon of a file of the archive. `owner` is given when the icon goes in the pack of the user.
+    fn import(&mut self, path: &std::path::Path, file: usize, owner: Option<&Owner>) -> Result<(), String> {
         let png = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
         let image = image::open(path).map_err(|error| format!("{}: {error}", path.display()))?.to_rgba8();
         if image.width() as usize != WIDTH || image.height() as usize != HEIGHT {
@@ -169,8 +199,8 @@ impl IconTab {
         }
         let bytes = Self::make_file(image.as_raw())?;
         self.pending.insert(file, bytes);
-        if let Some(name) = own {
-            self.pending_species.insert(file, (name.to_string(), png));
+        if let Some(owner) = owner {
+            self.pending_species.insert(file, (owner.clone(), png));
         }
         Ok(())
     }
@@ -183,12 +213,35 @@ impl IconTab {
             self.female = false;
         }
         let own = new_species(species);
-        let Some(file) = own.as_ref().map(|(_, file)| *file).or_else(|| icon_file(species, form, self.female)) else {
+        let added = added_form(species, form);
+        let Some(species_file) = own.as_ref().map(|(_, file)| *file).or_else(|| icon_file(species, if added { 0 } else { form }, self.female)) else {
             ui.label(widget::hint("This species has no icon in the table."));
             return;
         };
-        let own = own.map(|(name, _)| name);
-        let bytes = self.current(sd, file);
+        let file = if added { ADDED + species * 1000 + form } else { species_file };
+        let owner = match (added, own) {
+            (true, own) => {
+                let reference = own.map_or_else(|| sango_pack::Ref::Game(species as u16), |(name, _)| sango_pack::Ref::key(&name));
+                Some(Owner::Form(reference, form as u16))
+            }
+            (false, own) => own.map(|(name, _)| Owner::Species(name)),
+        };
+        let bytes = if added {
+            // The icon of the form, else the one of the species, which the form shows until it has its own.
+            let mapped = sango_species_base::mapped_icon(species, form);
+            if mapped.is_some() {
+                self.from_card.insert(file);
+            }
+            match self.pending.get(&file) {
+                Some(bytes) => Some(bytes.clone()),
+                None => {
+                    let shown = mapped.unwrap_or(species_file);
+                    sd.and_then(|sd| sd.read(&sd_path(shown))).filter(|bytes| decode(bytes).is_ok()).or_else(|| self.romfs(shown))
+                }
+            }
+        } else {
+            self.current(sd, file)
+        };
         // The picture is made again when the file or its bytes change.
         let same = matches!((&self.shown, &bytes), (Some((shown_file, shown_bytes)), Some(now)) if *shown_file == file && shown_bytes == now);
         if !same || self.texture.is_none() {
@@ -231,7 +284,7 @@ impl IconTab {
                                 None => rfd::FileDialog::new().add_filter("PNG image", &["png"]).pick_file(),
                             };
                             if let Some(path) = path {
-                                self.status = Some(match self.import(&path, file, own.as_deref()) {
+                                self.status = Some(match self.import(&path, file, owner.as_ref()) {
                                     Ok(()) => (true, "The icon is changed. Save to write it on the SD card.".to_string()),
                                     Err(message) => (false, message),
                                 });
@@ -240,8 +293,8 @@ impl IconTab {
                         let has_change = self.pending.contains_key(&file) || self.from_card.contains(&file);
                         ui.add_enabled_ui(has_change, |ui| {
                             if widget::button(ui, "Reset") {
-                                self.status = Some(match &own {
-                                    Some(name) => self.reset_species(file, name, sd),
+                                self.status = Some(match &owner {
+                                    Some(owner) => self.reset_owned(file, owner, sd),
                                     None => self.reset(file, sd),
                                 });
                             }
@@ -257,7 +310,7 @@ impl IconTab {
                     ui.painter().image(texture.id(), image, full, egui::Color32::WHITE);
                 }
             });
-            if own.is_some() {
+            if owner.is_some() {
                 ui.add_space(6.0);
                 if self.texture.is_none() {
                     ui.label(widget::hint("No icon yet: the game shows the icon of an unknown Pokémon."));
@@ -291,21 +344,31 @@ impl IconTab {
         (true, "The icon of the game is back.".to_string())
     }
 
-    /// Takes the icon of the user away from a species of a pack: it shows the icon of a pack again, when a pack has one.
-    fn reset_species(&mut self, file: usize, name: &str, sd: Option<&SdCard>) -> (bool, String) {
+    /// Takes the icon of the user away from a species of a pack or from an added form: it shows the icon of a pack again, when a pack
+    /// has one.
+    fn reset_owned(&mut self, file: usize, owner: &Owner, sd: Option<&SdCard>) -> (bool, String) {
         self.pending.remove(&file);
         self.pending_species.remove(&file);
         self.from_card.remove(&file);
         self.shown = None;
         let Some(sd) = sd else { return (true, "The change is dropped.".to_string()) };
-        let result = sango_pack::Library::open(sd).and_then(|mut library| {
-            library.set_species_icon(sd, name, None)?;
-            library.save(sd)?;
-            library.write_species_icon(sd, name)
+        let result = sango_pack::Library::open(sd).and_then(|mut library| match owner {
+            Owner::Species(name) => {
+                library.set_species_icon(sd, name, None)?;
+                library.save(sd)?;
+                library.write_species_icon(sd, name)?;
+                Ok(file)
+            }
+            Owner::Form(species, form) => {
+                library.set_form_icon(sd, species, *form, None)?;
+                library.save(sd)?;
+                library.write_form_icon(sd, species, *form)?;
+                library.form_icon_file(species, *form).map(usize::from).ok_or_else(|| "The form has no icon file.".to_string())
+            }
         });
         match result {
-            Ok(()) if sd.read(&sd_path(file)).is_some() => (true, "The icon of the pack is back.".to_string()),
-            Ok(()) => (true, "The icon of this species is gone.".to_string()),
+            Ok(written) if sd.read(&sd_path(written)).is_some() => (true, "The icon of the pack is back.".to_string()),
+            Ok(_) => (true, "Its own icon is gone.".to_string()),
             Err(message) => (false, message),
         }
     }
@@ -387,6 +450,48 @@ mod test {
     /// The file that the keys-only test imports, in place of the file window.
     fn pick_picture() -> Option<std::path::PathBuf> {
         Some(test_folder().join("icon.png"))
+    }
+
+    fn form_test_folder() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("sango_form_icon_{}", std::process::id()))
+    }
+
+    fn pick_form_picture() -> Option<std::path::PathBuf> {
+        Some(form_test_folder().join("icon.png"))
+    }
+
+    /// A new form of a species of the game gets an icon of its own: the icon of the first form stays. With the keys only.
+    #[test]
+    fn a_new_form_gets_its_own_icon() {
+        std::fs::create_dir_all(form_test_folder().join("sd")).unwrap();
+        let sd = SdCard::open(form_test_folder().join("sd").to_str().unwrap()).unwrap();
+        let session = Session { sd: Some(SdCard::open(form_test_folder().join("sd").to_str().unwrap()).unwrap()), ..Session::default() };
+        let mut library = sango_pack::Library::default();
+        library.add_form(&sd, sango_pack::Ref::Game(25), 8, "Test", &[1u8; sango_pack::pack::DATA_SIZE], sango_pack::table::MegaCondition::Never).unwrap();
+        library.save(&sd).unwrap();
+        let _table = crate::extras::set_for_test(library.table().unwrap());
+        assert!(added_form(25, 8) && !added_form(25, 0) && !added_form(3, 1), "Venusaur keeps the file of the game for its Mega Evolution");
+        let mut picture = image::RgbaImage::new(WIDTH as u32, HEIGHT as u32);
+        for pixel in picture.pixels_mut().take(200) {
+            *pixel = image::Rgba([0, 255, 0, 255]);
+        }
+        picture.save(pick_form_picture().unwrap()).unwrap();
+
+        use egui::Key::{ArrowDown, Enter};
+        let mut tab = IconTab { pick: Some(pick_form_picture), ..IconTab::default() };
+        press(&[ArrowDown, Enter], |ui| tab.ui(ui, &session, 25, 8));
+        assert!(tab.changed(), "{:?}", tab.status);
+        let own = sd_path(usize::from(sango_pack::library::FIRST_FORM_ICON));
+        assert_eq!(tab.save(&sd).unwrap(), [own.clone()]);
+        assert_eq!(decode(&sd.read(&own).unwrap()).unwrap()[..4], [0, 255, 0, 255]);
+        assert!(sd.read(&sd_path(icon_file(25, 0, false).unwrap())).is_none(), "the icon of the first form is not written");
+        // The table of the icons gives the form its file.
+        let map = sd.read(sango_pack::library::ICON_MAP_PATH).unwrap();
+        assert_eq!(map, [b"SICM".as_slice(), &1u32.to_le_bytes(), &25u16.to_le_bytes(), &8u16.to_le_bytes(), &7000u16.to_le_bytes()].concat());
+        // Reset: the button under Import.
+        press(&[ArrowDown, ArrowDown, Enter], |ui| tab.ui(ui, &session, 25, 8));
+        assert!(sd.read(&own).is_none(), "{:?}", tab.status);
+        let _ = std::fs::remove_dir_all(form_test_folder());
     }
 
     /// A species made from nothing gets an icon and loses it, with the keys only. The files are the ones that the plugin reads.

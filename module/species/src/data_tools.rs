@@ -181,7 +181,8 @@ pub fn reset(sd: &SdCard, scope: Scope, parts: &[Part], species: usize, form: us
             }
             (Part::Icons, Scope::All) => remove(sd.files_in("species/icon"))?,
             (Part::Icons, _) => {
-                let files: BTreeSet<usize> = forms.iter().flat_map(|&f| [false, true].into_iter().filter_map(move |female| icon_tab::icon_file(species, f, female))).collect();
+                // A form that a pack adds has no file of the game: the file of the first form stays.
+                let files: BTreeSet<usize> = forms.iter().filter(|&&f| !icon_tab::added_form(species, f)).flat_map(|&f| [false, true].into_iter().filter_map(move |female| icon_tab::icon_file(species, f, female))).collect();
                 remove(files.into_iter().map(icon_tab::sd_path).collect())?;
             }
             (Part::Texts, Scope::All) => {

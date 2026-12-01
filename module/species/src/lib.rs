@@ -254,7 +254,10 @@ pub(crate) fn form_icon<'a>(
         textures.clear();
         textures.insert(marker, None);
     }
-    let file = crate::icon_tab::icon_file(species, form, false).or_else(|| crate::icon_tab::icon_file(species, 0, false))?;
+    let file = sango_species_base::mapped_icon(species, form)
+        .or_else(|| crate::icon_tab::icon_file(species, form, false))
+        .or_else(|| sango_species_base::mapped_icon(species, 0))
+        .or_else(|| crate::icon_tab::icon_file(species, 0, false))?;
     textures
         .entry((species, form))
         .or_insert_with(|| {
