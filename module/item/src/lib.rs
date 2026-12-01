@@ -71,6 +71,8 @@ pub struct Item {
     pending_open: Option<usize>,
     /// What happened at the last click: true for a success.
     status: Option<(bool, String)>,
+    /// The pixel editor of the icon of the item, when it is open.
+    pixel_editor: Option<sango_ui::pixel_editor::PixelEditor>,
     /// The names of the items in the list, as the user has them.
     list_names: Option<Vec<String>>,
     /// The entries that are not the same as in the game, found again from time to time.
@@ -110,6 +112,7 @@ impl Default for Item {
             loaded: None,
             pending_open: None,
             status: None,
+            pixel_editor: None,
             list_names: None,
             modified: Default::default(),
             index: None,
@@ -1013,6 +1016,7 @@ impl Module for Item {
 
     fn ui(&mut self, ui: &mut egui::Ui, session: &mut Session) {
         widget::set_page_focus(ui.ctx(), session.focus_page);
+        self.icon_editor_window(ui.ctx());
         widget::update_navigation(ui);
         ui.add_space(8.0);
         ui.heading("Item");

@@ -63,11 +63,13 @@ pub struct PlayerPage {
     /// The size of an imported model.
     scale: f32,
     steps: Steps<Replaced>,
+    /// The pixel editor of a PSS icon, with the picture that it edits.
+    editor: Option<(sango_ui::pixel_editor::PixelEditor, Kind, usize, usize)>,
 }
 
 impl Default for PlayerPage {
     fn default() -> Self {
-        PlayerPage { root: None, card: None, store: None, error: None, player: 0, line: 0, icon: 38, source: 38, other_character: 182, other_trainer: 8, joints: None, pictures: HashMap::new(), shown: None, status: None, reset_open: false, scale: 1.0, steps: Steps::default() }
+        PlayerPage { root: None, card: None, store: None, error: None, player: 0, line: 0, icon: 38, source: 38, other_character: 182, other_trainer: 8, joints: None, pictures: HashMap::new(), shown: None, status: None, reset_open: false, scale: 1.0, steps: Steps::default(), editor: None }
     }
 }
 
@@ -288,6 +290,13 @@ impl PlayerPage {
         }
         let Kind::Icon(target) = entry.kind else { return };
         ui.add_space(10.0);
+        let (_, edit) = widget::button_response(ui, "Edit", None);
+        if let (true, None, Some(store)) = (edit, &self.editor, &self.store) {
+            if let Ok((width, height, rgba)) = store.picture(sd, entry.kind) {
+                self.editor = Some((sango_ui::pixel_editor::PixelEditor::new("Edit the icon", width, height, &rgba), entry.kind, width, height));
+            }
+        }
+        ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             ui.label(widget::hint("Use the picture of"));
             let mut source = self.source;
@@ -298,6 +307,20 @@ impl PlayerPage {
                 self.change(sd, entry.kind, "The icon has its new picture.", |store| store.copy_icon(sd, source, target));
             }
         });
+    }
+
+    /// The window of the pixel editor, when it is open: the icon that it gives goes on the SD card.
+    fn editor_window(&mut self, ctx: &egui::Context, sd: Option<&SdCard>) {
+        use sango_ui::pixel_editor::Outcome;
+        let Some((mut editor, kind, width, height)) = self.editor.take() else { return };
+        match editor.show(ctx) {
+            Outcome::Open => self.editor = Some((editor, kind, width, height)),
+            Outcome::Cancel => {}
+            Outcome::Apply(pixels) => match sd {
+                Some(sd) => self.change(sd, kind, "The icon is changed.", |store| store.set_picture(sd, kind, width, height, &pixels)),
+                None => self.status = Some((false, "The SD card is not chosen: nothing can be saved.".to_string())),
+            },
+        }
     }
 
     /// The card of a model: drag to turn it, the wheel zooms.
@@ -498,6 +521,7 @@ impl Module for PlayerPage {
 
     fn ui(&mut self, ui: &mut egui::Ui, session: &mut Session) {
         widget::set_page_focus(ui.ctx(), session.focus_page);
+        self.editor_window(ui.ctx(), session.sd.as_ref());
         widget::update_navigation(ui);
         ui.add_space(8.0);
         ui.heading("Player");

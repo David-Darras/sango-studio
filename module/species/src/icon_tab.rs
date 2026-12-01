@@ -10,6 +10,7 @@
 use crate::icon_files::{FEMALE, FORMS};
 use crate::icons::{ICON_ARCHIVE, ICON_FILES};
 use sango_core::{lz, Clim, Dump, Garc, SdCard};
+use sango_ui::pixel_editor::{Outcome as EditOutcome, PixelEditor};
 use sango_ui::task::{Outcome, Progress};
 use sango_ui::theme::color;
 use sango_ui::{egui, widget, Session};
@@ -150,6 +151,8 @@ pub struct IconTab {
     retired: sango_ui::retired::Retired,
     /// What happened at the last click: true for a success.
     status: Option<(bool, String)>,
+    /// The pixel editor, with the file and the owner of the icon that it edits.
+    editor: Option<(PixelEditor, usize, Option<Owner>)>,
 }
 
 impl IconTab {
@@ -251,12 +254,25 @@ impl IconTab {
         if image.width() as usize != WIDTH || image.height() as usize != HEIGHT {
             return Err(format!("The icon must have {WIDTH} × {HEIGHT} pixels. This image has {} × {}.", image.width(), image.height()));
         }
-        let bytes = Self::make_file(image.as_raw())?;
+        self.put_icon(image.as_raw(), png, file, owner)
+    }
+
+    /// Makes the pixels (RGBA) the icon of a file of the archive. `png` is the same picture as a PNG file, for the pack of the user.
+    fn put_icon(&mut self, rgba: &[u8], png: Vec<u8>, file: usize, owner: Option<&Owner>) -> Result<(), String> {
+        let bytes = Self::make_file(rgba)?;
         self.pending.insert(file, bytes);
         if let Some(owner) = owner {
             self.pending_species.insert(file, (owner.clone(), png));
         }
         Ok(())
+    }
+
+    /// The icon that the pixel editor made.
+    fn use_edited(&mut self, rgba: &[u8], file: usize, owner: Option<&Owner>) -> Result<(), String> {
+        let mut png = Vec::new();
+        let image = image::RgbaImage::from_raw(WIDTH as u32, HEIGHT as u32, rgba.to_vec()).ok_or("The picture has the wrong size.")?;
+        image.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|error| error.to_string())?;
+        self.put_icon(rgba, png, file, owner)
     }
 
     /// Writes every icon as a PNG file in a folder of the computer.
@@ -334,6 +350,19 @@ impl IconTab {
     pub fn ui(&mut self, ui: &mut egui::Ui, session: &Session, species: usize, form: usize) {
         self.retired.tick(ui.ctx());
         let sd = session.sd.as_ref();
+        // The pixel editor takes the keys first.
+        if let Some((mut editor, file, owner)) = self.editor.take() {
+            match editor.show(ui.ctx()) {
+                EditOutcome::Open => self.editor = Some((editor, file, owner)),
+                EditOutcome::Cancel => {}
+                EditOutcome::Apply(pixels) => {
+                    self.status = Some(match self.use_edited(&pixels, file, owner.as_ref()) {
+                        Ok(()) => (true, "The icon is changed. Save to write it on the SD card.".to_string()),
+                        Err(message) => (false, message),
+                    });
+                }
+            }
+        }
         if !has_female_icon(species) {
             self.female = false;
         }
@@ -404,6 +433,14 @@ impl IconTab {
                                     Ok(()) => (true, "The icon is changed. Save to write it on the SD card.".to_string()),
                                     Err(message) => (false, message),
                                 });
+                            }
+                        }
+                        let (_, edit) = widget::button_response(ui, "Edit", None);
+                        if edit && self.editor.is_none() {
+                            if let Some(rgba) = bytes.as_deref().and_then(|bytes| decode(bytes).ok()) {
+                                self.editor = Some((PixelEditor::new("Edit the icon", WIDTH, HEIGHT, &rgba), file, owner.clone()));
+                            } else {
+                                self.editor = Some((PixelEditor::new("Edit the icon", WIDTH, HEIGHT, &vec![0u8; WIDTH * HEIGHT * 4]), file, owner.clone()));
                             }
                         }
                         let has_change = self.pending.contains_key(&file) || self.from_card.contains(&file);
@@ -604,8 +641,8 @@ mod test {
         // The table of the icons gives the form its file.
         let map = sd.read(sango_pack::library::ICON_MAP_PATH).unwrap();
         assert_eq!(map, [b"SICM".as_slice(), &1u32.to_le_bytes(), &25u16.to_le_bytes(), &8u16.to_le_bytes(), &7000u16.to_le_bytes()].concat());
-        // Reset: the button under Import.
-        press(&[ArrowDown, ArrowDown, Enter], |ui| tab.ui(ui, &session, 25, 8));
+        // Reset: the button under Edit.
+        press(&[ArrowDown, ArrowDown, ArrowDown, Enter], |ui| tab.ui(ui, &session, 25, 8));
         assert!(sd.read(&own).is_none(), "{:?}", tab.status);
         let _ = std::fs::remove_dir_all(form_test_folder());
     }
@@ -644,11 +681,34 @@ mod test {
         sango_pack::Library::open(&sd).unwrap().write_icons(&sd).unwrap();
         assert_eq!(sd.read(&sd_path(5000)), Some(written));
 
-        // Reset: the button under Import.
-        press(&[ArrowDown, ArrowDown, Enter], |ui| tab.ui(ui, &session, 724, 0));
+        // Reset: the button under Edit.
+        press(&[ArrowDown, ArrowDown, ArrowDown, Enter], |ui| tab.ui(ui, &session, 724, 0));
         assert!(sd.read(&sd_path(5000)).is_none(), "{:?}", tab.status);
         assert_eq!(sd.read(sango_pack::library::ICON_MAP_PATH).unwrap().len(), 8, "no icon in the table");
         let _ = std::fs::remove_dir_all(test_folder());
+    }
+
+    /// The button Edit opens the pixel editor, and the keys alone draw a pixel and keep the picture.
+    #[test]
+    fn the_pixel_editor_changes_an_icon_with_the_keys() {
+        let folder = std::env::temp_dir().join(format!("sango_edit_icon_{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("sd")).unwrap();
+        let sd = SdCard::open(folder.join("sd").to_str().unwrap()).unwrap();
+        let session = Session { sd: Some(SdCard::open(folder.join("sd").to_str().unwrap()).unwrap()), ..Session::default() };
+        let mut library = sango_pack::Library::default();
+        library.add_species(&sd, "Gecqua", &[1u8; sango_pack::pack::DATA_SIZE], 52).unwrap();
+        library.save(&sd).unwrap();
+        let _table = crate::extras::set_for_test(library.table().unwrap());
+        use egui::Key::{ArrowDown, ArrowRight, Enter, Space};
+        let mut tab = IconTab::default();
+        // Edit: the third button (Export, Import, Edit). Then: a pixel, one to the right, a pixel, keep the picture.
+        press(&[ArrowDown, ArrowDown, Enter, Space, ArrowRight, Space, Enter], |ui| tab.ui(ui, &session, 724, 0));
+        assert!(tab.changed(), "{:?}", tab.status);
+        assert!(tab.editor.is_none(), "the editor is closed");
+        assert_eq!(tab.save(&sd).unwrap(), [sd_path(5000)]);
+        let icon = decode(&sd.read(&sd_path(5000)).unwrap()).unwrap();
+        assert_eq!((icon[..4].to_vec(), icon[4..8].to_vec(), icon[8..12].to_vec()), (vec![255, 0, 0, 255], vec![255, 0, 0, 255], vec![0, 0, 0, 0]));
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     /// With the dump of the game: the icons of the forms and of the females of the tables are files of the

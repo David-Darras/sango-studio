@@ -161,7 +161,15 @@ impl ItemIcons {
         if image.width() as usize != SIZE || image.height() as usize != SIZE {
             return Err(format!("The picture must have {SIZE} × {SIZE} pixels. This image has {} × {}.", image.width(), image.height()));
         }
-        let clim = Clim::from_rgba_icon(SIZE, SIZE, image.as_raw())?;
+        self.import_rgba(item, image.as_raw())
+    }
+
+    /// Gives an item a picture from its pixels (RGBA, 30 × 30). Save writes it.
+    pub fn import_rgba(&mut self, item: usize, rgba: &[u8]) -> Result<(), String> {
+        if !Self::has_own(item) {
+            return Err("This item has no picture of its own.".into());
+        }
+        let clim = Clim::from_rgba_icon(SIZE, SIZE, rgba)?;
         if Self::is_custom(item) {
             self.custom.insert(item, clim.to_bytes());
             self.custom_pending.insert(item);

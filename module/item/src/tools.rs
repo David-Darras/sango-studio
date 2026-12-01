@@ -280,6 +280,11 @@ impl Item {
                         if widget::button(ui, "Import") {
                             self.import_icon();
                         }
+                        if widget::button(ui, "Edit") && self.pixel_editor.is_none() {
+                            if let Some(rgba) = self.icons.rgba(self.item) {
+                                self.pixel_editor = Some(sango_ui::pixel_editor::PixelEditor::new("Edit the icon", crate::icons::SIZE, crate::icons::SIZE, &rgba));
+                            }
+                        }
                     });
                     ui.add_enabled_ui(own && session.sd.is_some(), |ui| {
                         if widget::button(ui, "Reset") {
@@ -300,6 +305,22 @@ impl Item {
                 }
             });
         });
+    }
+
+    /// The window of the pixel editor, when it is open: the icon that it gives goes to the item.
+    pub fn icon_editor_window(&mut self, ctx: &egui::Context) {
+        use sango_ui::pixel_editor::Outcome;
+        let Some(mut editor) = self.pixel_editor.take() else { return };
+        match editor.show(ctx) {
+            Outcome::Open => self.pixel_editor = Some(editor),
+            Outcome::Cancel => {}
+            Outcome::Apply(pixels) => {
+                self.status = Some(match self.icons.import_rgba(self.item, &pixels) {
+                    Ok(()) => (true, "Icon changed. Save writes it on the SD card.".to_string()),
+                    Err(message) => (false, message),
+                });
+            }
+        }
     }
 
     /// Writes the icon of the item as a PNG file that the user chooses.

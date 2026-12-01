@@ -7,6 +7,7 @@ pub mod item_menu;
 pub mod language;
 pub mod module;
 pub mod picker;
+pub mod pixel_editor;
 pub mod retired;
 pub mod task;
 pub mod textures;
