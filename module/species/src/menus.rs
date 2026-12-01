@@ -234,7 +234,8 @@ pub fn item_menu(ui: &mut egui::Ui, id_salt: &str, value: &mut u16, width: f32, 
 pub fn move_menu(ui: &mut egui::Ui, id_salt: &str, value: &mut u16, width: f32) -> bool {
     let Ok(catalog) = catalog().lock() else { return false };
     let id = ui.make_persistent_id(("move_menu", id_salt));
-    let name = if *value == 0 { "No move".to_string() } else { crate::move_names::MOVE.get(*value as usize - 1).map_or_else(|| format!("Move {value}"), |n| n.to_string()) };
+    crate::custom_moves::refresh(catalog.source.sd.as_ref());
+    let name = if *value == 0 { "No move".to_string() } else { Some(crate::learnset::move_name(*value)).filter(|name| *name != "-").map_or_else(|| format!("Move {value}"), str::to_string) };
     let button = ui.add_sized([width, 26.0], egui::Button::new(format!("{name}  ⏷")));
     widget::register_focusable(ui, id, button.rect);
     if button.clicked() {

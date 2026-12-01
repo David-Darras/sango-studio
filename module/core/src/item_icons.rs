@@ -2,7 +2,7 @@
 //!
 //! The picture of an item is a file of the archive 92 ([`ICON_FILES`] gives the file of each item). Several items have no
 //! picture: they use the empty file [`NO_ICON`]. The price and the pocket are in the file of the item data (the archive
-//! 197); the names are in the file 114 of the texts.
+//! 197); the names are in the file 116 of the texts.
 
 
 /// The archive of the pictures of the items.
@@ -12,7 +12,7 @@ pub const ARCHIVE: usize = 92;
 pub const DATA_ARCHIVE: usize = 197;
 
 /// The file of texts with the names of the items.
-pub const NAME_FILE: usize = 114;
+pub const NAME_FILE: usize = 116;
 
 /// The number of items (without the item 0, which is no item).
 pub const COUNT: usize = 775;

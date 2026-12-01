@@ -147,7 +147,7 @@ fn compare_moves(
 
 /// The number of a move from its name. `None` when the name is not in the list.
 fn move_id(name: &str) -> Option<u16> {
-    MOVE.iter().position(|n| *n == name).map(|place| place as u16 + 1)
+    (1..=MOVE.len() as u16).find(|&id| move_name(id) == name || MOVE[usize::from(id) - 1] == name)
 }
 
 /// The name of a move.

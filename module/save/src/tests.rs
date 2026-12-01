@@ -145,6 +145,28 @@ fn the_names_of_the_other_pages_are_read_again() {
     let _ = std::fs::remove_dir_all(folder);
 }
 
+/// An item and an ability of the game that get a new name show it in the menus of the Save page.
+#[test]
+fn the_new_names_of_the_game_show_in_the_menus() {
+    let Some(dump) = dump() else { return };
+    let folder = folder("renames");
+    let archive = sango_core::Garc::open(&dump.archive(sango_core::text::LANGUAGES[2].archive)).unwrap();
+    let mut window = Window::new(&folder, &format::empty_for_test().to_bytes(), dump);
+    window.frame(Default::default());
+    assert_eq!(window.page.items.lock().unwrap().rows[1].name, "Master Ball");
+    // The files of the names: the items in the file 116, the abilities in the file 37.
+    for (file, name) in [(116, "Two"), (37, "Smell")] {
+        let mut texts = sango_core::text::TextFile::from_bytes(archive.first_file(file).unwrap()).unwrap();
+        texts.set_text(1, name).unwrap();
+        window.session.sd.as_ref().unwrap().write(&sango_core::text::sd_path(2, file), &texts.to_bytes()).unwrap();
+    }
+    window.frame(Default::default());
+    assert_eq!(window.page.items.lock().unwrap().rows[1].name, "Two");
+    assert_eq!(window.page.items.lock().unwrap().rows[2].name, "Ultra Ball");
+    assert_eq!(window.page.lists.abilities[0], "Smell");
+    let _ = std::fs::remove_dir_all(folder);
+}
+
 #[test]
 fn save_writes_the_file_and_asks_the_game() {
     let Some(dump) = dump() else { return };

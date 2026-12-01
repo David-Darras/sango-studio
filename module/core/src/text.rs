@@ -63,6 +63,12 @@ pub fn sd_path(language: usize, file: usize) -> String {
     format!("game_text/{}/{file}.bin", LANGUAGES[language].folder)
 }
 
+/// A file of English texts that the user changed, from the SD card: the menus of the studio show its names.
+pub fn on_card(sd: &crate::SdCard, file: usize) -> Option<TextFile> {
+    const ENGLISH: usize = 2;
+    sd.read(&sd_path(ENGLISH, file)).and_then(|bytes| TextFile::from_bytes(&bytes).ok())
+}
+
 /// The line that starts a tag.
 use crate::text_tags::{self, TAG};
 

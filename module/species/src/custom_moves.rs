@@ -1,5 +1,5 @@
-//! The new moves of the user (the files `move/custom/<id>.bin` of the SD card), for the menus that list moves: the level-up moves of a
-//! species can be a new move.
+//! The names of the moves that the user changed and the new moves (the files `move/custom/<id>.bin` of the SD card), for the menus that
+//! list moves: the level-up moves of a species can be a new move.
 //!
 //! The Move page writes the files. This module reads them again at most one time each second, so a new move shows in the menus
 //! soon after it is saved.
@@ -15,6 +15,21 @@ struct Registry {
     read_at: Option<Instant>,
     /// The names as texts that live for the whole program: the lists of the pages keep `&'static str`.
     names: HashMap<(u16, String), &'static str>,
+    /// The moves of the game that the user renamed, by number.
+    renamed: HashMap<u16, String>,
+}
+
+/// The file of English texts with the names of the moves.
+const NAME_FILE: usize = 15;
+
+/// The moves of the game whose name in a file of texts is not the one of the game.
+fn renamed_moves(file: &sango_core::text::TextFile) -> HashMap<u16, String> {
+    (1..=crate::move_names::MOVE.len())
+        .filter_map(|id| {
+            let name = file.text(id).filter(|name| !name.is_empty() && name != crate::move_names::MOVE[id - 1])?;
+            Some((id as u16, name))
+        })
+        .collect()
 }
 
 static REGISTRY: RwLock<Option<Registry>> = RwLock::new(None);
@@ -26,10 +41,12 @@ pub fn refresh(sd: Option<&SdCard>) {
         return;
     }
     let list = sd.map(sango_core::custom_item::moves).unwrap_or_default();
+    let renamed = sd.and_then(|sd| sango_core::text::on_card(sd, NAME_FILE)).map(|file| renamed_moves(&file)).unwrap_or_default();
     if let Ok(mut guard) = REGISTRY.write() {
-        let registry = guard.get_or_insert_with(|| Registry { list: Vec::new(), read_at: None, names: HashMap::new() });
+        let registry = guard.get_or_insert_with(|| Registry { list: Vec::new(), read_at: None, names: HashMap::new(), renamed: HashMap::new() });
         registry.read_at = Some(Instant::now());
         registry.list = list;
+        registry.renamed = renamed;
     }
 }
 
@@ -53,15 +70,20 @@ pub fn info_of(id: u16) -> Option<Move> {
     REGISTRY.read().ok()?.as_ref()?.list.iter().find(|c| c.id == id as usize).map(|c| info(&c.data))
 }
 
-/// The English name of a new move, or nothing for another number.
+/// The English name of a new move or of a move that the user renamed. Nothing for a move with the name of the game.
 pub fn name_of(id: u16) -> Option<&'static str> {
-    if (id as usize) < sango_core::custom_item::FIRST_ID {
-        return None;
-    }
-    let name = REGISTRY.read().ok()?.as_ref()?.list.iter().find(|c| c.id == id as usize)?.name.clone();
+    let name = {
+        let guard = REGISTRY.read().ok()?;
+        let registry = guard.as_ref()?;
+        if (id as usize) < sango_core::custom_item::FIRST_ID {
+            registry.renamed.get(&id)?.clone()
+        } else {
+            registry.list.iter().find(|c| c.id == id as usize)?.name.clone()
+        }
+    };
     let mut guard = REGISTRY.write().ok()?;
     let registry = guard.as_mut()?;
-    // A name is kept once for the whole program: there are 32 new moves at most, and a few names for each.
+    // A name is kept once for the whole program: the user gives few names.
     let key = (id, name);
     if let Some(found) = registry.names.get(&key) {
         return Some(found);
@@ -74,6 +96,21 @@ pub fn name_of(id: u16) -> Option<&'static str> {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    /// With the dump: a changed line is a renamed move. The game writes a few names in another way than the list of the studio
+    /// (an apostrophe, a space): these also show as the game writes them.
+    #[test]
+    fn only_a_changed_name_is_a_new_name() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let dump = sango_core::Dump::open(&root).unwrap();
+        let archive = sango_core::Garc::open(&dump.archive(sango_core::text::LANGUAGES[2].archive)).unwrap();
+        let mut file = sango_core::text::TextFile::from_bytes(archive.first_file(NAME_FILE).unwrap()).unwrap();
+        let mut expected = renamed_moves(&file);
+        assert!(expected.len() < 10 && !expected.contains_key(&1), "{expected:?}");
+        file.set_text(1, "Boop").unwrap();
+        expected.insert(1, "Boop".to_string());
+        assert_eq!(renamed_moves(&file), expected);
+    }
 
     #[test]
     fn a_new_move_has_a_name_and_data_in_the_lists() {

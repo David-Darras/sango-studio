@@ -43,10 +43,20 @@ pub fn names(sd: &SdCard) -> Vec<(usize, String)> {
     found
 }
 
-/// The names of the abilities for a list: the abilities of the game, then the new ones. The name of the ability `n` is at the
+/// The file of English texts with the names of the abilities.
+const NAME_FILE: usize = 37;
+
+/// The names of the abilities for a list: the abilities of the game (with the names that the user gave them), then the new ones. The name of the ability `n` is at the
 /// place `n - 1`. An id without an ability has an empty name.
 pub fn list(game: &[&str], sd: Option<&SdCard>) -> Vec<String> {
     let mut all: Vec<String> = game.iter().map(|name| name.to_string()).collect();
+    if let Some(renamed) = sd.and_then(|sd| crate::text::on_card(sd, NAME_FILE)) {
+        for (place, name) in all.iter_mut().enumerate() {
+            if let Some(found) = renamed.text(place + 1).filter(|found| !found.is_empty()) {
+                *name = found;
+            }
+        }
+    }
     let extra = sd.map(names).unwrap_or_default();
     if let Some(last) = extra.iter().map(|(id, _)| *id).max() {
         all.resize(last, String::new());

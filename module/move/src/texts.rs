@@ -2,12 +2,12 @@
 //!
 //! | Field | File of texts | Line |
 //! | --- | --- | --- |
-//! | Name | 14 | the number of the move |
+//! | Name | 15 | the number of the move |
 //! | Description | 16 | the number of the move |
 //!
 //! The name is the one of the lists and of the sentences of the battle. The description is the text of the summary and of
-//! the screens that teach a move. The file 15 also has 622 lines of move names, but no code of the game names it, so the
-//! page does not show it.
+//! the screens that teach a move. The file 14 also has 622 lines of move names: it holds the readings of the Japanese names,
+//! the game does not show it, and the page does not change it.
 //!
 //! A file that the user changed goes on the SD card with the layout of the romfs, in the folder `text`.
 
@@ -31,7 +31,7 @@ pub struct Field {
 }
 
 pub const FIELDS: [Field; 2] = [
-    Field { label: "Name", key: "name", file: 14, rows: 1, hint: "The name in the lists and in the sentences of the battle." },
+    Field { label: "Name", key: "name", file: 15, rows: 1, hint: "The name in the lists and in the sentences of the battle." },
     Field { label: "Description", key: "description", file: 16, rows: 4, hint: "The text of the summary. A line break is a line break of the text." },
 ];
 

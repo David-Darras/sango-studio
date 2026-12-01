@@ -2,13 +2,15 @@
 //!
 //! | Field | File of texts | Line |
 //! | --- | --- | --- |
-//! | Name | 114 | the number of the item |
+//! | Name | 116 | the number of the item |
 //! | Name in messages | 113 | the number of the item |
+//! | Plural name | 115 | the number of the item |
 //! | Description | 117 | the number of the item |
 //!
 //! The name is the one of the lists (the Bag, the shops). The name in messages is the one that the game puts into a
-//! sentence: it has tags for the plural. The description is the text of the Bag. The files 115 and 116 of the archive
-//! also have 776 lines of item names, but no code of the game names them, so the page does not show them.
+//! sentence: it has tags for the plural. The plural name is for a sentence about several items. The description is the text
+//! of the Bag. The file 114 also has 776 lines of item names: it holds the readings of the Japanese names, the game does not
+//! show it, and the page does not change it.
 //!
 //! A file that the user changed goes on the SD card with the layout of the romfs, in the folder `text`.
 
@@ -31,9 +33,10 @@ pub struct Field {
     pub hint: &'static str,
 }
 
-pub const FIELDS: [Field; 3] = [
-    Field { label: "Name", key: "name", file: 114, rows: 1, hint: "The name in the lists: the Bag, the shops, the summary." },
+pub const FIELDS: [Field; 4] = [
+    Field { label: "Name", key: "name", file: 116, rows: 1, hint: "The name in the lists: the Bag, the shops, the summary." },
     Field { label: "Name in messages", key: "name_in_messages", file: 113, rows: 1, hint: "The name that the game writes inside a sentence. It has tags for the plural: keep them when you change the name." },
+    Field { label: "Plural name", key: "plural_name", file: 115, rows: 1, hint: "The name that the game writes for several items, as in Master Balls." },
     Field { label: "Description", key: "description", file: 117, rows: 4, hint: "The text of the Bag. A line break is a line break of the text." },
 ];
 

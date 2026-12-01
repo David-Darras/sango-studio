@@ -397,13 +397,13 @@ mod test {
         for id in [1, 2, 3] {
             sd.write(&data::sd_path(id), &[0; data::SIZE]).unwrap();
         }
-        sd.write("game_text/en/14.bin", b"not a real file").unwrap();
+        sd.write("game_text/en/15.bin", b"not a real file").unwrap();
 
         page.id = 2;
         page.run_reset(&session, Scope::Move, &[Part::Data]);
         assert!(sd.read(&data::sd_path(2)).is_none());
         assert!(sd.read(&data::sd_path(1)).is_some() && sd.read(&data::sd_path(3)).is_some());
-        assert!(sd.read("game_text/en/14.bin").is_some(), "the texts are another part");
+        assert!(sd.read("game_text/en/15.bin").is_some(), "the texts are another part");
         assert_eq!(page.tools.history.len(), 1);
 
         page.run_reset(&session, Scope::All, &[Part::Data]);

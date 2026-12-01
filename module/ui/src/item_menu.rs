@@ -148,6 +148,9 @@ pub struct ItemList {
     pub icons: IconCache,
     /// The number of rows of the items of the game.
     base: usize,
+    /// The names of the items of the game, and the number of changes of the files at the last read of the new names.
+    game_names: Vec<String>,
+    names_read_at: Option<u64>,
     /// The new items that the rows have, and when the SD card was read for the last time.
     custom: Vec<sango_core::custom_item::Custom>,
     read_at: Option<std::time::Instant>,
@@ -158,14 +161,31 @@ impl ItemList {
     pub fn open(&mut self, dump: &Dump) {
         self.rows = rows_from_dump(dump);
         self.base = self.rows.len();
+        self.game_names = self.rows.iter().map(|row| row.name.clone()).collect();
+        self.names_read_at = None;
         self.custom.clear();
         self.read_at = None;
         self.icons.open(dump);
     }
 
+    /// Gives the items of the game the names that the user has now, after a change of the files of the studio.
+    fn refresh_names(&mut self, sd: Option<&SdCard>) {
+        let changes = sango_core::change_count();
+        if self.base == 0 || self.names_read_at == Some(changes) {
+            return;
+        }
+        self.names_read_at = Some(changes);
+        let changed = sd.and_then(|sd| sango_core::text::on_card(sd, item_icons::NAME_FILE));
+        for item in 1..self.base.min(self.rows.len()) {
+            let name = changed.as_ref().and_then(|file| file.text(item)).filter(|name| !name.is_empty());
+            self.rows[item].name = name.unwrap_or_else(|| self.game_names[item].clone());
+        }
+    }
+
     /// Reads the new items of the SD card again (at most one time each second) and puts them at the end of the rows, at their
     /// numbers (900 to 931). The numbers between are rows without a name: the menu does not list them.
     pub fn refresh_custom(&mut self, sd: Option<&SdCard>) {
+        self.refresh_names(sd);
         if self.base == 0 || self.read_at.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(1)) {
             return;
         }
