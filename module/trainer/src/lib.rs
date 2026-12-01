@@ -426,7 +426,7 @@ impl Trainer {
             Ok(()) => {
                 self.saved = self.open.clone();
                 self.rows_dirty = true;
-                (true, "Saved. The files are on the SD card: restart the game to see the change.".to_string())
+                (true, "Saved. The next battle shows the new team. If a name or a message is old, restart the game.".to_string())
             }
             Err(message) => (false, message),
         });
@@ -805,7 +805,7 @@ impl Trainer {
                         picture = image::imageops::resize(&picture, width as u32, height as u32, image::imageops::FilterType::Lanczos3);
                     }
                     store.save_picture(sd, file, width, height, picture.as_raw())?;
-                    Ok(format!("Imported {}. Restart the game to see it.", path.display()))
+                    Ok(format!("Imported {}. The next battle shows it.", path.display()))
                 }
                 _ => {
                     let sd = session.sd.as_ref().ok_or("The SD card is not chosen.")?;
@@ -903,7 +903,7 @@ impl Trainer {
                             Ok(Some(count)) => {
                                 self.rows_dirty = true;
                                 self.open = None;
-                                self.status = Some((true, format!("Imported {count} trainers. Restart the game to see the change.")));
+                                self.status = Some((true, format!("Imported {count} trainers. The next battle shows the new teams. If a name is old, restart the game.")));
                             }
                             Ok(None) => {}
                             Err(message) => self.status = Some((false, message)),

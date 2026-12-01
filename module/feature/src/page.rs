@@ -112,7 +112,7 @@ impl FeaturePage {
         match write(sd, &self.choices) {
             Ok(()) => {
                 self.saved = self.choices.clone();
-                self.status = Some((true, "Saved. Restart the game to use the change.".to_string()));
+                self.status = Some((true, "Saved. A running game uses the change in a few seconds. Some changes show at the next map or battle.".to_string()));
             }
             Err(message) => self.status = Some((false, message)),
         }
