@@ -178,7 +178,7 @@ impl EncounterPage {
                 self.saved = self.table.clone();
                 self.from_sd = true;
                 self.refresh_changed();
-                self.status = Some((true, format!("Saved ({size} bytes). Restart the game, or leave and enter the map, to see the new Pokémon.")));
+                self.status = Some((true, format!("Saved ({size} bytes). Leave and enter the map to see the new Pokémon, or turn on \"Reload the map after a change\" in Features.")));
             }
             Err(message) => self.status = Some((false, message)),
         }
