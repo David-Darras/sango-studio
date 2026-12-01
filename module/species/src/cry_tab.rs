@@ -20,7 +20,7 @@ pub fn cry_path(file: u32) -> String {
 }
 
 /// The rate of the sounds of the game: an imported sound is brought to it.
-const RATE: u32 = 32728;
+pub(crate) const RATE: u32 = 32728;
 
 /// The species of a pack with this number (a species that the game does not have): its name, and the species of the game whose cry it
 /// has until it gets its own (the one whose model it shows, else Bulbasaur).
@@ -54,6 +54,8 @@ pub struct CryTab {
     wav: bool,
     /// Asks the user for a sound file: None is the file window of the system (the tests give a file without it).
     pick: Option<fn() -> Option<std::path::PathBuf>>,
+    /// The export or the import of all the cries, while it runs.
+    all: Option<sango_ui::task::Task>,
 }
 
 /// Plays a sound in a thread of its own (the audio stream cannot move between threads). The flag stops it.
@@ -116,7 +118,7 @@ impl CryTab {
 
     /// The kinds of cries that the game has for a species and a form: the first of each different file. A species of a pack has one
     /// cry, for all its forms.
-    fn kinds(species: usize, form: usize) -> Vec<(usize, Voice)> {
+    pub(crate) fn kinds(species: usize, form: usize) -> Vec<(usize, Voice)> {
         if new_species(species).is_some() {
             let wave = sango_cry::FIRST_NEW_SPECIES_FILE + (species - usize::from(sango_pack::table::FIRST_SPECIES)) as u32;
             return vec![(0, Voice { sequence: 0, wave })];
@@ -134,6 +136,13 @@ impl CryTab {
 
     /// Draws the card.
     pub fn ui(&mut self, ui: &mut egui::Ui, session: &Session, species: usize, form: usize) {
+        if let Some(result) = self.all.as_mut().and_then(|task| task.show(ui.ctx())) {
+            self.status = Some(result);
+            self.all = None;
+            // The files of the SD card are read again.
+            self.shown = None;
+            self.from_card.clear();
+        }
         let sd = session.sd.as_ref();
         let kinds = Self::kinds(species, form);
         widget::card(ui, |ui| {
@@ -230,6 +239,16 @@ impl CryTab {
                     }
                 });
             });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if widget::button_styled(ui, egui::RichText::new("Export all"), None) {
+                    self.export_all(session);
+                }
+                if widget::button_styled(ui, egui::RichText::new("Import all"), None) {
+                    self.import_all(session);
+                }
+            });
+            ui.label(widget::hint("All the cries at once, in a folder: files like cry_0025_0.wav. Import all saves at once."));
             if let Some((ok, message)) = &self.status {
                 ui.label(egui::RichText::new(message).color(if *ok { color::GREEN } else { color::ROSE }));
             }
@@ -237,6 +256,24 @@ impl CryTab {
         if self.playing.as_ref().is_some_and(|flag| !flag.load(Ordering::Relaxed)) {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
+    }
+
+    /// Writes every cry in a folder that the user chooses.
+    fn export_all(&mut self, session: &Session) {
+        let Some(dump) = session.dump.clone() else { return };
+        let Some(folder) = rfd::FileDialog::new().set_title("Folder for all the cries").pick_folder() else { return };
+        let (sd, wav) = (session.sd.clone(), self.wav);
+        self.all = Some(sango_ui::task::Task::start("Export all the cries", move |progress| crate::cry_bulk::export_all(&dump, sd.as_ref(), &folder, wav, progress)));
+    }
+
+    /// Takes the cries of the sound files of a folder that the user chooses.
+    fn import_all(&mut self, session: &Session) {
+        let (Some(dump), Some(sd)) = (session.dump.clone(), session.sd.clone()) else {
+            self.status = Some((false, "Choose the SD card on the Home page.".to_string()));
+            return;
+        };
+        let Some(folder) = rfd::FileDialog::new().set_title("Folder with the cries").pick_folder() else { return };
+        self.all = Some(sango_ui::task::Task::start("Import all the cries", move |progress| crate::cry_bulk::import_all(&dump, &sd, &folder, progress)));
     }
 
     /// Writes the cry that is shown as a WAV or an MP3 file that the user chooses.

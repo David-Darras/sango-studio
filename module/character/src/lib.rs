@@ -58,6 +58,8 @@ pub struct Character {
     steps: Steps<(usize, Option<Vec<u8>>)>,
     /// The SD card of the steps.
     steps_card: Option<PathBuf>,
+    /// The export or the import of all the characters, while it runs.
+    all: Option<sango_ui::task::Task>,
 }
 
 impl Default for Character {
@@ -79,6 +81,7 @@ impl Default for Character {
             reset_open: false,
             steps: Steps::default(),
             steps_card: None,
+            all: None,
         }
     }
 }
@@ -172,6 +175,20 @@ impl Character {
         });
     }
 
+    /// Writes every character in a folder that the user chooses.
+    fn export_all(&mut self, dump: &Dump, sd: Option<&SdCard>) {
+        let Some(folder) = rfd::FileDialog::new().set_title("Folder for all the characters").pick_folder() else { return };
+        let (dump, sd) = (dump.clone(), sd.cloned());
+        self.all = Some(sango_ui::task::Task::start("Export all the characters", move |progress| Store::open(&dump)?.export_all(sd.as_ref(), &folder, progress)));
+    }
+
+    /// Takes the models of the files of a folder that the user chooses.
+    fn import_all(&mut self, dump: &Dump, sd: &SdCard) {
+        let Some(folder) = rfd::FileDialog::new().set_title("Folder with the characters").pick_folder() else { return };
+        let (dump, sd, scale) = (dump.clone(), sd.clone(), f64::from(self.scale));
+        self.all = Some(sango_ui::task::Task::start("Import all the characters", move |progress| Store::open(&dump)?.import_all(&sd, &folder, scale, progress)));
+    }
+
     fn reset(&mut self, sd: &SdCard) {
         let Some(store) = &self.store else { return };
         let before = Store::card_file(sd, self.chosen);
@@ -247,6 +264,14 @@ impl Module for Character {
             ui.label(egui::RichText::new(message).color(color::ROSE));
             return;
         }
+        if let Some(result) = self.all.as_mut().and_then(|task| task.show(ui.ctx())) {
+            self.status = Some(result);
+            self.all = None;
+            // The files of the SD card are read again, and the steps are for the files from before.
+            self.loaded = None;
+            self.steps.clear();
+        }
+        let dump = dump.clone();
         let sd = session.sd.clone();
         // The steps are for the files of one SD card.
         let card = sd.as_ref().map(|sd| sd.root().to_path_buf());
@@ -305,6 +330,14 @@ impl Module for Character {
                             if let (Some(step), Some(sd)) = (self.steps.asked(ui, sd.is_some()), sd.as_ref()) {
                                 self.step(step, sd);
                             }
+                            if widget::button(ui, "Export all") {
+                                self.export_all(&dump, sd.as_ref());
+                            }
+                            if let Some(sd) = sd.as_ref() {
+                                if widget::button(ui, "Import all") {
+                                    self.import_all(&dump, sd);
+                                }
+                            }
                             ui.label(widget::hint("Scale"));
                             ui.add(egui::DragValue::new(&mut self.scale).speed(0.01).range(0.05..=20.0)).on_hover_text("The size of an imported model");
                         });
@@ -321,6 +354,26 @@ impl Module for Character {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    /// With the dump: every character goes out and comes back without a change.
+    #[test]
+    fn all_the_characters_go_out_and_come_back() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let outer = std::env::temp_dir().join(format!("sango_character_all_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&outer);
+        let models = outer.join("models");
+        std::fs::create_dir_all(&models).unwrap();
+        let sd = SdCard::open(outer.to_str().unwrap()).unwrap();
+        let store = Store::open(&sango_core::Dump::open(&root).unwrap()).unwrap();
+        assert_eq!(store.pack_of(std::path::Path::new(&Store::file_name(172, "May (2)"))), Some(172));
+        assert_eq!(store.pack_of(std::path::Path::new("may.glb")), None);
+        // One character is enough to check the way back: the others take the same code.
+        std::fs::write(models.join(Store::file_name(172, "May")), store.export(Some(&sd), 172).unwrap()).unwrap();
+        let progress = sango_ui::task::Progress::default();
+        assert_eq!(store.import_all(&sd, &models, 1.0, &progress).unwrap(), "0 characters changed.");
+        assert_eq!((progress.fraction(), Store::card_file(&sd, 172)), (1.0, None));
+        let _ = std::fs::remove_dir_all(&outer);
+    }
 
     /// With the dump: the reset of a model is a step, undo puts the file of the card back, redo removes it again.
     #[test]

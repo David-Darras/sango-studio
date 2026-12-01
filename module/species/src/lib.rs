@@ -11,6 +11,7 @@ mod examples;
 mod icon_files;
 pub mod icon_pack;
 mod cry_tab;
+mod cry_bulk;
 mod icon_tab;
 mod learnset;
 mod learnset_csv;

@@ -8,6 +8,7 @@ pub mod language;
 pub mod module;
 pub mod picker;
 pub mod retired;
+pub mod task;
 pub mod textures;
 pub mod theme;
 pub mod widget;

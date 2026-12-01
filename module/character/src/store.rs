@@ -133,6 +133,72 @@ impl Store {
         Store::write(sd, pack, &new_pack)
     }
 
+    /// The name of the file of a pack in an export of all the characters: the number, then the name.
+    pub fn file_name(pack: usize, label: &str) -> String {
+        let name: String = label.chars().map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect();
+        format!("{pack:03}_{name}.glb")
+    }
+
+    /// The pack of the name of a file of an export of all the characters.
+    pub fn pack_of(&self, file: &std::path::Path) -> Option<usize> {
+        if !file.extension()?.to_str()?.eq_ignore_ascii_case("glb") {
+            return None;
+        }
+        let number: usize = file.file_stem()?.to_str()?.split('_').next()?.parse().ok()?;
+        (number < self.count()).then_some(number)
+    }
+
+    /// Writes the model of every character in a folder of the computer. A character whose model cannot be read is left out.
+    pub fn export_all(&self, sd: Option<&SdCard>, folder: &std::path::Path, progress: &sango_ui::task::Progress) -> sango_ui::task::Outcome {
+        let labels = self.labels();
+        progress.set_total(labels.len());
+        let mut written = 0;
+        for (pack, label) in labels.iter().enumerate() {
+            if let Ok(file) = self.export(sd, pack) {
+                let path = folder.join(Store::file_name(pack, label));
+                std::fs::write(&path, file).map_err(|e| format!("{}: {e}", path.display()))?;
+                written += 1;
+            }
+            if !progress.step() {
+                break;
+            }
+        }
+        Ok(format!("{written} characters written in {}.", folder.display()))
+    }
+
+    /// Takes the models of the files of a folder that an export of all the characters named. A file that did not change since its
+    /// export is left alone: the character keeps its model.
+    pub fn import_all(&self, sd: &SdCard, folder: &std::path::Path, scale: f64, progress: &sango_ui::task::Progress) -> sango_ui::task::Outcome {
+        let mut files: Vec<(usize, std::path::PathBuf)> = std::fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?.flatten().filter_map(|entry| self.pack_of(&entry.path()).map(|pack| (pack, entry.path()))).collect();
+        files.sort();
+        if files.is_empty() {
+            return Err("No file of this folder has a name like 172_name.glb.".into());
+        }
+        progress.set_total(files.len());
+        let (mut changed, mut problems) = (0, Vec::new());
+        for (pack, file) in &files {
+            let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let done = std::fs::read(file).map_err(|e| e.to_string()).and_then(|bytes| {
+                if self.export(Some(sd), *pack).is_ok_and(|now| now == bytes) {
+                    return Ok(false);
+                }
+                self.import(sd, *pack, file, scale).map(|()| true)
+            });
+            match done {
+                Ok(true) => changed += 1,
+                Ok(false) => {}
+                Err(message) => problems.push(format!("{name}: {message}")),
+            }
+            if !progress.step() {
+                break;
+            }
+        }
+        match problems.first() {
+            None => Ok(format!("{changed} characters changed.")),
+            Some(first) => Err(format!("{changed} characters changed. {} file(s) were not taken, the first one: {first}", problems.len())),
+        }
+    }
+
     /// Writes a pack on the SD card, compressed as the game reads it.
     fn write(sd: &SdCard, pack: usize, bytes: &[u8]) -> Result<(), String> {
         sd.write(&path(pack), &sango_core::lz::compress_lz11(bytes))?;
