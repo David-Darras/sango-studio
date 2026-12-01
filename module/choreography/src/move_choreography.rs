@@ -121,6 +121,21 @@ impl MoveChoreography {
         }
     }
 
+    /// Moves a step to where its first frame puts it among the others, and gives its new place. The game reads the steps
+    /// in the order of the file and stops at a step that starts before the one above it. A step passes only the steps that
+    /// it must: one that goes later lands before the steps of its new frame, one that goes earlier lands after them.
+    pub fn put_in_order(&mut self, mut place: usize) -> usize {
+        while place > 0 && place < self.steps.len() && self.steps[place - 1].start > self.steps[place].start {
+            self.steps.swap(place - 1, place);
+            place -= 1;
+        }
+        while place + 1 < self.steps.len() && self.steps[place + 1].start < self.steps[place].start {
+            self.steps.swap(place, place + 1);
+            place += 1;
+        }
+        place
+    }
+
     /// A new step of a type, with the parameters at 0 (a bool at false, a float at 0).
     pub fn new_step(kind: u16, start: i32, end: i32) -> Option<Step> {
         let size = *STEP_SIZES.get(kind as usize)? as usize;
@@ -186,6 +201,25 @@ mod test {
         assert_eq!(read.steps[0].value(&kind.params[0]), Value::Int(123));
         assert_eq!(read.to_bytes(), written);
         assert_eq!(read.length(), 60);
+    }
+
+    #[test]
+    fn a_step_goes_to_the_place_of_its_first_frame() {
+        let starts = |c: &MoveChoreography| c.steps.iter().map(|s| (s.start, s.group)).collect::<Vec<_>>();
+        let step = |start, group| Step { group, ..MoveChoreography::new_step(0, start, start).unwrap() };
+        let mut choreography = MoveChoreography { header: [0; FILE_HEADER], steps: vec![step(0, 1), step(5, 2), step(5, 3), step(10, 4), step(5, 5)], tail: Vec::new() };
+        // A step added at the end goes after the steps of its frame.
+        assert_eq!(choreography.put_in_order(4), 3);
+        assert_eq!(starts(&choreography), [(0, 1), (5, 2), (5, 3), (5, 5), (10, 4)]);
+        // A step that goes later lands before the steps of its new frame.
+        choreography.steps[0].start = 10;
+        assert_eq!(choreography.put_in_order(0), 3);
+        assert_eq!(starts(&choreography), [(5, 2), (5, 3), (5, 5), (10, 1), (10, 4)]);
+        // A step that goes earlier lands after them.
+        choreography.steps[4].start = 5;
+        assert_eq!(choreography.put_in_order(4), 3);
+        assert_eq!(starts(&choreography), [(5, 2), (5, 3), (5, 5), (5, 4), (10, 1)]);
+        assert_eq!(choreography.put_in_order(1), 1);
     }
 
     #[test]

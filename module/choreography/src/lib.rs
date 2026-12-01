@@ -386,6 +386,8 @@ impl Choreography {
         let mut up = None;
         let mut down = None;
         let mut show = None;
+        // The step whose first frame the user changes.
+        let mut moved = None;
         let viewer = self.viewer.is_some();
         widget::card(ui, |ui| {
             let Some(place) = self.selected.filter(|&p| p < choreography.steps.len()) else {
@@ -393,13 +395,17 @@ impl Choreography {
                 return;
             };
             let kind = move_choreography::kind_of(choreography.steps[place].kind);
+            // A step changes places with a neighbor when the two stay (or come back) in the order of their first frames.
+            let start = choreography.steps[place].start;
+            let can_up = place > 0 && choreography.steps[place - 1].start >= start;
+            let can_down = choreography.steps.get(place + 1).is_some_and(|next| next.start <= start);
             let step = &mut choreography.steps[place];
             ui.horizontal_wrapped(|ui| {
                 ui.label(widget::title(kind.map_or("Unknown step", |k| k.name)));
-                if widget::button(ui, "▲") {
+                if order_button(ui, "▲", can_up) {
                     up = Some(place);
                 }
-                if widget::button(ui, "▼") {
+                if order_button(ui, "▼", can_down) {
                     down = Some(place);
                 }
                 if widget::button(ui, "Duplicate") {
@@ -415,7 +421,9 @@ impl Choreography {
             ui.add_space(4.0);
             egui::Grid::new("choreography_step_grid").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
                 ui.label("First frame");
-                widget::spin(ui, &mut step.start, 0.0, 100_000.0);
+                if widget::spin(ui, &mut step.start, 0.0, 100_000.0) {
+                    moved = Some(place);
+                }
                 ui.end_row();
                 ui.label("Last frame");
                 widget::spin(ui, &mut step.end, 0.0, 100_000.0);
@@ -446,6 +454,9 @@ impl Choreography {
                 }
             });
         });
+        if let Some(place) = moved {
+            self.selected = Some(choreography.put_in_order(place));
+        }
         if let Some(place) = remove {
             choreography.steps.remove(place);
             self.selected = None;
@@ -491,12 +502,20 @@ impl Choreography {
                 let start = self.selected.and_then(|p| choreography.steps.get(p)).map_or(0, |s| s.start);
                 if let Some(step) = MoveChoreography::new_step(self.new_kind, start, start) {
                     choreography.steps.push(step);
-                    self.selected = Some(choreography.steps.len() - 1);
+                    self.selected = Some(choreography.put_in_order(choreography.steps.len() - 1));
                 }
             }
-            ui.label(widget::hint("The new step starts at the first frame of the selected step."));
+            ui.label(widget::hint("The new step starts at the first frame of the selected step, after the other steps of that frame."));
         });
     }
+}
+
+/// A button that moves the chosen step up or down, off when the move would put the steps out of order.
+fn order_button(ui: &mut egui::Ui, text: &str, on: bool) -> bool {
+    let (response, clicked) = ui.add_enabled_ui(on, |ui| widget::button_response(ui, text, None)).inner;
+    response.on_disabled_hover_text("The game reads the steps in the order of their first frames: only the steps of one frame change places.");
+    // The keys press a button that is off too.
+    clicked && on
 }
 
 /// The widget of a parameter. Gives true when the value changed.
@@ -714,6 +733,95 @@ mod viewer_test {
         draw(&mut page, Some((egui::Key::ArrowLeft, egui::Modifiers::NONE)));
         assert_eq!(frame.get(), 1);
         assert!(!page.dirty(), "looking at a choreography does not change it");
+    }
+}
+
+#[cfg(test)]
+mod order_test {
+    use super::*;
+
+    /// A page with the choreography of Flamethrower, where a step with another first frame before and after it is chosen.
+    struct Page {
+        page: Choreography,
+        session: Session,
+        ctx: egui::Context,
+    }
+
+    impl Page {
+        fn new(root: &str) -> Page {
+            let session = Session { dump: Some(Dump::open(root).unwrap()), focus_page: true, ..Session::default() };
+            let mut page = Page { page: Choreography { file: FILE_OF_NO_MOVE + 53, ..Choreography::default() }, session, ctx: egui::Context::default() };
+            page.draw(None);
+            let steps = &page.page.choreography.as_ref().unwrap().steps;
+            let alone = (1..steps.len() - 1).find(|&k| steps[k - 1].start < steps[k].start && steps[k].start < steps[k + 1].start);
+            page.page.selected = Some(alone.expect("a step that is alone at its frame"));
+            for _ in 0..3 {
+                page.draw(None);
+            }
+            page
+        }
+
+        fn draw(&mut self, key: Option<(egui::Key, egui::Modifiers)>) {
+            let events = key.map(|(key, modifiers)| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
+            let modifiers = key.map_or_else(Default::default, |(_, modifiers)| modifiers);
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 2400.0))), events: events.into_iter().collect(), modifiers, ..Default::default() };
+            let Page { page, session, ctx } = self;
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    widget::set_page_focus(ui.ctx(), true);
+                    widget::update_navigation(ui);
+                    page.ui(ui, session);
+                });
+            });
+        }
+
+        fn steps(&self) -> &[move_choreography::Step] {
+            &self.page.choreography.as_ref().unwrap().steps
+        }
+
+        /// The widgets under the timeline: the ones that change the steps.
+        fn under_the_timeline(&self) -> Vec<egui::Id> {
+            let widgets = self.ctx.data(|d| d.get_temp::<Vec<widget::FocusableWidget>>(egui::Id::new("sango_focusable_widgets"))).unwrap();
+            let bottom = widgets.iter().find(|w| w.id == egui::Id::new("choreography_timeline_keys")).expect("the timeline").rect.bottom();
+            widgets.iter().filter(|w| w.rect.top() >= bottom).map(|w| w.id).collect()
+        }
+    }
+
+    /// With the dump: whatever key is pressed on a control that changes the steps (add, first frame, up, down, duplicate,
+    /// remove), the steps stay in the order of their first frames: the game stops reading at a step that is out of order.
+    #[test]
+    fn the_controls_keep_the_steps_in_order() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let controls = Page::new(&root).under_the_timeline();
+        let (mut added, mut later, mut earlier) = (false, false, false);
+        for id in controls {
+            for key in [(egui::Key::Enter, egui::Modifiers::NONE), (egui::Key::ArrowUp, egui::Modifiers::SHIFT), (egui::Key::ArrowDown, egui::Modifiers::SHIFT)] {
+                let mut page = Page::new(&root);
+                let chosen = page.page.selected.unwrap();
+                let (count, step) = (page.steps().len(), page.steps()[chosen].clone());
+                page.ctx.data_mut(|d| d.insert_temp(egui::Id::new("sango_active_widget"), id));
+                // Two times: the button that removes asks for a second press.
+                for _ in 0..2 {
+                    page.draw(Some(key));
+                    page.draw(None);
+                }
+                assert!(page.steps().windows(2).all(|pair| pair[0].start <= pair[1].start), "{key:?} on {id:?} puts a step out of order");
+                // The step that was added or moved stays the chosen one.
+                let now = page.page.selected.map(|k| page.steps()[k].clone());
+                if page.steps().len() > count {
+                    let now = now.expect("the new step is chosen");
+                    if now.data.iter().all(|&byte| byte == 0) && now.kind != step.kind {
+                        assert_eq!(now.start, step.start, "the new step starts where the chosen one was");
+                        added = true;
+                    }
+                } else if let Some(now) = now.filter(|now| now.start != step.start) {
+                    assert_eq!((now.kind, &now.data), (step.kind, &step.data), "the moved step stays chosen");
+                    later |= now.start > step.start + 10;
+                    earlier |= now.start < step.start;
+                }
+            }
+        }
+        assert!(added && later && earlier, "added {added}, later {later}, earlier {earlier}");
     }
 }
 
