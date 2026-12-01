@@ -381,15 +381,16 @@ impl Viewer {
                     }
                     ui.checkbox(&mut self.direct_v, "Pictures: direct V");
                     ui.separator();
+                    ui.checkbox(&mut self.ev.only_map, "Only the open map").on_hover_text(super::events_view::ONLY_MAP_NOTE);
                     ui.label("Blocks of the world drawn:");
-                    ui.horizontal(|ui| {
+                    ui.add_enabled_ui(!self.ev.only_map, |ui| ui.horizontal(|ui| {
                         if ui.button("All").clicked() {
                             self.ev.neigh_radius = 64;
                         }
                         if ui.button("None").clicked() {
                             self.ev.neigh_radius = 0;
                         }
-                    });
+                    }));
                 });
                 ui.menu_button("Tools", |ui| {
                     if menu_item(ui, "Objects and events", "S", true) {

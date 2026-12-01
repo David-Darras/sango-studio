@@ -18,6 +18,19 @@ const FRAMES_PER_SECOND: f32 = 30.0;
 const SCREEN: (usize, usize) = (400, 240);
 /// The widest that the picture is shown, in points.
 const WIDEST: f32 = 800.0;
+
+/// The width of the picture to make, in pixels. `shown` is the width that it has on the computer screen. While it moves, it is
+/// small enough for the game's 30 pictures in a second; when it stands still, it has all its pixels. With `smooth`, it has more
+/// pixels than the screen shows: the edges are softer, and each picture takes longer.
+fn picture_width(shown: usize, playing: bool, smooth: bool) -> usize {
+    let shown = shown.max(SCREEN.0);
+    match (playing, smooth) {
+        (true, false) => shown.min(600),
+        (true, true) => shown.min(800),
+        (false, false) => shown.min(1280),
+        (false, true) => (shown * 2).min(1600),
+    }
+}
 /// The archive of the data of the moves, the place of the target in the data of one move, and the targets that are the
 /// user or its side.
 const MOVES: usize = 189;
@@ -39,7 +52,7 @@ struct Drawn {
     run: u32,
     frame: i32,
     place: usize,
-    smooth: bool,
+    width: usize,
 }
 
 pub struct StageViewer {
@@ -48,6 +61,8 @@ pub struct StageViewer {
     setup: Setup,
     place: usize,
     smooth: bool,
+    /// The width of the picture on the computer screen, in pixels.
+    shown_width: usize,
     run: Option<Run>,
     made: Option<Made>,
     /// A number that grows with each new run.
@@ -70,7 +85,7 @@ pub struct StageViewer {
 impl Default for StageViewer {
     fn default() -> Self {
         // A Blaziken attacks a Sceptile.
-        StageViewer { library: Library::default(), cast: [Choice::new(257), Choice::new(254)], setup: Setup::default(), place: 0, smooth: false, run: None, made: None, runs: 0, frame: 0, playing: false, repeat: true, rest: 0.0, before: None, texture: None, drawn: None, retired: Default::default(), error: None, names: Vec::new() }
+        StageViewer { library: Library::default(), cast: [Choice::new(257), Choice::new(254)], setup: Setup::default(), place: 0, smooth: false, shown_width: SCREEN.0, run: None, made: None, runs: 0, frame: 0, playing: false, repeat: true, rest: 0.0, before: None, texture: None, drawn: None, retired: Default::default(), error: None, names: Vec::new() }
     }
 }
 
@@ -206,14 +221,14 @@ impl StageViewer {
 
     fn draw(&mut self, ctx: &egui::Context, session: &Session) {
         let Some(run) = self.run.as_mut() else { return };
-        let wanted = Drawn { run: self.runs, frame: self.frame, place: self.place, smooth: self.smooth };
+        let width = picture_width(self.shown_width, self.playing, self.smooth);
+        let wanted = Drawn { run: self.runs, frame: self.frame, place: self.place, width };
         if self.drawn == Some(wanted) && self.texture.is_some() {
             return;
         }
-        let factor = if self.smooth { 2 } else { 1 };
         run.seek(&mut self.library, session.sd.as_ref(), self.frame);
         let surroundings: Surroundings = PLACES[self.place.min(PLACES.len() - 1)];
-        let canvas = picture(run, &mut self.library, session.sd.as_ref(), &surroundings, SCREEN.0 * factor, SCREEN.1 * factor);
+        let canvas = picture(run, &mut self.library, session.sd.as_ref(), &surroundings, width, width * SCREEN.1 / SCREEN.0);
         let image = egui::ColorImage::from_rgba_unmultiplied([canvas.width, canvas.height], &canvas.rgba());
         let texture = ctx.load_texture("choreography/stage", image, egui::TextureOptions::LINEAR);
         if let Some(old) = self.texture.replace(texture) {
@@ -228,6 +243,11 @@ impl StageViewer {
         let tall = ui.ctx().screen_rect().height() * 0.42;
         let wide = ui.available_width().min(WIDEST).min((tall * SCREEN.0 as f32 / SCREEN.1 as f32).max(SCREEN.0 as f32));
         let size = egui::vec2(wide, wide * SCREEN.1 as f32 / SCREEN.0 as f32);
+        let shown_width = (wide * ui.ctx().pixels_per_point()).round() as usize;
+        if shown_width != self.shown_width {
+            self.shown_width = shown_width;
+            ui.ctx().request_repaint();
+        }
         ui.vertical_centered(|ui| {
             let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
             match &self.texture {
@@ -362,7 +382,7 @@ impl StageViewer {
                 .response;
             let values: Vec<usize> = (0..PLACES.len()).collect();
             focus::combo_arrows(ui, &response, &mut self.place, &values);
-            widget::checkbox(ui, &mut self.smooth, "Smooth edges (slower)");
+            widget::checkbox(ui, &mut self.smooth, "Smoother edges (slower)");
             if widget::button(ui, "Read the files again") {
                 self.library.forget();
                 self.made = None;

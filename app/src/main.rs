@@ -26,6 +26,24 @@ struct App {
     pending_page: Option<usize>,
     /// The title of the page that the settings file has (it is written when the page changes).
     remembered: String,
+    /// The page that the side bar was last scrolled to: it follows the page that is open.
+    in_sight: Option<usize>,
+    /// The list "Go to a page" (Ctrl+K), while it is open.
+    jump: Option<Jump>,
+}
+
+/// The state of the list "Go to a page".
+#[derive(Default)]
+struct Jump {
+    /// What the user typed.
+    search: String,
+    /// The chosen line, among the pages that the search shows.
+    at: usize,
+}
+
+/// The section of the side bar that holds a page, when it is in one.
+fn section_of(place: usize) -> &'static str {
+    SECTIONS.iter().rev().find(|(first, _)| *first <= place).map_or("", |(_, title)| title)
 }
 
 impl App {
@@ -43,7 +61,7 @@ impl App {
         let last = sango_core::remembered_page().and_then(|title| modules.iter().position(|m| m.title() == title));
         let current = std::env::var("SANGO_PAGE").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&i| i < modules.len()).or(last).unwrap_or(0);
         App { modules, current, session, frames: 0, side_bar_focus: true, warmed: 0, confirm_close: false,
-            pending_page: None, remembered: String::new() }
+            pending_page: None, remembered: String::new(), in_sight: None, jump: None }
     }
 
     /// All the pages, new and empty. The first one is Home. The pages go by section (see [`SECTIONS`]): what a Pokémon is, the battle,
@@ -107,7 +125,13 @@ impl App {
             ui.add_space(4.0);
             ui.label(egui::RichText::new("Sango Studio").strong().size(22.0).color(color::ACCENT));
             ui.label(widget::hint("Created By ZettaD"));
-            ui.add_space(14.0);
+            ui.add_space(8.0);
+            // A button for the mouse: the keys use Ctrl+K, so it does not take the focus of the page.
+            let button = ui.add(egui::Button::new("Go to a page").min_size(egui::vec2(ui.available_width(), 0.0)).shortcut_text("Ctrl+K"));
+            if button.on_hover_text("Opens a list of all the pages: type a part of a name, then Enter.").clicked() {
+                self.jump = Some(Jump::default());
+            }
+            ui.add_space(6.0);
             // The buttons scroll when the window is too low for all the pages; the version stays at the bottom.
             let height = (ui.available_height() - 26.0).max(80.0);
             let mut clicked = None;
@@ -123,12 +147,13 @@ impl App {
                     if response.clicked() {
                         clicked = Some(i);
                     }
+                    // The open page comes in sight when it changes (with the arrows, the list "Go to a page" or a link of a page).
+                    if selected && self.in_sight != Some(i) {
+                        self.in_sight = Some(i);
+                        ui.scroll_to_rect(response.rect, None);
+                    }
                     if selected && self.side_bar_focus {
                         widget::glow(ui, response.rect, 10.0);
-                        // The selected page stays in sight (for example when the arrows change the page).
-                        if ctx.input(|i| i.key_pressed(egui::Key::ArrowUp) || i.key_pressed(egui::Key::ArrowDown)) {
-                            ui.scroll_to_rect(response.rect, None);
-                        }
                     }
                 }
             });
@@ -140,6 +165,66 @@ impl App {
                 self.go_to(ctx, i);
             }
         });
+    }
+
+    /// The list "Go to a page": Ctrl+K opens it, a search box narrows it, Up and Down choose, Enter opens the page and Escape
+    /// closes the list. It takes these keys before the side bar and the page see them.
+    fn jump_list(&mut self, ctx: &egui::Context) {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
+            self.jump = match self.jump {
+                Some(_) => None,
+                None => Some(Jump::default()),
+            };
+        }
+        let Some(mut jump) = self.jump.take() else { return };
+        let (down, up, enter, escape) = ctx.input_mut(|i| {
+            let mut key = |key| i.consume_key(egui::Modifiers::NONE, key);
+            (key(egui::Key::ArrowDown), key(egui::Key::ArrowUp), key(egui::Key::Enter), key(egui::Key::Escape))
+        });
+        let wanted = sango_ui::picker::simple(&jump.search);
+        let found: Vec<usize> = (0..self.modules.len()).filter(|&i| sango_ui::picker::simple(self.modules[i].title()).contains(&wanted)).collect();
+        if down {
+            jump.at += 1;
+        }
+        if up {
+            jump.at = jump.at.saturating_sub(1);
+        }
+        jump.at = jump.at.min(found.len().saturating_sub(1));
+        let mut chosen = if enter { found.get(jump.at).copied() } else { None };
+        let mut open = true;
+        egui::Window::new("Go to a page").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP, [0.0, 70.0]).open(&mut open).show(ctx, |ui| {
+            ui.set_width(320.0);
+            let field = ui.add(egui::TextEdit::singleline(&mut jump.search).hint_text("A part of the name of a page").desired_width(f32::INFINITY));
+            field.request_focus();
+            if field.changed() {
+                jump.at = 0;
+            }
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical().id_salt("jump_list").max_height(360.0).auto_shrink([false, true]).show(ui, |ui| {
+                for (line, &place) in found.iter().enumerate() {
+                    let module = &self.modules[place];
+                    ui.horizontal(|ui| {
+                        let row = ui.selectable_label(line == jump.at, format!("{}  {}", module.icon(), module.title()));
+                        ui.label(widget::hint(section_of(place)));
+                        if (down || up) && line == jump.at {
+                            row.scroll_to_me(None);
+                        }
+                        if row.clicked() {
+                            chosen = Some(place);
+                        }
+                    });
+                }
+                if found.is_empty() {
+                    ui.label(widget::hint("No page has this name."));
+                }
+            });
+        });
+        if let Some(place) = chosen {
+            self.side_bar_focus = false;
+            self.go_to(ctx, place);
+        } else if open && !escape {
+            self.jump = Some(jump);
+        }
     }
 
     /// Draws one page that is not open, out of sight, at each frame once the window is ready. Each page reads its files and
@@ -268,6 +353,7 @@ impl App {
         if self.frames < 10 {
             ctx.request_repaint();
         }
+        self.jump_list(ctx);
         // Focus owner: mouse click or keyboard switching.
         if let Some(position) = ctx.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None }) {
             self.side_bar_focus = position.x < SIDE_BAR_WIDTH;
@@ -320,7 +406,7 @@ impl App {
         self.page_guard(ctx);
 
         self.forget_erased_files();
-        self.session.focus_page = !self.side_bar_focus;
+        self.session.focus_page = !self.side_bar_focus && self.jump.is_none();
         widget::set_page_focus(ctx, self.session.focus_page);
         self.side_bar(ctx);
         // The 3D Maps page uses all the area, for the 3D view.
@@ -499,6 +585,8 @@ mod test {
             confirm_close: false,
             pending_page: None,
             remembered: String::new(),
+            in_sight: None,
+            jump: None,
         };
         let ctx = egui::Context::default();
         for _ in 0..6 {
@@ -554,6 +642,8 @@ mod test {
             confirm_close: false,
             pending_page: None,
             remembered: String::new(),
+            in_sight: None,
+            jump: None,
         };
         let ctx = egui::Context::default();
         app.go_to(&ctx, 0);
@@ -564,6 +654,42 @@ mod test {
         app.pending_page = None;
         app.go_to(&ctx, 0);
         assert_eq!((app.current, app.pending_page), (0, None), "a page without changes lets the other page open at once");
+    }
+
+    /// Ctrl+K opens the list of the pages, a part of a name narrows it, and Enter opens the page.
+    #[test]
+    fn the_keys_go_to_any_page() {
+        let mut app = App {
+            modules: vec![Box::new(sango_home::Home::default()), Box::new(Changed::default()), Box::new(sango_archive::Archive::default())],
+            current: 0,
+            session: Session::default(),
+            frames: 20,
+            warmed: 0,
+            side_bar_focus: true,
+            confirm_close: false,
+            pending_page: None,
+            remembered: String::new(),
+            in_sight: None,
+            jump: None,
+        };
+        let ctx = egui::Context::default();
+        let frame = |app: &mut App, events: Vec<egui::Event>, modifiers: egui::Modifiers| {
+            let _ = ctx.run(egui::RawInput { events, modifiers, ..Default::default() }, |ctx| app.update_ctx(ctx));
+        };
+        let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+        let none = egui::Modifiers::NONE;
+        frame(&mut app, Vec::new(), none);
+        frame(&mut app, vec![key(egui::Key::K, egui::Modifiers::COMMAND)], egui::Modifiers::COMMAND);
+        frame(&mut app, Vec::new(), none);
+        assert!(app.jump.is_some());
+        frame(&mut app, vec![egui::Event::Text("arch".into())], none);
+        assert_eq!(app.current, 0, "typing does not move in the side bar");
+        frame(&mut app, vec![key(egui::Key::Enter, none)], none);
+        assert_eq!((app.current, app.jump.is_some(), app.side_bar_focus), (2, false, false));
+        // Escape closes the list and stays on the page.
+        frame(&mut app, vec![key(egui::Key::K, egui::Modifiers::COMMAND)], egui::Modifiers::COMMAND);
+        frame(&mut app, vec![key(egui::Key::Escape, none)], none);
+        assert_eq!((app.current, app.jump.is_some()), (2, false));
     }
 
     #[test]
@@ -594,6 +720,8 @@ mod test {
             confirm_close: false,
             pending_page: None,
             remembered: String::new(),
+            in_sight: None,
+            jump: None,
         };
 
         let ctx = egui::Context::default();
@@ -638,6 +766,8 @@ mod test {
             confirm_close: false,
             pending_page: None,
             remembered: String::new(),
+            in_sight: None,
+            jump: None,
         };
 
         let ctx = egui::Context::default();
@@ -692,6 +822,8 @@ mod test {
             confirm_close: false,
             pending_page: None,
             remembered: String::new(),
+            in_sight: None,
+            jump: None,
         };
 
         let ctx = egui::Context::default();
@@ -751,6 +883,8 @@ mod test {
             confirm_close: false,
             pending_page: None,
             remembered: String::new(),
+            in_sight: None,
+            jump: None,
         };
         let ctx = egui::Context::default();
 
@@ -803,6 +937,8 @@ mod test {
             confirm_close: false,
             pending_page: None,
             remembered: String::new(),
+            in_sight: None,
+            jump: None,
         };
         let ctx = egui::Context::default();
 
@@ -854,6 +990,8 @@ mod test {
             confirm_close: false,
             pending_page: None,
             remembered: String::new(),
+            in_sight: None,
+            jump: None,
         };
 
         let ctx = egui::Context::default();
@@ -902,6 +1040,8 @@ mod test {
             confirm_close: false,
             pending_page: None,
             remembered: String::new(),
+            in_sight: None,
+            jump: None,
         };
 
         let ctx = egui::Context::default();
@@ -973,6 +1113,8 @@ mod test {
             confirm_close: false,
             pending_page: None,
             remembered: String::new(),
+            in_sight: None,
+            jump: None,
         };
 
         let ctx = egui::Context::default();

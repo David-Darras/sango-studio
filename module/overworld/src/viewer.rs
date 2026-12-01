@@ -1255,7 +1255,8 @@ impl Viewer {
 
     /// The row that says how many blocks of the world are drawn.
     fn world_blocks_ui(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        ui.checkbox(&mut self.ev.only_map, "Only the open map").on_hover_text(events_view::ONLY_MAP_NOTE);
+        ui.add_enabled_ui(!self.ev.only_map, |ui| ui.horizontal(|ui| {
             ui.label("Blocks of the world drawn:");
             let mut radius = self.ev.neigh_radius.min(64);
             if chrome::spin_with(ui, &mut radius, 0.0, 64.0, |d| d.custom_formatter(|v, _| if v >= 64.0 { "all".to_string() } else { format!("{v}") })) {
@@ -1267,7 +1268,7 @@ impl Viewer {
             if ui.button("None").clicked() {
                 self.ev.neigh_radius = 0;
             }
-        });
+        }));
     }
 
     /// Does what the user confirmed.
@@ -1440,10 +1441,12 @@ impl Viewer {
         self.project_path = format!("block_{block}.msproj");
         let keep_show = self.ev.show;
         let keep_radius = self.ev.neigh_radius;
+        let keep_only_map = self.ev.only_map;
         self.keep_world = self.ev.matrix.clone().filter(|m| m.ids.contains(&(block as u16))).map(|m| (m, self.ev.maps.clone()));
         self.ev = Default::default();
         self.ev.show = keep_show;
         self.ev.neigh_radius = keep_radius;
+        self.ev.only_map = keep_only_map;
         // Look at the middle of the new block.
         let (mut low, mut high) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
         for (_, mesh) in self.editor.meshes() {
@@ -1983,10 +1986,11 @@ impl Viewer {
 
     /// Reads the events and the grid of the blocks again (after a reset).
     fn reset_events_state(&mut self) {
-        let (show, radius) = (self.ev.show, self.ev.neigh_radius);
+        let (show, radius, only_map) = (self.ev.show, self.ev.neigh_radius, self.ev.only_map);
         self.ev = Default::default();
         self.ev.show = show;
         self.ev.neigh_radius = radius;
+        self.ev.only_map = only_map;
         self.events_enter();
     }
 
@@ -2198,7 +2202,7 @@ impl Viewer {
     /// the target of the camera, with the shift of that block from this one.
     /// Only the blocks that are drawn can be reached.
     fn block_under_ray(&self, origin: Vec3, direction: Vec3) -> Option<(usize, Vec3, (usize, usize))> {
-        if self.ev.neigh_radius == 0 || direction.y.abs() < 1e-4 {
+        if !self.draws_around() || direction.y.abs() < 1e-4 {
             return None;
         }
         let t = (self.target.y - origin.y) / direction.y;
@@ -2207,7 +2211,7 @@ impl Viewer {
         }
         let point = origin + direction * t;
         let (dx, dz) = (((point.x + 360.0) / 720.0).floor() as i32, ((point.z + 360.0) / 720.0).floor() as i32);
-        if (dx, dz) == (0, 0) || dx.abs().max(dz.abs()) > self.ev.neigh_radius as i32 {
+        if !self.world_cells().iter().any(|&(_, x, z)| (x, z) == (dx, dz)) {
             return None;
         }
         let at = self.ev.at()?;
@@ -3481,7 +3485,7 @@ impl Viewer {
                     direct_v: self.direct_v,
                     show_tiles: self.tile_mode,
                     show_events: self.overlay_on(),
-                    show_neighbours: self.ev.neigh_radius > 0,
+                    show_neighbours: self.draws_around(),
                 },
             ));
         });
@@ -3687,7 +3691,7 @@ impl Viewer {
             self.events_dirty = false;
             self.events_save_with(false);
         }
-        if self.ev.neigh_key.is_none() && self.ev.neigh_radius > 0 {
+        if self.ev.neigh_key.is_none() && self.draws_around() {
             // The blocks around are still being opened.
             ctx.request_repaint();
         }

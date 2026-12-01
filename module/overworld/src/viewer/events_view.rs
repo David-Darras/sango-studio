@@ -55,7 +55,9 @@ pub struct EventsState {
     pub show: [bool; 5],
     /// The character of the game whose values a new character takes.
     pub npc: Option<Character>,
-    /// How many blocks around the block are drawn (0: none).
+    /// True when only the blocks of the open map are drawn: the other maps of the world are not.
+    pub only_map: bool,
+    /// How many blocks around the block are drawn (0: none), when the other maps are drawn too.
     pub neigh_radius: u32,
     /// What the blocks around were made for (to make them again when it changes).
     pub neigh_key: Option<(bool, u32, usize, Vec<u16>)>,
@@ -83,6 +85,7 @@ impl Default for EventsState {
             moving: false,
             show: [true; 5],
             npc: None,
+            only_map: true,
             neigh_radius: ALL_BLOCKS,
             neigh_key: None,
             matrix: None,
@@ -92,6 +95,33 @@ impl Default for EventsState {
             map_shown: Vec::new(),
         }
     }
+}
+
+/// What the check box "Only the open map" says.
+pub(super) const ONLY_MAP_NOTE: &str = "Draws the blocks of the open map alone: the view is quicker. Without it, the other maps of the world are drawn too.";
+
+/// The map that has the largest part of a block of a world, from the grid of the maps.
+fn map_of_cell(matrix: &events::MatrixLayout, column: usize, row: usize) -> Option<usize> {
+    const CELLS: usize = 4;
+    let mut parts: std::collections::BTreeMap<u16, usize> = Default::default();
+    for y in 0..CELLS {
+        for x in 0..CELLS {
+            if let Some(&zone) = matrix.zones.get((row * CELLS + y) * matrix.width * CELLS + column * CELLS + x).filter(|&&zone| zone != 0xFFFF) {
+                *parts.entry(zone).or_default() += 1;
+            }
+        }
+    }
+    parts.into_iter().max_by_key(|&(_, count)| count).map(|(zone, _)| usize::from(zone))
+}
+
+/// True when a block of a world has a part of a map. A world without the grid of the maps has one map: every block is its own.
+fn block_of_map(matrix: &events::MatrixLayout, column: usize, row: usize, map: usize) -> bool {
+    // The grid has 4 x 4 cells for each block.
+    const CELLS: usize = 4;
+    if matrix.zones.is_empty() {
+        return true;
+    }
+    (0..CELLS).any(|y| (0..CELLS).any(|x| matrix.zones.get((row * CELLS + y) * matrix.width * CELLS + column * CELLS + x).is_some_and(|&zone| usize::from(zone) == map)))
 }
 
 /// One event, as a rectangle on the ground of the block.
@@ -159,6 +189,14 @@ impl Viewer {
                                 best = (i, n);
                             }
                         }
+                    }
+                }
+                // The grid of the world says which map has the block: it goes before the number of events.
+                if from_world.is_none() {
+                    let cell = &maps[best.0];
+                    let owner = crate::events::read_matrix(&self.arc_dir, "", cell.matrix).ok().and_then(|layout| map_of_cell(&layout, cell.column, cell.row));
+                    if let Some(place) = owner.and_then(|map| maps.iter().position(|m| m.map == map)) {
+                        best.0 = place;
                     }
                 }
                 // All the maps that use the same matrix are in the same space.
@@ -1133,13 +1171,17 @@ impl Viewer {
     /// number of the block and how many blocks away it is on each side.
     pub(super) fn world_cells(&self) -> Vec<(usize, i32, i32)> {
         let mut out = Vec::new();
-        if self.ev.neigh_radius == 0 {
+        if !self.draws_around() {
             return out;
         }
         let (Some(at), Some(matrix)) = (self.ev.at(), self.ev.matrix.as_ref()) else { return out };
-        let radius = self.ev.neigh_radius as usize;
+        // For the open map alone, every block of the world is looked at: the map can be far from the open block.
+        let radius = if self.ev.only_map { matrix.width.max(matrix.height) } else { self.ev.neigh_radius as usize };
         for r in at.row.saturating_sub(radius)..=(at.row + radius).min(matrix.height.saturating_sub(1)) {
             for c in at.column.saturating_sub(radius)..=(at.column + radius).min(matrix.width.saturating_sub(1)) {
+                if self.ev.only_map && !block_of_map(matrix, c, r, at.map) {
+                    continue;
+                }
                 let id = matrix.ids.get(r * matrix.width + c).copied().unwrap_or(0xFFFF) as usize;
                 if (c, r) != (at.column, at.row) && id < 857 {
                     out.push((id, c as i32 - at.column as i32, r as i32 - at.row as i32));
@@ -1149,10 +1191,15 @@ impl Viewer {
         out
     }
 
+    /// True when blocks other than the open one can be drawn.
+    pub(super) fn draws_around(&self) -> bool {
+        self.ev.only_map || self.ev.neigh_radius > 0
+    }
+
     /// Draws again the blocks around the block when something changed.
     pub(super) fn refresh_neighbours(&mut self, frame: &super::Frame) {
         let ids_key = self.ev.matrix.as_ref().map(|m| m.ids.clone()).unwrap_or_default();
-        let key = (true, self.ev.neigh_radius, self.ev.map, ids_key);
+        let key = (self.ev.only_map, self.ev.neigh_radius, self.ev.map, ids_key);
         if self.ev.neigh_key.as_ref() == Some(&key) {
             return;
         }
@@ -1160,7 +1207,7 @@ impl Viewer {
         let Some(state) = frame.wgpu_render_state() else { return };
         let mut shifted: Vec<(usize, Mesh)> = Vec::new();
         let mut textures: HashMap<String, Texture> = HashMap::new();
-        if self.ev.neigh_radius > 0 {
+        if self.draws_around() {
             if let Some(at) = self.ev.at().cloned() {
                 let wanted = self.world_cells();
                 let current = self.editor.block_id();
@@ -1791,7 +1838,10 @@ impl Viewer {
                 }
             }
         });
-        ui.horizontal(|ui| {
+        if ui.checkbox(&mut self.ev.only_map, "Only the open map").on_hover_text(ONLY_MAP_NOTE).changed() {
+            changed = true;
+        }
+        ui.add_enabled_ui(!self.ev.only_map, |ui| ui.horizontal(|ui| {
             ui.label("Blocks drawn around:");
             let mut radius = self.ev.neigh_radius.min(ALL_BLOCKS);
             if super::chrome::spin_with(ui, &mut radius, 0.0, ALL_BLOCKS as f64, |d| d.custom_formatter(|v, _| if v >= ALL_BLOCKS as f64 { "all".to_string() } else { format!("{v}") })) {
@@ -1806,7 +1856,7 @@ impl Viewer {
                 self.ev.neigh_radius = 0;
                 changed = true;
             }
-        });
+        }));
         changed |= self.matrix_ui(ui);
         ui.horizontal(|ui| {
             for (kind, text) in [(Kind::Sign, "+ Sign"), (Kind::Trigger, "+ Trigger"), (Kind::Warp, "+ Warp"), (Kind::Character, "+ Character")] {
@@ -2146,5 +2196,27 @@ fn object_marks(editor: &crate::editor::Editor, offset: [f32; 2], selected: &[us
             let (p0, p1, p2, p3) = (v(mx - dx, y, mz - dz), v(mx + dx, y, mz + dz), v(mx + dx, top, mz + dz), v(mx - dx, top, mz - dz));
             out.extend_from_slice(&[p0, p1, p2, p0, p2, p3]);
         }
+    }
+}
+
+#[cfg(test)]
+mod test_maps {
+    use super::*;
+
+    #[test]
+    fn a_block_belongs_to_the_maps_of_its_cells() {
+        // Two blocks side by side: the first one is the map 7 but for one cell of the map 9, the second one is the map 9.
+        let mut zones = Vec::new();
+        for row in 0..4 {
+            for column in 0..8 {
+                zones.push(if column >= 4 || (row, column) == (0, 3) { 9 } else { 7 });
+            }
+        }
+        let layout = events::MatrixLayout { width: 2, height: 1, ids: vec![1, 2], zones };
+        assert_eq!((map_of_cell(&layout, 0, 0), map_of_cell(&layout, 1, 0)), (Some(7), Some(9)));
+        assert!(block_of_map(&layout, 0, 0, 7) && block_of_map(&layout, 0, 0, 9) && !block_of_map(&layout, 1, 0, 7));
+        // A world without the grid has one map.
+        let alone = events::MatrixLayout { zones: Vec::new(), ..layout };
+        assert!(block_of_map(&alone, 1, 0, 7) && map_of_cell(&alone, 0, 0).is_none());
     }
 }

@@ -133,6 +133,17 @@ fn number_menu(ui: &mut egui::Ui, id: impl std::hash::Hash, value: &mut i32, ent
     focus::combo_arrows(ui, &combo.response, value, &values);
 }
 
+/// The genders of a Pokemon of a step: the number and its name.
+const LOOKS: [(i32, &str); 2] = [(0, "Male or no gender"), (1, "Female")];
+
+/// Gives a group of steps another Pokemon: its size and its place stay.
+fn give_pokemon(sequence: &mut Sequence, game: &Sequence, group: u16, wanted: (usize, usize), gender: i32) {
+    let (size, place) = (pokemon::size(sequence, group), pokemon::place(sequence, group));
+    pokemon::set_pokemon(sequence, game, group, wanted.0, wanted.1, gender);
+    pokemon::set_size(sequence, game, group, size);
+    pokemon::set_place(sequence, game, group, place);
+}
+
 /// The widgets of one value of a step, at its place (in values of 4 bytes).
 fn value_widget(ui: &mut egui::Ui, step: &mut Step, place: usize, kind: Kind, id: (usize, usize)) {
     match kind {
@@ -611,7 +622,7 @@ impl TitlePage {
                     sango_species::menus::pokemon_menu(ui, &format!("title_species_{group}"), &mut wanted, 320.0, None, None);
                     ui.end_row();
                     let gender_back = ui.horizontal(|ui| widget::field_name(ui, "Look", gender != original.2).1).inner;
-                    number_menu(ui, ("title_gender", group), &mut gender, &[(0, "Male or no gender"), (1, "Female")], 180.0);
+                    number_menu(ui, ("title_gender", group), &mut gender, &LOOKS, 180.0);
                     ui.end_row();
                     if back {
                         wanted = (original.0, original.1);
@@ -620,10 +631,7 @@ impl TitlePage {
                         gender = original.2;
                     }
                     if wanted.0 != 0 && (wanted.0, wanted.1, gender) != now {
-                        let (size, place) = (pokemon::size(sequence, group), pokemon::place(sequence, group));
-                        pokemon::set_pokemon(sequence, game, group, wanted.0, wanted.1, gender);
-                        pokemon::set_size(sequence, game, group, size);
-                        pokemon::set_place(sequence, game, group, place);
+                        give_pokemon(sequence, game, group, wanted, gender);
                         self.selected[1] = None;
                     }
 
@@ -780,6 +788,8 @@ impl TitlePage {
         let Some(doc) = &mut self.doc else { return };
         let sequence = &mut doc[screen];
         let (mut remove, mut duplicate) = (None, None);
+        // The Pokemon that the user chose for a step: its group, the Pokemon, the gender and the first frame of the step.
+        let mut shown_pokemon = None;
         widget::card(ui, |ui| {
             let Some(place) = self.selected[screen].filter(|&p| p < sequence.steps.len()) else {
                 ui.label(widget::hint("No step is chosen."));
@@ -816,7 +826,23 @@ impl TitlePage {
                 match command {
                     Some(command) => {
                         let mut at = 0;
-                        for (index, &(name, kind)) in command.values.iter().enumerate() {
+                        let mut skipped = 0;
+                        // A step that shows a Pokemon: its species, its form and its gender are lists, not numbers.
+                        if matches!(command.number, commands::POKEMON_SHOW | commands::POKEMON_SHOW_VIDEO) {
+                            let now = (step.int(0).max(0) as usize, step.int(1).max(0) as usize);
+                            let (mut wanted, mut gender) = (now, step.int(2));
+                            ui.label("Pok\u{e9}mon").on_hover_text("A change reaches all the steps of the same object.");
+                            sango_species::menus::pokemon_menu(ui, "title_step_species", &mut wanted, 320.0, None, None);
+                            ui.end_row();
+                            ui.label("Look");
+                            number_menu(ui, "title_step_gender", &mut gender, &LOOKS, 180.0);
+                            ui.end_row();
+                            if wanted.0 != 0 && (wanted, gender) != (now, step.int(2)) {
+                                shown_pokemon = Some((step.group, wanted, gender, step.start));
+                            }
+                            (at, skipped) = (3, 3);
+                        }
+                        for (index, &(name, kind)) in command.values.iter().enumerate().skip(skipped) {
                             ui.label(name);
                             value_widget(ui, step, at, kind, (place, index));
                             ui.end_row();
@@ -833,6 +859,11 @@ impl TitlePage {
                 }
             });
         });
+        if let (Some((group, wanted, gender, start)), Some(store)) = (shown_pokemon, &self.store) {
+            give_pokemon(sequence, &store.game[self.version][screen], group, wanted, gender);
+            // The steps of the motions can change: the same step stays chosen.
+            self.selected[screen] = sequence.steps.iter().position(|step| step.group == group && step.start == start && matches!(step.kind, commands::POKEMON_SHOW | commands::POKEMON_SHOW_VIDEO));
+        }
         if let Some(place) = remove {
             sequence.steps.remove(place);
             self.selected[screen] = None;
@@ -971,6 +1002,13 @@ mod test {
             frame(&mut page, Default::default());
             assert!(page.doc == page.saved, "tab {tab}: the page changed the sequences by itself");
         }
+        // A step that shows a Pokemon draws its lists, and changes nothing by itself.
+        page.tab = 3;
+        let shows = page.doc.as_ref().unwrap()[1].steps.iter().position(|step| step.kind == commands::POKEMON_SHOW || step.kind == commands::POKEMON_SHOW_VIDEO);
+        page.selected[1] = Some(shows.expect("the title screen shows a Pokemon"));
+        frame(&mut page, Default::default());
+        frame(&mut page, Default::default());
+        assert!(page.doc == page.saved, "the step of a Pokemon changed by itself");
         page.tab = POKEMON;
         frame(&mut page, Default::default());
         {

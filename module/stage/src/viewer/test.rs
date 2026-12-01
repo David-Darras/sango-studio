@@ -186,3 +186,11 @@ fn a_move_on_its_user_is_known() {
     assert!(aims_at_user(&page.session, FILE_OF_NO_MOVE + 14));
     assert!(!aims_at_user(&page.session, FILE_OF_NO_MOVE + 53));
 }
+
+#[test]
+fn the_picture_is_sharp_when_it_stands_still_and_light_when_it_moves() {
+    assert_eq!((picture_width(1000, false, false), picture_width(1000, true, false)), (1000, 600));
+    assert_eq!((picture_width(1000, false, true), picture_width(1000, true, true)), (1600, 800));
+    // Never under the screen of the game, never without limit.
+    assert_eq!((picture_width(0, false, false), picture_width(4000, false, false)), (400, 1280));
+}
