@@ -118,7 +118,7 @@ pub const FRAME_RATES: [&str; 3] = ["The game chooses", "30", "60"];
 pub const TABS: [&str; 8] = ["Graphics", "Start", "Battle", "Overworld", "Weather and time", "Maps", "Pokémon", "System"];
 
 /// Every setting, in the order of the page.
-pub const SETTINGS: [Setting; 111] = [
+pub const SETTINGS: [Setting; 112] = [
     setting(0, "Outlines", "graphics.outlines", "Outlines", "The dark line around the 3D models. The game has it.", Kind::Switch(true)),
     setting(0, "Outlines", "graphics.outline_width", "Width of the outlines", "0: the width of the game.", Kind::Decimal { default: 0.0, min: 0.0, max: 10.0, step: 0.1 }),
     setting(0, "Outlines", "graphics.use_outline_color", "Another colour for the outlines", "", Kind::Switch(false)),
@@ -178,6 +178,7 @@ pub const SETTINGS: [Setting; 111] = [
     setting(3, "People", "overworld.nurse_follower", "Nurse that follows the player", "", Kind::Switch(false)),
     setting(3, "People", "overworld.swarm", "People that circle the player", "", Kind::Switch(false)),
     setting(3, "People", "overworld.other_players", "Other players on the map", "", Kind::Switch(false)),
+    setting(3, "People", "overworld.whos_that_pokemon", "Who's that Pokémon? game", "A character of Littleroot Town asks to name a Pokémon from its shape.", Kind::Switch(false)),
     setting(3, "People", "overworld.example_characters", "Example characters of the plugin", "", Kind::Switch(false)),
     setting(3, "Fly on a Pokémon", "flight.enabled", "Fly on a Pokémon", "", Kind::Switch(false)),
     setting(3, "Fly on a Pokémon", "flight.species", "Flying Pokémon", "", Kind::Species(398)),
