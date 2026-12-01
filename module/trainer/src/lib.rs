@@ -129,7 +129,7 @@ impl Default for Trainer {
             changed_classes: HashSet::new(),
             trainer: 1,
             tab: 0,
-            language: 2,
+            language: sango_ui::language::preferred(),
             open: None,
             saved: None,
             game: None,

@@ -1192,23 +1192,60 @@ impl Viewer {
             if button.clicked() {
                 ui.memory_mut(|m| m.toggle_popup(popup_id));
             }
+            // The keys: Enter or the arrow down opens the list of the button that has the focus.
+            let open = ui.memory(|m| m.is_popup_open(popup_id));
+            if sango_ui::focus::focus(ui, button.id, button.rect, button.clicked(), true, Some(&button))
+                && !open
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter) || i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown))
+            {
+                ui.memory_mut(|m| m.open_popup(popup_id));
+            }
             egui::popup_below_widget(ui, popup_id, &button, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
                 ui.set_min_width(250.0);
-                ui.add(egui::TextEdit::singleline(&mut self.world_filter).hint_text("search a map"));
+                // The place of the choice of the keys in the list that the search leaves.
+                let place_id = popup_id.with("place");
                 let words: Vec<String> = self.world_filter.to_lowercase().split_whitespace().map(String::from).collect();
-                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                    for a in &self.worlds {
-                        let label = Self::world_label(a);
+                let shown: Vec<(usize, String)> = self
+                    .worlds
+                    .iter()
+                    .filter(|a| {
                         let all_names: String = a.maps.iter().filter_map(|&z| crate::names::MAP_NAMES.get(z)).map(|n| n.to_lowercase()).collect::<Vec<_>>().join(" ");
-                        if !words.iter().all(|w| all_names.contains(w.as_str())) {
-                            continue;
+                        words.iter().all(|w| all_names.contains(w.as_str()))
+                    })
+                    .map(|a| (a.matrix, format!("{}  [{}]", Self::world_label(a), a.matrix)))
+                    .collect();
+                let now = shown.iter().position(|(matrix, _)| Some(*matrix) == current).unwrap_or(0);
+                let mut place = ui.data(|d| d.get_temp::<usize>(place_id)).unwrap_or(now).min(shown.len().saturating_sub(1));
+                let step = sango_ui::focus::steps(ui, false);
+                if let Some(to) = sango_ui::focus::stepped(place, step, shown.len()) {
+                    place = to;
+                }
+                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+                    pick = shown.get(place).map(|(matrix, _)| *matrix);
+                    ui.memory_mut(|m| m.close_popup());
+                }
+                let search = ui.add(egui::TextEdit::singleline(&mut self.world_filter).hint_text("search a map"));
+                search.request_focus();
+                if search.changed() {
+                    place = 0;
+                }
+                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                    for (at, (matrix, label)) in shown.iter().enumerate() {
+                        let row = ui.selectable_label(at == place, label);
+                        if at == place && step != 0 {
+                            row.scroll_to_me(None);
                         }
-                        if ui.selectable_label(Some(a.matrix) == current, format!("{label}  [{}]", a.matrix)).clicked() {
-                            pick = Some(a.matrix);
+                        if row.clicked() {
+                            pick = Some(*matrix);
                             ui.memory_mut(|m| m.close_popup());
                         }
                     }
                 });
+                if ui.memory(|m| m.is_popup_open(popup_id)) {
+                    ui.data_mut(|d| d.insert_temp(place_id, place));
+                } else {
+                    ui.data_mut(|d| d.remove::<usize>(place_id));
+                }
             });
         });
         if pick.is_some() {
@@ -3014,6 +3051,10 @@ impl Viewer {
             self.refresh(frame);
             self.refresh_neighbours(frame);
         }
+        // With a selection, the arrows move it: they must not walk from widget to widget or back to the side bar.
+        if !self.selected.is_empty() || self.ev.selected.is_some() {
+            sango_ui::widget::claim_arrows(ctx);
+        }
         let mut cmd = Commands::default();
         self.global_keys(ctx, &mut cmd);
         let alt = ctx.input(|i| i.modifiers.alt);
@@ -3031,10 +3072,6 @@ impl Viewer {
                     action = Some(Action::CopyOut);
                 } else if paste_event || (i.modifiers.command && i.key_pressed(egui::Key::V)) {
                     action = Some(Action::Paste);
-                } else if i.modifiers.command && i.key_pressed(egui::Key::Z) {
-                    action = Some(if i.modifiers.shift { Action::Redo } else { Action::Undo });
-                } else if i.modifiers.command && i.key_pressed(egui::Key::Y) {
-                    action = Some(Action::Redo);
                 } else if i.key_pressed(egui::Key::F5) {
                     action = Some(Action::Launch);
                 } else if i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace) || i.key_pressed(egui::Key::X) {

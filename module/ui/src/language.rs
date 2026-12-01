@@ -1,5 +1,5 @@
-//! The menu of the languages of the game, the same on every page: English first, and before each name the tag that the game shows
-//! for a Pokémon of this language (`ENG`, `FRA`...).
+//! The menu of the languages of the game, the same on every page: the language of the save of the player first (English without a
+//! save), and before each name the tag that the game shows for a Pokémon of this language (`ENG`, `FRA`...).
 
 use eframe::egui;
 use sango_core::language_tags::{self, Picture};
@@ -8,8 +8,21 @@ use sango_core::Dump;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-/// The place of English in [`LANGUAGES`]: the language that every menu starts with.
+/// The place of English in [`LANGUAGES`]: the language of the menus without a save.
 pub const ENGLISH: usize = 2;
+
+/// The language that the menus start with.
+static PREFERRED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(ENGLISH);
+
+/// Gives the menus the language of the save of the player (its place in [`LANGUAGES`]). None: English.
+pub fn set_preferred(language: Option<usize>) {
+    PREFERRED.store(language.filter(|&place| place < LANGUAGES.len()).unwrap_or(ENGLISH), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The language that the pages show first.
+pub fn preferred() -> usize {
+    PREFERRED.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// The tags of the languages, read from the dump of the session.
 static TAGS: Mutex<Option<(PathBuf, Vec<Option<Picture>>)>> = Mutex::new(None);
@@ -53,9 +66,10 @@ pub fn tag(ui: &mut egui::Ui, language: usize) {
     paint_tag(ui, rect, language);
 }
 
-/// The order of the languages in the menus: English, then the others in the order of the game.
+/// The order of the languages in the menus: the language of the save, then the others in the order of the game.
 pub fn order() -> impl Iterator<Item = usize> {
-    std::iter::once(ENGLISH).chain((0..LANGUAGES.len()).filter(|i| *i != ENGLISH))
+    let first = preferred();
+    std::iter::once(first).chain((0..LANGUAGES.len()).filter(move |i| *i != first))
 }
 
 /// The menu of the languages: a button with the tag and the name of the chosen language, and a list of the languages with their tags. `width` is the width of

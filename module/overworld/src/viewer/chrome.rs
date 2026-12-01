@@ -224,6 +224,13 @@ impl Viewer {
         if ctrl && pressed(egui::Key::E) {
             cmd.action = Some(Action::Export);
         }
+        // Undo and redo work whatever is selected (an object or an event).
+        if ctrl && pressed(egui::Key::Z) {
+            cmd.action = Some(if shift { Action::Redo } else { Action::Undo });
+        }
+        if ctrl && pressed(egui::Key::Y) {
+            cmd.action = Some(Action::Redo);
+        }
         if pressed(egui::Key::F1) {
             self.help_open = !self.help_open;
         }
@@ -264,13 +271,6 @@ impl Viewer {
         }
         if pressed(egui::Key::C) {
             self.catalog_open = !self.catalog_open;
-        }
-        // Undo and redo work whatever is selected (an object or an event).
-        if ctrl && pressed(egui::Key::Z) {
-            cmd.action = Some(if shift { Action::Redo } else { Action::Undo });
-        }
-        if ctrl && pressed(egui::Key::Y) {
-            cmd.action = Some(Action::Redo);
         }
         if pressed(egui::Key::S) && !ctrl {
             cmd.tool = Some(Tool::Select);

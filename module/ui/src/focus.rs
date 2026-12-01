@@ -45,12 +45,23 @@ pub fn stepped(at: usize, step: isize, len: usize) -> Option<usize> {
     (to != at).then_some(to)
 }
 
-/// A menu or a row: a click gives it the focus, and the arrows give the new place. `at` is the place now, in a list of `len`.
+/// A menu or a row: a click gives it the focus, and the arrows give the new place. `at` is the place now, in a list of `len`. Enter
+/// keeps the choice of an open menu and closes it.
 pub fn nav(ui: &egui::Ui, response: &egui::Response, at: usize, len: usize, horizontal: bool) -> Option<usize> {
     if focus(ui, response.id, response.rect, response.clicked(), true, Some(response)) {
+        close_with_enter(ui, response);
         stepped(at, steps(ui, horizontal), len)
     } else {
         None
+    }
+}
+
+/// Closes the list of a menu (`egui::ComboBox`) at the key Enter: the value that the arrows chose stays.
+fn close_with_enter(ui: &egui::Ui, response: &egui::Response) {
+    // The name that egui gives to the list of a menu.
+    let list = response.id.with("popup");
+    if ui.memory(|memory| memory.is_popup_open(list)) && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+        ui.memory_mut(|memory| memory.close_popup());
     }
 }
 
@@ -75,6 +86,42 @@ pub fn combo_arrows<T: PartialEq + Clone>(ui: &egui::Ui, response: &egui::Respon
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn enter_closes_an_open_menu() {
+        let ctx = egui::Context::default();
+        let mut value = 0usize;
+        let mut popup = egui::Id::NULL;
+        let frame = |events: Vec<egui::Event>, value: &mut usize, popup: &mut egui::Id, open_now: bool| {
+            let input = egui::RawInput { events, ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    widget::set_page_focus(ctx, true);
+                    let combo = egui::ComboBox::from_id_salt("menu").show_ui(ui, |ui| {
+                        for place in 0..3 {
+                            ui.selectable_value(value, place, format!("Value {place}"));
+                        }
+                    });
+                    *popup = combo.response.id.with("popup");
+                    widget::set_active_id(ui, combo.response.id);
+                    if open_now {
+                        ui.memory_mut(|m| m.open_popup(*popup));
+                    }
+                    if let Some(to) = nav(ui, &combo.response, *value, 3, false) {
+                        *value = to;
+                    }
+                });
+            });
+        };
+        let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+        frame(Vec::new(), &mut value, &mut popup, true);
+        frame(Vec::new(), &mut value, &mut popup, false);
+        assert!(ctx.memory(|m| m.is_popup_open(popup)), "the menu is open, with the name that nav knows");
+        frame(key(egui::Key::ArrowDown), &mut value, &mut popup, false);
+        frame(key(egui::Key::Enter), &mut value, &mut popup, false);
+        assert_eq!(value, 1);
+        assert!(!ctx.memory(|m| m.is_popup_open(popup)), "Enter closed it");
+    }
 
     #[test]
     fn a_step_stays_in_the_list() {

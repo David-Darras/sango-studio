@@ -97,7 +97,7 @@ impl Default for Move {
             texts: texts::MoveTexts::default(),
             tools: tools::Tools::default(),
             store: custom::Store::default(),
-            custom_language: 2,
+            custom_language: sango_ui::language::preferred(),
             game_rules: sango_rules::game_files::Store::new(&sango_rules::game_files::MOVES),
             draft: None,
             history: Default::default(),

@@ -64,7 +64,7 @@ impl AbilityTexts {
     pub fn open(&mut self, dump: &Dump) {
         self.archives = LANGUAGES.iter().map(|language| Garc::open(&dump.archive(language.archive)).ok()).collect();
         self.reload();
-        self.language = ENGLISH;
+        self.language = sango_ui::language::preferred();
     }
 
     /// Forgets the texts that were read and the changes that were not saved: the next display reads the files again.

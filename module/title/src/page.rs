@@ -77,7 +77,7 @@ pub struct TitlePage {
 
 impl Default for TitlePage {
     fn default() -> Self {
-        TitlePage { opened_for: None, store: None, error: None, tab: PICTURES, version: 0, pending: None, doc: None, saved: None, language: 2, picture: 0, shown: None, revision: 0, changed: (u64::MAX, Vec::new()), last_frame: 0, selected: [None; 2], zoom: 0.3, new_kind: 28, drag: None, status: None, reset_open: false, reset_parts: [false; 4], history: History::default(), steps: Steps::default() }
+        TitlePage { opened_for: None, store: None, error: None, tab: PICTURES, version: 0, pending: None, doc: None, saved: None, language: sango_ui::language::preferred(), picture: 0, shown: None, revision: 0, changed: (u64::MAX, Vec::new()), last_frame: 0, selected: [None; 2], zoom: 0.3, new_kind: 28, drag: None, status: None, reset_open: false, reset_parts: [false; 4], history: History::default(), steps: Steps::default() }
     }
 }
 

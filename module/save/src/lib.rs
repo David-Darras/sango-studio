@@ -16,4 +16,5 @@ mod tabs;
 #[cfg(test)]
 mod tests;
 
+pub use context::language_of;
 pub use page::SavePage;

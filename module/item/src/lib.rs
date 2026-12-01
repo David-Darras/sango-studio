@@ -113,7 +113,7 @@ impl Default for Item {
             icons: icons::ItemIcons::default(),
             tools: tools::Tools::default(),
             store: custom::Store::default(),
-            custom_language: 2,
+            custom_language: sango_ui::language::preferred(),
             game_rules: sango_rules::game_files::Store::new(&sango_rules::game_files::ITEMS),
             draft: None,
         }

@@ -69,7 +69,7 @@ impl ItemTexts {
     /// Opens the archives of a dump.
     pub fn open(&mut self, dump: &Dump) {
         self.archives = LANGUAGES.iter().map(|language| Garc::open(&dump.archive(language.archive)).ok()).collect();
-        self.language = ENGLISH;
+        self.language = sango_ui::language::preferred();
         self.reload();
     }
 

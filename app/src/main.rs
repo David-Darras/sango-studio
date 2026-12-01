@@ -35,11 +35,14 @@ impl App {
         if let Some(state) = cc.wgpu_render_state.clone() {
             cc.egui_ctx.data_mut(|d| d.insert_temp(egui::Id::new(sango_overworld::RENDER_STATE_KEY), state));
         }
+        // The menus of the languages start with the language of the save: the pages ask for it when they are made.
+        let session = Session::restore();
+        sango_ui::language::set_preferred(session.save_file.as_deref().and_then(sango_save::language_of));
         let modules = Self::pages();
         // The page of the last run opens, then SANGO_PAGE=2 opens the third page at once (to test a page without clicking).
         let last = sango_core::remembered_page().and_then(|title| modules.iter().position(|m| m.title() == title));
         let current = std::env::var("SANGO_PAGE").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&i| i < modules.len()).or(last).unwrap_or(0);
-        App { modules, current, session: Session::restore(), frames: 0, side_bar_focus: true, warmed: 0, confirm_close: false,
+        App { modules, current, session, frames: 0, side_bar_focus: true, warmed: 0, confirm_close: false,
             pending_page: None, remembered: String::new() }
     }
 
@@ -325,6 +328,12 @@ impl App {
         let frame = egui::Frame::none().fill(color::WHITE).inner_margin(egui::Margin::same(margin));
         // The menus of Pokémon, items and moves read the dump and the SD card of the session.
         sango_species::menus::set_source(&self.session);
+        // Another save file gives the menus of the languages another first language.
+        let seen = egui::Id::new("sango_language_save");
+        if ctx.data(|d| d.get_temp::<Option<std::path::PathBuf>>(seen)).as_ref() != Some(&self.session.save_file) {
+            sango_ui::language::set_preferred(self.session.save_file.as_deref().and_then(sango_save::language_of));
+            ctx.data_mut(|d| d.insert_temp(seen, self.session.save_file.clone()));
+        }
         // The item pictures of the SD card take the place of the ones of the game.
         sango_ui::item_menu::set_card(self.session.sd.as_ref());
         // The text fields of the game texts read the font of the game from the dump.

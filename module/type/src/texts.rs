@@ -48,7 +48,7 @@ impl TypeTexts {
     pub fn open(&mut self, dump: &Dump) {
         self.archives = LANGUAGES.iter().map(|language| Garc::open(&dump.archive(language.archive)).ok()).collect();
         self.originals.clear();
-        self.language = ENGLISH;
+        self.language = sango_ui::language::preferred();
         self.reload();
     }
 

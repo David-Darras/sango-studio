@@ -19,9 +19,6 @@ use sango_ui::theme::color;
 use sango_ui::{egui, widget, Session};
 use std::collections::{HashMap, HashSet};
 
-/// The place of English in `LANGUAGES`: the language that the card shows first.
-const ENGLISH: usize = 2;
-
 /// Which line of a file a field uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Line {
@@ -85,7 +82,7 @@ impl TextTab {
         self.buffers.clear();
         self.errors.clear();
         self.current = None;
-        self.language = ENGLISH;
+        self.language = sango_ui::language::preferred();
     }
 
     /// Reads a file of texts if it is not read yet: the SD card first, then the romfs.

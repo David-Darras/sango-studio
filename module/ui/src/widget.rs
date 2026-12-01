@@ -203,6 +203,20 @@ pub fn scroll_active_into_view(ui: &egui::Ui, response: &egui::Response) {
 }
 
 const REQUEST_SIDEBAR_FOCUS_KEY: &str = "sango_request_sidebar_focus";
+const ARROWS_CLAIMED_KEY: &str = "sango_arrows_claimed";
+
+/// A page that uses the arrows by itself (to move a selection in a view) calls this at each frame: the plain arrows then stay with the
+/// page, and do not walk from widget to widget or go back to the side bar.
+pub fn claim_arrows(ctx: &egui::Context) {
+    let frame = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(ARROWS_CLAIMED_KEY), frame));
+}
+
+/// True when a page claimed the arrows in this frame or in the one before.
+fn arrows_claimed(ctx: &egui::Context) -> bool {
+    let now = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<u64>(egui::Id::new(ARROWS_CLAIMED_KEY))).is_some_and(|frame| frame + 1 >= now)
+}
 
 /// Requests that keyboard focus be returned to the sidebar.
 pub fn request_sidebar_focus(ctx: &egui::Context) {
@@ -423,6 +437,8 @@ pub fn update_navigation(ui: &mut egui::Ui) {
         ui.ctx().data(|d| d.get_temp::<bool>(id.with("handles_arrows")).unwrap_or(false))
     });
 
+    let claimed = arrows_claimed(ui.ctx());
+
     // From a button, the plain arrow left goes to the widget at the left when there is one (else it goes to the side bar, below).
     let has_left = widgets.iter().find(|w| Some(w.id) == current_id).is_some_and(|cur| cur.rect.is_positive() && find_spatial_neighbor(&widgets, cur, Direction::Left).is_some());
 
@@ -445,7 +461,7 @@ pub fn update_navigation(ui: &mut egui::Ui) {
                 }
             }
             // If the active widget is a button (does not adjust values directly), plain arrows also navigate:
-            if is_button && !i.modifiers.shift && !i.modifiers.alt && !i.modifiers.ctrl && !i.modifiers.command {
+            if is_button && !claimed && !i.modifiers.shift && !i.modifiers.alt && !i.modifiers.ctrl && !i.modifiers.command {
                 if nav_dir.is_none() && i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
                     nav_dir = Some(Direction::Down);
                 }
@@ -498,7 +514,7 @@ pub fn update_navigation(ui: &mut egui::Ui) {
 
     // 2. When on the leftmost element of the page, pressing plain ArrowLeft also returns to the sidebar
     // (unless typing in a text field, or if the active widget handles horizontal navigation like tabs):
-    if !ui.ctx().wants_keyboard_input() {
+    if !claimed && !ui.ctx().wants_keyboard_input() {
         if let Some(cur) = widgets.iter().find(|w| Some(w.id) == current_id) {
             if cur.rect.is_positive() && find_spatial_neighbor(&widgets, cur, Direction::Left).is_none() {
                 let handles_left = ui.ctx().data(|d| d.get_temp::<bool>(cur.id.with("handles_left")).unwrap_or(false));
@@ -1742,6 +1758,37 @@ mod tabs_test {
 
     /// With the keys alone: the focus comes into the row at the open tab, goes from tab to tab, and leaves without a change. A change
     /// of the tab by the page keeps.
+    /// A page that moves a selection with the arrows keeps them: the left arrow does not go back to the side bar.
+    #[test]
+    fn claimed_arrows_do_not_leave_the_page() {
+        for claimed in [false, true] {
+            let ctx = egui::Context::default();
+            let mut asked = false;
+            let mut left_for_the_page = false;
+            for pressed in [false, false, true] {
+                let mut input = egui::RawInput::default();
+                if pressed {
+                    input.events.push(egui::Event::Key { key: egui::Key::ArrowLeft, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+                }
+                let _ = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        set_page_focus(ctx, true);
+                        update_navigation(ui);
+                        if claimed {
+                            claim_arrows(ctx);
+                        }
+                        button(ui, "One");
+                        if pressed {
+                            left_for_the_page = ui.input(|i| i.key_pressed(egui::Key::ArrowLeft));
+                        }
+                    });
+                });
+                asked |= take_sidebar_focus_request(&ctx);
+            }
+            assert_eq!((asked, left_for_the_page), (!claimed, claimed), "claimed: {claimed}");
+        }
+    }
+
     #[test]
     fn the_keys_open_the_tabs() {
         let ctx = egui::Context::default();
