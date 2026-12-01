@@ -5,6 +5,9 @@
 
 use crate::format::{self, Save};
 
+/// The flag of the trainer 0: the flag of a trainer is this number plus the number of the trainer.
+pub const TRAINER_FLAGS: u16 = 1740;
+
 /// Where the flags start in the block.
 const FLAGS_AT: usize = 0x2F0;
 

@@ -39,6 +39,8 @@ pub struct GameData {
     /// The names of the species in each language that was read.
     names: HashMap<usize, Option<TextFile>>,
     pub maps: Vec<Map>,
+    /// The class and the name of each trainer (English), from the number 1: "Youngster Joey". Empty for a number with no name.
+    pub trainers: Vec<String>,
 }
 
 /// The language of the player of a save file: its place in the list of the languages of the game.
@@ -76,6 +78,7 @@ impl GameData {
             natures,
             names: HashMap::new(),
             maps: read_maps(dump, sd),
+            trainers: read_trainers(dump, sd),
         })
     }
 
@@ -177,6 +180,32 @@ impl GameData {
     pub fn map(&self, id: u16) -> Option<&Map> {
         self.maps.iter().find(|map| map.id == id)
     }
+}
+
+/// The English class and name of each trainer. The texts of the SD card come first.
+fn read_trainers(dump: &Dump, sd: Option<&SdCard>) -> Vec<String> {
+    use sango_core::trainer::{CLASS_NAMES, DATA_ARCHIVE, TRAINER_COUNT, TRAINER_NAMES};
+    const ENGLISH: usize = 2;
+    let archive = Garc::open(&dump.archive(LANGUAGES[ENGLISH].archive)).ok();
+    let text = |file: usize| {
+        let on_card = sd.and_then(|sd| sd.read(&sango_core::text::sd_path(ENGLISH, file)));
+        let bytes = on_card.or_else(|| archive.as_ref()?.first_file(file).map(<[u8]>::to_vec))?;
+        TextFile::from_bytes(&bytes).ok()
+    };
+    let (classes, names) = (text(CLASS_NAMES), text(TRAINER_NAMES));
+    let data = Garc::open(&dump.archive(DATA_ARCHIVE)).ok();
+    (0..TRAINER_COUNT)
+        .map(|id| {
+            let name = names.as_ref().and_then(|file| file.text(id)).unwrap_or_default();
+            let class = data
+                .as_ref()
+                .and_then(|data| data.first_file(id))
+                .and_then(|bytes| sango_core::trainer::TrainerData::from_bytes(bytes).ok())
+                .and_then(|trainer| classes.as_ref()?.text(usize::from(trainer.class)))
+                .unwrap_or_default();
+            format!("{class} {name}").trim().to_string()
+        })
+        .collect()
 }
 
 fn read_maps(dump: &Dump, sd: Option<&SdCard>) -> Vec<Map> {

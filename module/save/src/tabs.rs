@@ -467,8 +467,21 @@ impl SavePage {
 
     pub(crate) fn events_tab(&mut self, ui: &mut egui::Ui, loaded: &Save, work: &mut Save) {
         let groups = event_names::GROUPS;
-        let names: Vec<String> = groups.iter().map(|g| g.name.to_string()).collect();
-        self.events_group = self.events_group.min(groups.len() - 1);
+        // The last kind is made from the trainers of the game: the flag of a trainer is its number after the first one.
+        let mut names: Vec<String> = groups.iter().map(|g| g.name.to_string()).collect();
+        names.push("Trainers defeated".to_string());
+        self.events_group = self.events_group.min(groups.len());
+        let trainers: Vec<(u16, String)> = self.data.as_ref().map_or_else(Vec::new, |game| {
+            let label = |id: usize| game.trainers.get(id).cloned().unwrap_or_default();
+            (1..game.trainers.len())
+                .filter(|&id| !label(id).is_empty())
+                .map(|id| {
+                    let same = (1..game.trainers.len()).filter(|&other| label(other) == label(id)).count();
+                    let name = if same > 1 { format!("Defeated {} (number {id})", label(id)) } else { format!("Defeated {}", label(id)) };
+                    (events::TRAINER_FLAGS + id as u16, name)
+                })
+                .collect()
+        });
         widget::card(ui, |ui| {
             ui.label(widget::title("Events of the game")).on_hover_text("An event that is set already happened in the game. Clear it to play it again, or set it to skip it. Only the events that have a name are here.");
             ui.horizontal(|ui| {
@@ -481,34 +494,38 @@ impl SavePage {
         ui.add_space(8.0);
         let search = self.events_search.trim().to_lowercase();
         // A search looks in all the kinds; without it, the page shows the chosen kind.
-        let shown: Vec<&event_names::Event> = if search.is_empty() {
-            groups[self.events_group].events.iter().collect()
+        let named = groups.iter().flat_map(|g| g.events.iter()).map(|e| (e.flag, e.name.to_string()));
+        let shown: Vec<(u16, String)> = if search.is_empty() {
+            match groups.get(self.events_group) {
+                Some(group) => group.events.iter().map(|e| (e.flag, e.name.to_string())).collect(),
+                None => trainers,
+            }
         } else {
-            groups.iter().flat_map(|g| g.events.iter()).filter(|e| e.name.to_lowercase().contains(&search)).collect()
+            named.chain(trainers).filter(|(_, name)| name.to_lowercase().contains(&search)).collect()
         };
         widget::card(ui, |ui| {
-            let set = shown.iter().filter(|e| events::is_set(work, e.flag)).count();
+            let set = shown.iter().filter(|(flag, _)| events::is_set(work, *flag)).count();
             ui.horizontal(|ui| {
                 ui.label(widget::hint(&format!("{set} of {} are set", shown.len())));
                 if widget::button(ui, "Set all") {
-                    for event in &shown {
-                        events::set(work, event.flag, true);
+                    for (flag, _) in &shown {
+                        events::set(work, *flag, true);
                     }
                 }
                 if widget::button(ui, "Clear all") {
-                    for event in &shown {
-                        events::set(work, event.flag, false);
+                    for (flag, _) in &shown {
+                        events::set(work, *flag, false);
                     }
                 }
             });
             ui.add_space(4.0);
             egui::Grid::new("save_events").num_columns(3).spacing([24.0, 6.0]).show(ui, |ui| {
-                for (at, event) in shown.iter().enumerate() {
-                    let mut on = events::is_set(work, event.flag);
-                    let changed = on != events::is_set(loaded, event.flag);
-                    let label = if changed { format!("{} ↺", event.name) } else { event.name.to_string() };
+                for (at, (flag, name)) in shown.iter().enumerate() {
+                    let mut on = events::is_set(work, *flag);
+                    let changed = on != events::is_set(loaded, *flag);
+                    let label = if changed { format!("{name} ↺") } else { name.clone() };
                     if widget::checkbox(ui, &mut on, &label).changed() {
-                        events::set(work, event.flag, on);
+                        events::set(work, *flag, on);
                     }
                     if at % 3 == 2 {
                         ui.end_row();
