@@ -113,6 +113,28 @@ impl MoveChoreography {
         self.steps.iter().map(|step| step.end.max(step.start)).max().unwrap_or(0)
     }
 
+    /// Takes the frames `from` to `to` out of the choreography: the steps that start and end in them go, and what comes later comes
+    /// earlier. A step that goes over a limit of the cut keeps its other part. Gives the number of steps that went.
+    pub fn cut(&mut self, from: i32, to: i32) -> usize {
+        if from < 0 || to < from {
+            return 0;
+        }
+        let count = to - from + 1;
+        let moved = |frame: i32| if frame < from { frame } else if frame > to { frame - count } else { from };
+        let steps = self.steps.len();
+        self.steps.retain(|step| !(step.start >= from && step.end.max(step.start) <= to));
+        for step in &mut self.steps {
+            // A last frame before the first one is not a length: it stays.
+            if step.end >= step.start {
+                step.end = moved(step.end);
+            }
+            step.start = moved(step.start);
+        }
+        let last = moved(self.last_frame()).max(self.length());
+        self.header[LAST_FRAME_AT..LAST_FRAME_AT + 4].copy_from_slice(&last.to_le_bytes());
+        steps - self.steps.len()
+    }
+
     /// Puts the last frame of the header at the end of the last step when a step goes after it.
     pub fn fit_header(&mut self) {
         let length = self.length();

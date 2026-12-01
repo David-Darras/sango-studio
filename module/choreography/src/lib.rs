@@ -53,6 +53,8 @@ const FOLDER: &str = "choreography";
 const LABEL_WIDTH: f32 = 250.0;
 /// The height of a row of the timeline.
 const ROW: f32 = 22.0;
+/// From this width of the page, the preview goes at the left of the steps.
+const TWO_COLUMNS: f32 = 1100.0;
 
 /// The page.
 pub struct Choreography {
@@ -83,11 +85,13 @@ pub struct Choreography {
     viewer: Option<Box<dyn Viewer>>,
     /// The step that was chosen when the timeline was last drawn: the list scrolls to a new one.
     shown_step: Option<usize>,
+    /// The first and the last frame of the cut.
+    cut_frames: (i32, i32),
 }
 
 impl Default for Choreography {
     fn default() -> Self {
-        Choreography { reset_open: false, garc: None, root: None, error: None, names: Vec::new(), sounds: Vec::new(), file: FILE_OF_NO_MOVE + 1, choreography: None, baseline: Vec::new(), selected: None, zoom: 6.0, status: None, new_kind: 1, pending_file: None, history: Default::default(), viewer: None, shown_step: None }
+        Choreography { reset_open: false, garc: None, root: None, error: None, names: Vec::new(), sounds: Vec::new(), file: FILE_OF_NO_MOVE + 1, choreography: None, baseline: Vec::new(), selected: None, zoom: 6.0, status: None, new_kind: 1, pending_file: None, history: Default::default(), viewer: None, shown_step: None, cut_frames: (0, 0) }
     }
 }
 
@@ -310,7 +314,8 @@ impl Choreography {
             });
             ui.add_space(4.0);
             let steps = choreography.steps.clone();
-            let height = (steps.len() as f32 * ROW + 24.0).min(420.0);
+            // Half of the room at most: the settings of the chosen step stay in sight under the timeline.
+            let height = (steps.len() as f32 * ROW + 24.0).min((ui.ctx().screen_rect().height() * 0.42).clamp(180.0, 420.0));
             let keys = egui::Id::new("choreography_timeline_keys");
             let mut moved = false;
             let area = egui::ScrollArea::both().id_salt("choreography_timeline").max_height(height + 8.0).auto_shrink([false, true]).show(ui, |ui| {
@@ -492,6 +497,42 @@ impl Choreography {
         if let (Some(frame), Some(viewer)) = (show, self.viewer.as_mut()) {
             viewer.go_to(frame);
         }
+    }
+
+    /// The preview of the open choreography, when the page has one.
+    fn preview(&mut self, ui: &mut egui::Ui, session: &Session) {
+        if let (Some(viewer), Some(choreography)) = (self.viewer.as_mut(), self.choreography.as_ref()) {
+            viewer.ui(ui, session, Shown { file: self.file, choreography, selected: self.selected });
+            ui.add_space(8.0);
+        }
+    }
+
+    /// The timeline, the chosen step, and what adds and cuts.
+    fn steps_view(&mut self, ui: &mut egui::Ui) {
+        self.timeline(ui);
+        ui.add_space(8.0);
+        self.details(ui);
+        self.add_bar(ui);
+        self.cut_bar(ui);
+    }
+
+    /// "Cut frames": takes some frames out of the choreography.
+    fn cut_bar(&mut self, ui: &mut egui::Ui) {
+        let Some(choreography) = self.choreography.as_mut() else { return };
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Cut the frames");
+            widget::help(ui, "Takes frames out: the steps that are all in them go, and what comes later comes earlier. A step that loads something can be one of them: look at the preview, and undo with Ctrl+Z.");
+            widget::spin(ui, &mut self.cut_frames.0, 0.0, 100_000.0);
+            ui.label("to");
+            widget::spin(ui, &mut self.cut_frames.1, 0.0, 100_000.0);
+            let (from, to) = self.cut_frames;
+            if widget::confirm_button(ui, "Cut", "Click again to cut") && to >= from {
+                let gone = choreography.cut(from, to);
+                self.selected = None;
+                self.status = Some((true, format!("The frames {from} to {to} are cut: {gone} step(s) went. Save to keep the change.")));
+            }
+        });
     }
 
     /// "Add a step": the kind of the step, in a menu of names grouped by family.
@@ -702,16 +743,26 @@ impl Module for Choreography {
         }
         self.tool_bar(ui, session);
         ui.add_space(8.0);
-        egui::ScrollArea::vertical().id_salt("choreography_page").auto_shrink([false, false]).show(ui, |ui| {
-            if let (Some(viewer), Some(choreography)) = (self.viewer.as_mut(), self.choreography.as_ref()) {
-                viewer.ui(ui, session, Shown { file: self.file, choreography, selected: self.selected });
-                ui.add_space(8.0);
-            }
-            self.timeline(ui);
-            ui.add_space(8.0);
-            self.details(ui);
-            self.add_bar(ui);
-        });
+        // On a wide window the preview stays in sight at the left, while the steps scroll at the right.
+        if self.viewer.is_some() && ui.available_width() >= TWO_COLUMNS {
+            let room = ui.available_size();
+            let left = (room.x * 0.42).clamp(440.0, 600.0);
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(egui::vec2(left, room.y), egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                    ui.set_width(left);
+                    egui::ScrollArea::vertical().id_salt("choreography_preview").auto_shrink([false, false]).show(ui, |ui| self.preview(ui, session));
+                });
+                ui.add_space(10.0);
+                ui.vertical(|ui| {
+                    egui::ScrollArea::vertical().id_salt("choreography_page").auto_shrink([false, false]).show(ui, |ui| self.steps_view(ui));
+                });
+            });
+        } else {
+            egui::ScrollArea::vertical().id_salt("choreography_page").auto_shrink([false, false]).show(ui, |ui| {
+                self.preview(ui, session);
+                self.steps_view(ui);
+            });
+        }
         // Ctrl+Z, Ctrl+Y and the buttons on the open choreography. A drag is one step: nothing while the mouse button is down.
         if !ui.input(|i| i.pointer.any_down()) && self.history.track(ui, self.file as u64, &mut self.choreography) {
             let count = self.choreography.as_ref().map_or(0, |choreography| choreography.steps.len());
@@ -723,6 +774,25 @@ impl Module for Choreography {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn a_cut_takes_the_frames_out_and_brings_the_later_ones_earlier() {
+        // A header, then no step, then the end mark.
+        let mut bytes = vec![0u8; move_choreography::FILE_HEADER];
+        bytes[12..16].copy_from_slice(&300i32.to_le_bytes());
+        bytes.extend_from_slice(&(-1i32).to_le_bytes());
+        let mut choreography = MoveChoreography::parse(&bytes).unwrap();
+        let kind = schema::KINDS.iter().find(|kind| kind.name == "Pokemon Show").unwrap().number;
+        for (start, end) in [(0, 0), (10, 40), (50, 60), (90, 150), (200, 220)] {
+            choreography.steps.push(MoveChoreography::new_step(kind, start, end).unwrap());
+        }
+        assert_eq!(choreography.cut(20, 119), 1, "one step is all in the frames");
+        let frames: Vec<(i32, i32)> = choreography.steps.iter().map(|step| (step.start, step.end)).collect();
+        assert_eq!(frames, [(0, 0), (10, 20), (20, 50), (100, 120)]);
+        assert_eq!(choreography.last_frame(), 200);
+        assert_eq!(choreography.cut(50, 10), 0);
+        assert_eq!(MoveChoreography::parse(&choreography.to_bytes()).unwrap(), choreography);
+    }
 
     /// With the dump: the menu of the sounds says which choreographies play each sound.
     #[test]
