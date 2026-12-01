@@ -138,6 +138,8 @@ pub struct LevelingRate {
     reset_open: bool,
     /// The tables that the user edits.
     table: Option<ExperienceTable>,
+    /// The names that the user gave to the new rates.
+    names: std::collections::BTreeMap<usize, String>,
     /// The tables as they were read or saved: to know what changed.
     saved: Option<ExperienceTable>,
     /// The tables of the romfs: what Reset gives back.
@@ -178,6 +180,7 @@ pub struct LevelingRate {
 impl Default for LevelingRate {
     fn default() -> Self {
         LevelingRate {
+            names: Default::default(),
             root: None,
             reset_open: false,
             table: None,
@@ -280,6 +283,7 @@ impl LevelingRate {
         let Some(dump) = &session.dump else { return };
         self.error = None;
         self.status = None;
+        self.names = session.sd.as_ref().map(sango_species::rate_names).unwrap_or_default();
         match Garc::open(&dump.archive(experience::ARCHIVE)).and_then(|garc| ExperienceTable::from_garc(&garc)) {
             Ok(romfs) => {
                 let mut table = romfs.clone();
@@ -333,8 +337,31 @@ impl LevelingRate {
         if let Some(name) = LEVELING_RATE.get(rate) {
             name.to_string()
         } else {
-            format!("Rate {rate}")
+            self.names.get(&rate).cloned().unwrap_or_else(|| format!("Rate {rate}"))
         }
+    }
+
+    /// The name of a new rate, which the user can change. It is kept at once: it is not a part of the table of the game.
+    fn name_row(&mut self, ui: &mut egui::Ui, session: &Session) {
+        let Some(sd) = session.sd.as_ref().filter(|_| self.rate >= LEVELING_RATE.len()) else { return };
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label("Name of this rate").on_hover_text("The name in the menus of Sango Studio. The game does not show it. It is kept at once.");
+            let mut name = self.names.get(&self.rate).cloned().unwrap_or_default();
+            if ui.add(egui::TextEdit::singleline(&mut name).hint_text(format!("Rate {}", self.rate)).char_limit(24).desired_width(240.0)).changed() {
+                match sango_species::set_rate_name(sd, self.rate, &name) {
+                    Ok(()) => {
+                        // The text of the box stays as typed, also with a space at its end.
+                        if name.trim().is_empty() {
+                            self.names.remove(&self.rate);
+                        } else {
+                            self.names.insert(self.rate, name);
+                        }
+                    }
+                    Err(message) => self.status = Some((false, message)),
+                }
+            }
+        });
     }
 
     /// The top of the vertical axis and the distance between two lines: the curves must fit.
@@ -867,6 +894,7 @@ impl Module for LevelingRate {
         let (new_rate, export, import, reset, save) = self.tool_bar(ui, session.sd.is_some());
         ui.add_space(8.0);
         self.rate_tabs(ui);
+        self.name_row(ui, session);
         if new_rate {
             self.add_rate();
         }

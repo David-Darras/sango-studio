@@ -317,6 +317,32 @@ pub fn mapped_icon(species: usize, form: usize) -> Option<usize> {
     ICON_SOURCE.lock().ok()?.as_ref()?.files.get(&(species, form)).map(|&file| usize::from(file))
 }
 
+/// The file of the computer with the names that the user gave to the new leveling rates: one line `number=name` for each one. The
+/// game does not show these names.
+pub const RATE_NAMES_PATH: &str = "leveling_rate_names.txt";
+
+/// The names that the user gave to the new leveling rates, by number.
+pub fn rate_names(sd: &sango_core::SdCard) -> std::collections::BTreeMap<usize, String> {
+    let bytes = sd.read(RATE_NAMES_PATH).unwrap_or_default();
+    String::from_utf8_lossy(&bytes).lines().filter_map(|line| line.split_once('=')).filter_map(|(number, name)| Some((number.trim().parse().ok()?, name.trim().to_string()))).filter(|(_, name)| !name.is_empty()).collect()
+}
+
+/// Gives a new leveling rate a name, or takes it away (an empty name).
+pub fn set_rate_name(sd: &sango_core::SdCard, rate: usize, name: &str) -> Result<(), String> {
+    let mut names = rate_names(sd);
+    let name: String = name.chars().filter(|c| !c.is_control()).collect();
+    if name.trim().is_empty() {
+        names.remove(&rate);
+    } else {
+        names.insert(rate, name.trim().to_string());
+    }
+    if names.is_empty() {
+        return sd.remove(RATE_NAMES_PATH).map(|_| ());
+    }
+    let text: String = names.iter().map(|(rate, name)| format!("{rate}={name}\n")).collect();
+    sd.write(RATE_NAMES_PATH, text.as_bytes()).map(|_| ())
+}
+
 pub use sango_ui::textures::icon_filter;
 
 /// The texture of the icon of a species: decoded at the first display, then kept. It is made again when the icons of the SD card changed

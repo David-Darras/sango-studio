@@ -54,6 +54,7 @@ pub const ARCHIVE: usize = 195;
 
 pub use extras::{is_species, max_species, species_ids, species_name};
 pub use names::{is_unused_rate, LEVELING_RATE, SPECIES};
+pub use sango_species_base::{rate_names, set_rate_name};
 pub use table::SpeciesTable;
 
 /// A GLB file of a model of the game that is a plain BCH with its textures (the models of the trainers): the skeleton, the meshes and
@@ -1682,8 +1683,9 @@ fn leveling_rate_names(ctx: &egui::Context, sd: Option<&sango_core::SdCard>) -> 
                 max_rate = rate + 1;
             }
         }
+        let own = sango_species_base::rate_names(sd);
         for rate in names.len()..max_rate {
-            names.push(format!("Rate {rate}"));
+            names.push(own.get(&rate).cloned().unwrap_or_else(|| format!("Rate {rate}")));
         }
     }
     let names = std::sync::Arc::new(names);

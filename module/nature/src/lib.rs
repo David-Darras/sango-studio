@@ -32,11 +32,16 @@ pub struct Nature {
     status: Option<(bool, String)>,
     /// The language of the names that the table shows (the place in `NAME_LANGUAGES`).
     language: usize,
+    /// The column that sorts the table (0 the name, then the statistics; None the order of the game) and the way.
+    sort: Option<(usize, bool)>,
+    /// The numbers of the natures in the order of the rows. It is made at a click on a column: a name that the user types does not move
+    /// its row.
+    order: Vec<usize>,
 }
 
 impl Default for Nature {
     fn default() -> Self {
-        Nature { opened_for: None, reset_open: false, history: Default::default(), table: NatureTable::game(), saved: NatureTable::game(), from_card: false, status: None, language: 0 }
+        Nature { opened_for: None, reset_open: false, history: Default::default(), table: NatureTable::game(), saved: NatureTable::game(), from_card: false, status: None, language: 0, sort: None, order: Vec::new() }
     }
 }
 
@@ -147,24 +152,64 @@ impl Nature {
         });
     }
 
+    /// Puts the rows in the order of the chosen column: the names from A to Z, or the change of a statistic from the biggest one.
+    fn sort_rows(&mut self) {
+        let language = self.language;
+        let mut order: Vec<usize> = (0..self.table.natures.len()).collect();
+        if let Some((column, reversed)) = self.sort {
+            let name = |number: usize| {
+                let nature = &self.table.natures[number];
+                if language == 0 { nature.name.to_lowercase() } else { nature.other_names[language - 1].to_lowercase() }
+            };
+            order.sort_by(|&a, &b| {
+                let found = match column {
+                    0 => name(a).cmp(&name(b)),
+                    column => self.table.natures[b].change[column - 1].cmp(&self.table.natures[a].change[column - 1]),
+                };
+                if reversed { found.reverse() } else { found }.then(a.cmp(&b))
+            });
+        }
+        self.order = order;
+    }
+
+    /// The name of a column that sorts the table: a click sorts by it, another one turns the order over, a third one gives the order of
+    /// the game back.
+    fn column_head(&mut self, ui: &mut egui::Ui, column: usize, text: &str) {
+        let mark = match self.sort {
+            Some((chosen, false)) if chosen == column => " ▼",
+            Some((chosen, true)) if chosen == column => " ▲",
+            _ => "",
+        };
+        if widget::button(ui, &format!("{text}{mark}")) {
+            self.sort = match self.sort {
+                Some((chosen, false)) if chosen == column => Some((column, true)),
+                Some((chosen, true)) if chosen == column => None,
+                _ => Some((column, false)),
+            };
+            self.sort_rows();
+        }
+    }
+
     fn table_card(&mut self, ui: &mut egui::Ui) {
+        if self.order.len() != self.table.natures.len() {
+            self.sort_rows();
+        }
         widget::card(ui, |ui| {
             let language = self.language;
             let mut remove = None;
             let mut reset = None;
             let mut restore_name = None;
             let count = self.table.natures.len();
-            egui::Grid::new("nature_table_v3").num_columns(10).spacing([12.0, 6.0]).striped(true).show(ui, |ui| {
-                ui.add_sized([140.0, 0.0], egui::Label::new(widget::hint("Nature")));
-                ui.label(widget::hint("Color"));
-                for name in STATS {
-                    ui.label(widget::hint(&format!("{name} (%)")));
+            egui::Grid::new("nature_table_v4").num_columns(9).spacing([12.0, 6.0]).striped(true).show(ui, |ui| {
+                self.column_head(ui, 0, "Nature");
+                for (stat, name) in STATS.iter().enumerate() {
+                    self.column_head(ui, stat + 1, &format!("{name} (%)"));
                 }
                 ui.label(widget::hint("What it does"));
                 ui.label("");
                 ui.label("");
                 ui.end_row();
-                for number in 0..count {
+                for number in self.order.clone().into_iter().filter(|&number| number < count) {
                     let is_new = number >= GAME_COUNT;
                     let game = if is_new { Row { name: String::new(), change: [0; 5], other_names: Default::default(), color: NatureColor::Blue } } else { Row::game(number) };
                     let text = if language == 0 {
@@ -172,34 +217,13 @@ impl Nature {
                     } else {
                         &mut self.table.natures[number].other_names[language - 1]
                     };
-                    let response = ui.add_sized([140.0, ui.spacing().interact_size.y], egui::TextEdit::singleline(text).char_limit(NAME_SIZE));
+                    let response = sango_ui::game_text::edit_line(ui, ("nature_name", number, language), text, 140.0);
+                    if text.chars().count() > NAME_SIZE {
+                        *text = text.chars().take(NAME_SIZE).collect();
+                    }
                     if response.lost_focus() && text.is_empty() {
                         restore_name = Some(number);
                     }
-
-                    // Color dropdown
-                    let color = &mut self.table.natures[number].color;
-                    let color_text = match color {
-                        NatureColor::Blue => egui::RichText::new("Blue").color(egui::Color32::from_rgb(0, 140, 255)),
-                        NatureColor::Red => egui::RichText::new("Red").color(egui::Color32::from_rgb(255, 70, 70)),
-                        NatureColor::Green => egui::RichText::new("Green").color(egui::Color32::from_rgb(0, 192, 0)),
-                        NatureColor::Default => egui::RichText::new("None").color(egui::Color32::from_rgb(180, 180, 180)),
-                    };
-                    let combo = egui::ComboBox::from_id_salt(("nature_color", number))
-                        .selected_text(color_text)
-                        .width(75.0)
-                        .show_ui(ui, |ui| {
-                            for c in NatureColor::ALL {
-                                let label = match c {
-                                    NatureColor::Blue => egui::RichText::new("Blue").color(egui::Color32::from_rgb(0, 140, 255)),
-                                    NatureColor::Red => egui::RichText::new("Red").color(egui::Color32::from_rgb(255, 70, 70)),
-                                    NatureColor::Green => egui::RichText::new("Green").color(egui::Color32::from_rgb(0, 192, 0)),
-                                    NatureColor::Default => egui::RichText::new("None").color(egui::Color32::from_rgb(180, 180, 180)),
-                                };
-                                ui.selectable_value(color, c, label);
-                            }
-                        });
-                    sango_ui::focus::combo_arrows(ui, &combo.response, color, &NatureColor::ALL);
 
                     for stat in 0..5 {
                         widget::spin(ui, &mut self.table.natures[number].change[stat], -f64::from(MAX_CHANGE), f64::from(MAX_CHANGE));
@@ -302,5 +326,27 @@ impl Module for Nature {
         });
         // Ctrl+Z and Ctrl+Y on the table.
         self.history.track(ui, 0, &mut self.table);
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn the_rows_sort_by_a_column_and_the_order_of_the_game_comes_back() {
+        let mut page = Nature::default();
+        page.sort_rows();
+        assert_eq!(&page.order[..3], [0, 1, 2]);
+        page.sort = Some((0, false));
+        page.sort_rows();
+        assert_eq!(page.table.natures[page.order[0]].name, "Adamant");
+        // By the Attack: the natures that raise it come first, the ones that lower it last.
+        page.sort = Some((1, false));
+        page.sort_rows();
+        assert!(page.table.natures[page.order[0]].change[0] > 0 && page.table.natures[page.order[24]].change[0] < 0);
+        page.sort = None;
+        page.sort_rows();
+        assert_eq!(page.order, (0..25).collect::<Vec<_>>());
     }
 }
