@@ -10,6 +10,10 @@ const RELOAD_SIGNATURE: &[u8; 4] = b"SREL";
 const RELOAD_PATH_SIZE: usize = 64;
 /// The most paths in the file `reload.bin`. The oldest one goes first.
 const RELOAD_MAX_PATHS: usize = 256;
+/// The signature of the part of `reload.bin` that tells the last changes.
+const RECENT_SIGNATURE: &[u8; 4] = b"SLST";
+/// The most changes that this part keeps. The oldest one goes first.
+const RECENT_MAX: usize = 16;
 
 /// The paths in the folder of the studio that the plugin reads: the other files stay on the computer. A folder ends with `/`.
 const PUBLISHED: [&str; 35] = [
@@ -236,7 +240,7 @@ impl SdCard {
         }
         ERASED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // A game that runs must forget the files that are gone.
-        self.write_reload(counter.wrapping_add(1), &[])?;
+        self.write_reload(counter.wrapping_add(1), &[], &[])?;
         Ok(done)
     }
 
@@ -431,7 +435,7 @@ impl SdCard {
         // The files that replace a file of an archive of the game are copied where the plugin reads them.
         crate::file_lists::update(self, relative)?;
         if Self::is_file_list(relative) {
-            self.bump_reload()?;
+            self.bump_reload(relative)?;
         }
         Ok(path)
     }
@@ -442,13 +446,46 @@ impl SdCard {
     }
 
     /// Tells the plugin that a list of files changed, so that it reads the lists again while the game runs. Call it after the files and
-    /// their list are written. [`SdCard::write`] and [`SdCard::remove`] call it for the lists that they write.
-    pub fn bump_reload(&self) -> Result<(), String> {
+    /// their list are written. [`SdCard::write`] and [`SdCard::remove`] call it for the lists that they write. `what` is the changed
+    /// path: the plugin shows its first folder.
+    pub fn bump_reload(&self, what: &str) -> Result<(), String> {
         let (counter, paths) = self.reload_state();
-        self.write_reload(counter.wrapping_add(1), &paths)
+        let counter = counter.wrapping_add(1);
+        self.write_reload(counter, &paths, &self.recent_with(counter, what))
     }
 
-    fn write_reload(&self, counter: u32, paths: &[String]) -> Result<(), String> {
+    /// The last changes, with one more.
+    fn recent_with(&self, counter: u32, what: &str) -> Vec<(u32, String)> {
+        let mut recent = self.recent_changes();
+        recent.push((counter, what.to_string()));
+        let old = recent.len().saturating_sub(RECENT_MAX);
+        recent.split_off(old)
+    }
+
+    /// The last changes that `reload.bin` tells: the counter of each change and the changed path.
+    pub fn recent_changes(&self) -> Vec<(u32, String)> {
+        let Some(bytes) = self.read(RELOAD_FILE) else { return Vec::new() };
+        let word = |at: usize| bytes.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        if bytes.get(..4) != Some(RELOAD_SIGNATURE.as_slice()) {
+            return Vec::new();
+        }
+        let Some(paths) = word(8) else { return Vec::new() };
+        let start = 12 + paths as usize * RELOAD_PATH_SIZE;
+        if bytes.get(start..start + 4) != Some(RECENT_SIGNATURE.as_slice()) {
+            return Vec::new();
+        }
+        let count = word(start + 4).unwrap_or(0).min(RECENT_MAX as u32) as usize;
+        (0..count)
+            .filter_map(|i| {
+                let from = start + 8 + i * RELOAD_PATH_SIZE;
+                let name = bytes.get(from + 4..from + RELOAD_PATH_SIZE)?;
+                let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+                Some((word(from)?, String::from_utf8_lossy(&name[..end]).to_string()))
+            })
+            .collect()
+    }
+
+    fn write_reload(&self, counter: u32, paths: &[String], recent: &[(u32, String)]) -> Result<(), String> {
         let mut bytes = Vec::with_capacity(12 + paths.len() * RELOAD_PATH_SIZE);
         bytes.extend_from_slice(RELOAD_SIGNATURE);
         bytes.extend_from_slice(&counter.to_le_bytes());
@@ -456,6 +493,16 @@ impl SdCard {
         for path in paths {
             let mut field = [0u8; RELOAD_PATH_SIZE];
             field[..path.len()].copy_from_slice(path.as_bytes());
+            bytes.extend_from_slice(&field);
+        }
+        bytes.extend_from_slice(RECENT_SIGNATURE);
+        bytes.extend_from_slice(&(recent.len() as u32).to_le_bytes());
+        for (at, path) in recent {
+            let mut field = [0u8; RELOAD_PATH_SIZE];
+            field[..4].copy_from_slice(&at.to_le_bytes());
+            // A zero stays at the end.
+            let length = path.len().min(RELOAD_PATH_SIZE - 5);
+            field[4..4 + length].copy_from_slice(&path.as_bytes()[..length]);
             bytes.extend_from_slice(&field);
         }
         self.write(RELOAD_FILE, &bytes).map(|_| ())
@@ -471,6 +518,9 @@ impl SdCard {
     /// | 4 | The counter. It grows by one each time that a file changes. |
     /// | 4 | The number of paths. |
     /// | 64 each | A path in the folder, like `pokemon/data/2_0.bin`, filled with zeros. |
+    /// | 4 | The signature `SLST`. |
+    /// | 4 | The number of last changes. |
+    /// | 64 each | A change: the counter at this change (4 bytes), then the changed path. |
     ///
     /// The plugin loads all the listed files again when the counter changes. Write the data file
     /// first, then call this function: the counter is the last thing that changes.
@@ -486,7 +536,7 @@ impl SdCard {
             paths.push(relative.to_string());
         }
         counter = counter.wrapping_add(1);
-        self.write_reload(counter, &paths)
+        self.write_reload(counter, &paths, &self.recent_with(counter, relative))
     }
 
     /// Reads `reload.bin`: the counter and the paths. A missing or bad file is an empty state.
@@ -518,7 +568,7 @@ impl SdCard {
                 count_change();
                 crate::file_lists::update(self, relative)?;
                 if Self::is_file_list(relative) {
-                    self.bump_reload()?;
+                    self.bump_reload(relative)?;
                 }
                 Ok(true)
             }
@@ -657,7 +707,9 @@ mod test {
         let (counter, paths) = sd.reload_state();
         assert_eq!(counter, 3);
         assert_eq!(paths, vec!["pokemon/data/2_0.bin", "pokemon/data/3_1.bin"]);
-        assert_eq!(sd.read("reload.bin").unwrap().len(), 12 + 2 * 64);
+        let recent = sd.recent_changes();
+        assert!(recent.last().is_some_and(|(at, path)| *at == counter && paths.contains(path)));
+        assert_eq!(sd.read("reload.bin").unwrap().len(), 12 + 2 * 64 + 8 + recent.len() * 64);
         assert!(sd.mark_changed(&"x".repeat(70)).is_err());
     }
 

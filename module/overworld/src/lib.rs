@@ -119,7 +119,7 @@ impl Module for Overworld {
         }
         // The viewer writes the files of the maps by itself.
         if edit::take_lists_changed() {
-            if let Err(message) = sd.bump_reload() {
+            if let Err(message) = sd.bump_reload("overworld") {
                 self.error = Some(message);
             }
         }

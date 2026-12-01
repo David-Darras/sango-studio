@@ -118,7 +118,7 @@ pub const FRAME_RATES: [&str; 3] = ["The game chooses", "30", "60"];
 pub const TABS: [&str; 8] = ["Graphics", "Start", "Battle", "Overworld", "Weather and time", "Maps", "Pokémon", "System"];
 
 /// Every setting, in the order of the page.
-pub const SETTINGS: [Setting; 113] = [
+pub const SETTINGS: [Setting; 114] = [
     setting(0, "Outlines", "graphics.outlines", "Outlines", "The dark line around the 3D models. The game has it.", Kind::Switch(true)),
     setting(0, "Outlines", "graphics.outline_width", "Width of the outlines", "0: the width of the game.", Kind::Decimal { default: 0.0, min: 0.0, max: 10.0, step: 0.1 }),
     setting(0, "Outlines", "graphics.use_outline_color", "Another colour for the outlines", "", Kind::Switch(false)),
@@ -232,6 +232,7 @@ pub const SETTINGS: [Setting; 113] = [
     setting(7, "Sound", "system.music_lock", "Music lock", "The music does not change in battles and between maps.", Kind::Switch(false)),
     setting(7, "System", "system.free_keyboard", "Free keyboard", "L and R turn the pages of all the characters; the keyboard takes every word.", Kind::Switch(false)),
     setting(7, "System", "system.performance", "Speed and memory on the screen", "", Kind::Switch(false)),
+    setting(7, "System", "system.change_message", "Message after a change", "The game shows what it read again from Sango Studio.", Kind::Switch(false)),
 ];
 
 /// The file on the SD card.

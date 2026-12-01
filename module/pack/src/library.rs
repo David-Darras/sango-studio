@@ -1136,7 +1136,7 @@ impl Library {
         self.save(sd)?;
         let models = self.write_models(&sd.models_folder(), dump)?;
         // The list of the models is written without the SD card object: the plugin must read it again.
-        sd.bump_reload()?;
+        sd.bump_reload("species")?;
         self.write_icons(sd)?;
         Ok(models)
     }
