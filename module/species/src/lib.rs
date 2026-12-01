@@ -1172,7 +1172,7 @@ impl Species {
                     self.form = 0;
                     self.loaded = None;
                     self.list_rows = None;
-                    self.status = Some((true, format!("#{number:04} {} is made. Change its data with the tabs and press Save. Restart the game to see it.", state.name.trim())));
+                    self.status = Some((true, format!("#{number:04} {} is made. Change its data with the tabs and press Save. A running game takes it in a few seconds.", state.name.trim())));
                 }
                 Err(message) => self.status = Some((false, message)),
             }
@@ -1194,7 +1194,7 @@ impl Species {
                 self.form = form;
                 self.loaded = None;
                 self.list_rows = None;
-                self.status = Some((true, format!("{} is made. Change its data with the tabs and press Save. Restart the game to see it.", entry_name(species, form))));
+                self.status = Some((true, format!("{} is made. Change its data with the tabs and press Save. A running game takes it in a few seconds; if the form does not show, restart the game.", entry_name(species, form))));
             }
             Err(message) => self.status = Some((false, message)),
         }
