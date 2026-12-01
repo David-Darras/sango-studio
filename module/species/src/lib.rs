@@ -38,7 +38,7 @@ pub use names::ITEM as ITEM_NAMES;
 pub use names::TYPE as TYPE_NAMES;
 
 pub use sango_species_base::{battle_icons, data, extras, form_names, icons, live, move_names, names};
-pub use sango_species_base::{icon_filter, form_choices, form_key, form_leveling_rates, from_form_key, menu_form_count, species_form_menu, species_form_name, game_type_menu, leveling_rates, open_species, open_species_form, searchable_picker, species_abilities, summaries, type_menu, SpeciesAbilities, SpeciesIcons, Summary};
+pub use sango_species_base::{icon_filter, form_choices, form_key, form_leveling_rates, from_form_key, menu_form_count, species_form_menu, species_form_name, game_type_menu, leveling_rates, open_species, open_species_form, searchable_picker, searchable_picker_marked, species_abilities, summaries, type_menu, SpeciesAbilities, SpeciesIcons, Summary};
 use sango_species_base::{file_index, game_data, menu, name_from, sd_path, OPEN_SPECIES, SPECIES_COUNT};
 use data::SpeciesData;
 use examples::{Examples, Field};

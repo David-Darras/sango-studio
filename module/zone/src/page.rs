@@ -18,6 +18,8 @@ const COLUMN_MAX: f32 = 440.0;
 const CARDS: usize = 8;
 /// The room of the names of the settings in a card.
 const NAMES_WIDTH: f32 = 150.0;
+/// The length of a tile of a map.
+const TILE: i64 = 18;
 /// The English language, for the lists.
 const ENGLISH: usize = 2;
 const FIRST_ZONE: usize = 6;
@@ -125,6 +127,24 @@ fn number_row(ui: &mut egui::Ui, label: &str, note: &str, settings: &mut Setting
     let mut value = settings.get(field);
     let (low, high) = field.range();
     widget::spin(ui, &mut value, low as f64, high as f64);
+    settings.set(field, value);
+    ui.end_row();
+}
+
+/// A place on the map, along X or Z, shown as a tile. The file keeps a distance: a tile is [`TILE`] long, and the place inside the
+/// tile stays as it was.
+fn tile_row(ui: &mut egui::Ui, label: &str, way: &str, settings: &mut Settings, game: &Settings, field: Field) {
+    let value = settings.get(field);
+    let note = format!("The tile, {way}. In the file: {value} (a tile is {TILE} long).");
+    name_cell(ui, label, &note, settings, game, field);
+    let mut value = settings.get(field);
+    let (low, high) = field.range();
+    let (mut tile, inside) = (value.div_euclid(TILE), value.rem_euclid(TILE));
+    let before = tile;
+    widget::spin(ui, &mut tile, (low / TILE) as f64, (high / TILE) as f64);
+    if tile != before {
+        value = tile * TILE + inside;
+    }
     settings.set(field, value);
     ui.end_row();
 }
@@ -477,18 +497,18 @@ impl ZonePage {
             picker(ui, "zone_fly_map", &map_label(map as usize), menu_width(ui), &mut map, None, || vec![Group { title: String::new(), entries: (0..count).map(|z| (z as u16, map_label(z))).collect() }]);
             settings.set(data::FLY_MAP, i64::from(map));
             ui.end_row();
-            number_row(ui, "X", "From left to right. A tile is 18 long.", settings, game, data::FLY_X);
+            tile_row(ui, "X", "from left to right", settings, game, data::FLY_X);
             number_row(ui, "Height", "", settings, game, data::FLY_Y);
-            number_row(ui, "Z", "From top to bottom. A tile is 18 long.", settings, game, data::FLY_Z);
+            tile_row(ui, "Z", "from top to bottom", settings, game, data::FLY_Z);
         });
     }
 
     fn start_card(ui: &mut egui::Ui, edit: &mut Edit, game: &Edit) {
         let (settings, game) = (&mut edit.settings, &game.settings);
         grid(ui, "zone_start", |ui| {
-            number_row(ui, "X", "From left to right. A tile is 18 long.", settings, game, data::START_X);
+            tile_row(ui, "X", "from left to right", settings, game, data::START_X);
             number_row(ui, "Height", "", settings, game, data::START_Y);
-            number_row(ui, "Z", "From top to bottom. A tile is 18 long.", settings, game, data::START_Z);
+            tile_row(ui, "Z", "from top to bottom", settings, game, data::START_Z);
         });
     }
 

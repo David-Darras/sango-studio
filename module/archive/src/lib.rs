@@ -24,7 +24,17 @@ struct Loaded {
     scroll_to: Option<usize>,
     /// The bytes of a file after decompression: the file id and the language, then the bytes or what is wrong.
     plain: Option<((usize, usize), Result<Vec<u8>, String>)>,
+    /// The picture of a file that is one: the file id and the language, then the picture.
+    picture: Option<((usize, usize), Option<Picture>)>,
 }
+
+/// A picture of a file: its texture and its size in pixels.
+type Picture = (egui::TextureHandle, usize, usize);
+
+/// The largest file that is looked at as a picture, in bytes.
+const LARGEST_PICTURE: usize = 4 * 1024 * 1024;
+/// The largest side of the picture on the page, in points.
+const PICTURE_SIDE: f32 = 256.0;
 
 /// One line of the list of files.
 #[derive(Clone, Copy)]
@@ -111,7 +121,7 @@ impl Archive {
         match Garc::open(&path) {
             Ok(garc) => {
                 let first_sel = garc.languages(0).first().map(|&l| (0, l));
-                self.loaded = Some(Loaded { number, path, garc, selected: first_sel, expanded: HashSet::new(), view: 0..0, scroll_to: None, plain: None });
+                self.loaded = Some(Loaded { number, path, garc, selected: first_sel, expanded: HashSet::new(), view: 0..0, scroll_to: None, plain: None, picture: None });
                 self.error = None;
                 self.input = number.to_string();
             }
@@ -502,6 +512,21 @@ impl Archive {
         )));
         ui.add_space(4.0);
         let compressed = lz::is_compressed(bytes);
+        if loaded.picture.as_ref().map(|(of, _)| *of) != Some((id, language)) {
+            loaded.picture = Some(((id, language), picture_of(bytes).map(|(width, height, pixels)| {
+                let image = egui::ColorImage::from_rgba_unmultiplied([width, height], &pixels);
+                (sango_ui::textures::load(ui.ctx(), "archive_picture", image, egui::TextureOptions::NEAREST), width, height)
+            })));
+        }
+        if let Some((_, Some((texture, width, height)))) = &loaded.picture {
+            let (width, height) = (*width as f32, *height as f32);
+            // A small picture is drawn larger, by a whole number; a large one fits its place.
+            let fit = (PICTURE_SIDE / height).min(ui.available_width() / width);
+            let scale = if fit >= 1.0 { fit.floor().min(4.0) } else { fit };
+            ui.label(widget::hint(&format!("Picture, {width} × {height} pixels")));
+            ui.add(egui::Image::new((texture.id(), egui::vec2(width * scale, height * scale))).bg_fill(color::SURFACE_STRONG));
+            ui.add_space(4.0);
+        }
         ui.horizontal(|ui| {
             let note = "Shows the bytes of the compressed files after decompression (LZ10 or LZ11). Click again to see the bytes of the archive.";
             let button = ui.add_enabled(compressed, egui::Button::new("Decompress").selected(compressed && *decompress));
@@ -531,6 +556,16 @@ impl Archive {
             None => {}
         }
     }
+}
+
+/// The pixels of a file that is a picture (a BCLIM file, compressed or not): its size and its pixels.
+fn picture_of(bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
+    if bytes.len() > LARGEST_PICTURE {
+        return None;
+    }
+    let plain = if lz::is_compressed(bytes) { std::borrow::Cow::Owned(lz::decompress(bytes).ok().filter(|plain| plain.len() <= LARGEST_PICTURE)?) } else { std::borrow::Cow::Borrowed(bytes) };
+    let picture = sango_core::Clim::parse(&plain).ok()?;
+    Some((picture.width(), picture.height(), picture.to_rgba().ok()?))
 }
 
 /// The line over the bytes of a file after decompression: the kind of compression, the size, the first bytes, and the footer of a
@@ -668,6 +703,16 @@ mod test {
         assert!(text.starts_with("Decompressed from LZ11: 48 bytes"), "{text}");
         assert!(text.ends_with("footer at 0x8, 40 × 30 pixels, format 7"), "{text}");
         assert!(!plain_text(&packed, b"short").contains("BCLIM"));
+    }
+
+    #[test]
+    fn a_picture_is_seen_compressed_or_not() {
+        let file = sango_core::Clim::from_rgba(8, 8, &[255, 0, 0, 255].repeat(64)).unwrap().to_bytes();
+        for bytes in [file.clone(), lz::compress_lz11(&file)] {
+            let (width, height, pixels) = picture_of(&bytes).expect("a picture");
+            assert_eq!((width, height, &pixels[..4]), (8, 8, [255, 0, 0, 255].as_slice()));
+        }
+        assert!(picture_of(b"GARC and then some more bytes that are not a picture at all").is_none());
     }
 
     #[test]
@@ -862,7 +907,7 @@ mod test {
             expanded: HashSet::new(),
             view: 0..3,
             scroll_to: None,
-            plain: None,
+            plain: None, picture: None,
         };
 
         let ctx = egui::Context::default();

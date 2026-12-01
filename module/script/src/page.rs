@@ -18,10 +18,10 @@ use std::collections::HashMap;
 const KINDS: [(usize, &str, &str); 3] = [(29, "field", "Field scripts"), (7, "ai", "Trainer battle AI"), (89, "amie", "Pokémon-Amie")];
 
 /// The tabs of the page.
-const TABS: [&str; 5] = ["Code", "Scripts", "Natives used", "Native functions", "Create a script"];
+const TABS: [&str; 4] = ["Code", "Scripts", "Native functions", "Create a script"];
 
 /// The place of the tab that makes scripts from blocks.
-const CREATE_TAB: usize = 4;
+const CREATE_TAB: usize = 3;
 
 /// A script file that the user can open.
 struct Item {
@@ -159,6 +159,51 @@ fn native_card(ui: &mut egui::Ui, native: &natives::Native, calls: Option<usize>
         ui.label(widget::hint(&format!("The scripts of the game call it {calls} time(s).")));
     }
     ui.add_space(6.0);
+}
+
+/// What a choice marks in the code: the address of its line of the Pawn-like text, and the first address of the instructions of that
+/// line. The instructions that push the parameters of a call come before the call: they are a part of its line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Chosen {
+    from: usize,
+    line: usize,
+}
+
+/// The mark of the instruction at an address: its line is the first one that ends at this address or after it.
+fn chosen_range(at: usize, pawn: &[(String, Option<usize>)]) -> Option<Chosen> {
+    let mut ends: Vec<usize> = pawn.iter().filter_map(|(_, at)| *at).collect();
+    ends.sort_unstable();
+    ends.dedup();
+    let place = ends.partition_point(|&end| end < at).min(ends.len().checked_sub(1)?);
+    let line = ends[place];
+    // The first line of a function is only the instruction that starts it.
+    let starts_a_function = pawn.iter().any(|(text, end)| *end == Some(line) && !text.starts_with(' ') && text.ends_with('{'));
+    let from = if starts_a_function { line } else { place.checked_sub(1).map_or(0, |before| ends[before] + 1) };
+    Some(Chosen { from, line })
+}
+
+/// The word of a text around a character: letters, digits and underlines.
+fn word_at(text: &str, index: usize) -> &str {
+    let part = |c: char| c.is_alphanumeric() || c == '_';
+    let Some((byte, _)) = text.char_indices().nth(index).filter(|(_, c)| part(*c)) else { return "" };
+    let from = text[..byte].rfind(|c| !part(c)).map_or(0, |at| at + text[at..].chars().next().map_or(1, char::len_utf8));
+    let to = text[byte..].find(|c| !part(c)).map_or(text.len(), |at| byte + at);
+    &text[from..to]
+}
+
+/// When the pointer is over the name of a function of the game, shows what the function does. `at` is the place of the pointer in the
+/// picture of the text.
+fn function_help(response: &egui::Response, galley: &egui::Galley, at: egui::Pos2, text: &str) {
+    let Some(row) = galley.rows.iter().find(|row| row.rect.y_range().contains(at.y)) else { return };
+    if at.x > row.rect.right() {
+        return;
+    }
+    let cursor = galley.cursor_from_pos(at.to_vec2());
+    let Some(native) = natives::find(word_at(text, cursor.ccursor.index)) else { return };
+    response.clone().on_hover_ui_at_pointer(|ui| {
+        ui.set_max_width(460.0);
+        native_card(ui, native, None);
+    });
 }
 
 impl ScriptPage {
@@ -371,21 +416,9 @@ impl ScriptPage {
         }
     }
 
-    /// The addresses where a line of the Pawn-like text starts, in order.
-    fn pawn_starts(&self) -> Vec<usize> {
-        let mut starts: Vec<usize> = self.pawn.iter().filter_map(|(_, at)| *at).collect();
-        starts.sort_unstable();
-        starts.dedup();
-        starts
-    }
-
-    /// The part of the code that the choice covers: from the start of its line of the Pawn-like text to the start of the next one.
-    fn selected_range(&self) -> Option<(usize, usize)> {
-        let at = self.selected?;
-        let starts = self.pawn_starts();
-        let first = starts.iter().rev().find(|&&s| s <= at).copied().unwrap_or(at);
-        let next = starts.iter().find(|&&s| s > first).copied().unwrap_or(usize::MAX);
-        Some((first, next))
+    /// The part of the code that the choice covers.
+    fn selected_range(&self) -> Option<Chosen> {
+        chosen_range(self.selected?, &self.pawn)
     }
 
     /// The Code tab: the assembly on the left (it can be changed) and the Pawn-like text on the right (to read). A click on a line of one side
@@ -410,6 +443,9 @@ impl ScriptPage {
                 };
                 let editor_id = egui::Id::new("script_assembly_editor");
                 let output = egui::TextEdit::multiline(&mut self.text).id(editor_id).font(egui::TextStyle::Monospace).code_editor().layouter(&mut layouter).desired_width(f32::INFINITY).desired_rows(40).lock_focus(true).show(ui);
+                if let Some(at) = output.response.hover_pos() {
+                    function_help(&output.response, &output.galley, at - output.galley_pos.to_vec2(), &self.text);
+                }
                 // The line of the cursor: a new line chooses its instruction.
                 if let Some(cursor) = output.cursor_range {
                     let line = cursor.primary.pcursor.paragraph;
@@ -422,11 +458,11 @@ impl ScriptPage {
                     }
                 }
                 // The lines of the choice: a colour behind them.
-                if let Some((first, next)) = range {
+                if let Some(chosen) = range {
                     let mut target = None;
                     for (row, at) in self.assembly_lines.iter().enumerate() {
                         let Some(at) = at else { continue };
-                        if *at < first || *at >= next {
+                        if *at < chosen.from || *at > chosen.line {
                             continue;
                         }
                         if let Some(galley_row) = output.galley.rows.get(row) {
@@ -459,8 +495,8 @@ impl ScriptPage {
             let mut area = egui::ScrollArea::both().id_salt("script_pawn").auto_shrink([false, false]);
             if self.scroll_pawn {
                 self.scroll_pawn = false;
-                if let Some((first, _)) = range {
-                    if let Some(row) = self.pawn.iter().position(|(_, at)| *at == Some(first)) {
+                if let Some(chosen) = range {
+                    if let Some(row) = self.pawn.iter().position(|(_, at)| *at == Some(chosen.line)) {
                         area = area.vertical_scroll_offset((row as f32 * height - 120.0).max(0.0));
                     }
                 }
@@ -469,8 +505,12 @@ impl ScriptPage {
             area.show_rows(ui, height, self.pawn.len(), |ui, rows| {
                 for row in rows {
                     let (line, at) = &self.pawn[row];
-                    let chosen = range.is_some_and(|(first, _)| *at == Some(first));
-                    let response = ui.add(egui::Label::new(pawn_line(ui, line, dark, plain, &font)).sense(egui::Sense::click()));
+                    let chosen = range.is_some_and(|chosen| *at == Some(chosen.line));
+                    let galley = pawn_line(ui, line, dark, plain, &font);
+                    let response = ui.add(egui::Label::new(galley.clone()).sense(egui::Sense::click()));
+                    if let Some(at) = response.hover_pos() {
+                        function_help(&response, &galley, at - response.rect.min.to_vec2(), line);
+                    }
                     if chosen {
                         let rect = egui::Rect::from_min_max(egui::pos2(ui.min_rect().left(), response.rect.top()), egui::pos2(ui.max_rect().right(), response.rect.bottom()));
                         ui.painter().rect_filled(rect, 2.0, mark);
@@ -499,32 +539,25 @@ impl ScriptPage {
 
     fn scripts_tab(&mut self, ui: &mut egui::Ui) {
         let Some(amx) = self.built.as_ref() else { return };
+        let mut open = None;
         widget::card(ui, |ui| {
-            ui.label(widget::title("Scripts of the file"));
+            ui.label(widget::title("Scripts of the file")).on_hover_text("The public functions of the file: the game starts a script by one of them. A click shows its code.");
             ui.add_space(4.0);
             if amx.publics.is_empty() {
                 ui.label(widget::hint("This file has no public function."));
             }
             for entry in &amx.publics {
-                ui.label(egui::RichText::new(format!("0x{:08X}   at the address {:04X}", entry.name, entry.address)).monospace());
-            }
-        });
-    }
-
-    fn used_tab(&mut self, ui: &mut egui::Ui) {
-        let Some(amx) = self.built.as_ref() else { return };
-        widget::card(ui, |ui| {
-            ui.label(widget::title("Natives used by the file"));
-            ui.add_space(4.0);
-            for entry in &amx.natives {
-                match self.names.get(&entry.name).and_then(|name| natives::find(name)) {
-                    Some(native) => native_card(ui, native, None),
-                    None => {
-                        ui.label(egui::RichText::new(format!("0x{:08X}", entry.name)).monospace());
-                    }
+                if widget::button(ui, &format!("public_{:08X}   at the address {:04X}", entry.name, entry.address)) {
+                    open = Some(entry.address as usize);
                 }
             }
         });
+        if let Some(at) = open {
+            self.selected = Some(at);
+            self.scroll_pawn = true;
+            self.scroll_assembly = true;
+            self.tab = 0;
+        }
     }
 
     fn api_tab(&mut self, ui: &mut egui::Ui) {
@@ -613,9 +646,6 @@ impl Module for ScriptPage {
             1 => {
                 egui::ScrollArea::vertical().id_salt("script_publics").auto_shrink([false, false]).show(ui, |ui| self.scripts_tab(ui));
             }
-            2 => {
-                egui::ScrollArea::vertical().id_salt("script_used").auto_shrink([false, false]).show(ui, |ui| self.used_tab(ui));
-            }
             _ => self.api_tab(ui),
         }
         // Ctrl+Z, Ctrl+Y and the buttons on the text (the editor keeps the keys while it has them).
@@ -633,6 +663,30 @@ fn pawn_line(ui: &egui::Ui, line: &str, dark: bool, plain: egui::Color32, font: 
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn a_line_covers_the_instructions_that_push_its_parameters() {
+        let line = |text: &str, at: usize| (text.to_string(), Some(at));
+        let pawn = [line("main() {", 8), line("    One(1, 2);", 40), line("    two = 3;", 60), ("}".to_string(), None), line("other() {", 80), line("    return;", 96)];
+        // A push of the call, and the call itself.
+        assert_eq!(chosen_range(16, &pawn), Some(Chosen { from: 9, line: 40 }));
+        assert_eq!(chosen_range(40, &pawn), Some(Chosen { from: 9, line: 40 }));
+        assert_eq!(chosen_range(44, &pawn), Some(Chosen { from: 41, line: 60 }));
+        // The start of a function is alone, and what comes after the last line belongs to it.
+        assert_eq!(chosen_range(80, &pawn), Some(Chosen { from: 80, line: 80 }));
+        assert_eq!(chosen_range(200, &pawn), Some(Chosen { from: 81, line: 96 }));
+        assert_eq!(chosen_range(0, &[]), None);
+    }
+
+    #[test]
+    fn the_word_under_the_pointer_is_found() {
+        let text = "    sysreq.c Show_message, 8";
+        assert_eq!(word_at(text, 13), "Show_message");
+        assert_eq!(word_at(text, 24), "Show_message");
+        assert_eq!(word_at(text, 25), "");
+        assert_eq!(word_at("é abc", 3), "abc");
+        assert_eq!(word_at("abc", 9), "");
+    }
 
     /// With the dump: a script file opens, a line is added to its text, the file is built and saved, read back, and reset.
     #[test]

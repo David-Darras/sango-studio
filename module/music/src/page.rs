@@ -88,8 +88,9 @@ pub struct MusicPage {
     before: Option<Replaced>,
     /// The SD card of the steps.
     steps_card: Option<PathBuf>,
-    /// The windows of the buttons Export, Import and Reset.
-    export_open: bool,
+    /// The windows of the buttons Import and Reset.
+    /// The format of Export: false for an MP3 file (the default), true for a WAV file.
+    wav: bool,
     import_open: bool,
     reset_open: bool,
     /// The folder `sound` of the dump that the list was read from.
@@ -385,7 +386,15 @@ impl MusicPage {
                 let replaced = sd.bgm_folder().join(&entry.file).exists();
                 // The file is written at once by an import: there is no Save.
                 let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(true), import: Some(!busy), reset: Some(replaced && !busy), ..Default::default() });
-                self.export_open |= clicks.export;
+                if clicks.export {
+                    self.export(index, !self.wav);
+                }
+                let formats = egui::ComboBox::from_id_salt("music_format").width(52.0).selected_text(if self.wav { "WAV" } else { "MP3" }).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.wav, false, "MP3");
+                    ui.selectable_value(&mut self.wav, true, "WAV");
+                });
+                sango_ui::focus::combo_arrows(ui, &formats.response, &mut self.wav, &[false, true]);
+                formats.response.on_hover_text("The format of the file that Export writes.");
                 self.import_open |= clicks.import;
                 self.reset_open |= clicks.reset;
                 if let Some(step) = self.steps.asked(ui, !busy) {
@@ -398,22 +407,6 @@ impl MusicPage {
                 }
             });
             let ctx = ui.ctx().clone();
-            if self.export_open {
-                let (mut open, mut wav, mut mp3, mut close) = (true, false, false, false);
-                egui::Window::new("Export").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).open(&mut open).show(&ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        wav = widget::button(ui, "WAV file");
-                        mp3 = widget::button(ui, "MP3 file");
-                        close = widget::button(ui, "Cancel");
-                    });
-                });
-                if wav || mp3 {
-                    self.export(index, mp3);
-                }
-                if wav || mp3 || close || !open {
-                    self.export_open = false;
-                }
-            }
             if self.import_open {
                 let (mut open, mut choose, mut close) = (true, false, false);
                 egui::Window::new("Import").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).open(&mut open).show(&ctx, |ui| {

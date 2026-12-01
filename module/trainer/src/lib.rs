@@ -10,7 +10,7 @@ pub mod store;
 use sango_core::text::LANGUAGES;
 use sango_core::trainer::{self as data, BattleExtras, PokemonExtras, Team, TrainerClass, TrainerData};
 use sango_core::SdCard;
-use sango_species::searchable_picker;
+use sango_species::{searchable_picker, searchable_picker_marked};
 use sango_ui::theme::color;
 use sango_ui::retired::Retired;
 use sango_ui::{egui, widget, Module, Session};
@@ -487,10 +487,12 @@ impl Trainer {
 
     /// The menu of the trainers: the name, the class and the number, with a search box (as the menu of the species).
     fn trainer_picker(&mut self, ui: &mut egui::Ui) {
-        let labels: Vec<String> = self.rows.iter().map(|row| format!("{}{}  ·  {}", if self.changed.contains(&row.id) { "● " } else { "" }, if row.name.is_empty() { "(no name)" } else { row.name.as_str() }, row.class)).collect();
+        let labels: Vec<String> = self.rows.iter().map(|row| format!("{}  ·  {}", if row.name.is_empty() { "(no name)" } else { row.name.as_str() }, row.class)).collect();
+        // The number of a row in the list is its place, from 1.
+        let changed: Vec<bool> = self.rows.iter().map(|row| self.changed.contains(&row.id)).collect();
         let names: Vec<&str> = labels.iter().map(String::as_str).collect();
         let mut id = self.trainer;
-        searchable_picker(ui, "trainer_choice", &mut id, &names, 420.0);
+        searchable_picker_marked(ui, "trainer_choice", &mut id, &names, 420.0, &|number| changed.get(number - 1) == Some(&true));
         if id != self.trainer && id >= 1 && id <= names.len() {
             self.trainer = id;
         }

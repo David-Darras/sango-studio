@@ -67,8 +67,9 @@ pub struct Effects {
     steps: Steps<Replaced>,
     /// The sound effect, the wave and the archive of the running import, as they were when it started.
     before: Option<(usize, usize, Vec<u8>)>,
-    /// The windows of the buttons Export and Reset.
-    export_open: bool,
+    /// The window of the button Reset.
+    /// The format of Export: false for an MP3 file (the default), true for a WAV file.
+    wav: bool,
     reset_open: bool,
     folder: Option<PathBuf>,
     archive: Option<Archive>,
@@ -351,7 +352,15 @@ impl Effects {
                 let changed = self.changed.get(selected).copied().unwrap_or(false);
                 // The archive is written at once by an import: there is no Save.
                 let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(true), import: Some(!busy), reset: Some(changed && !busy), ..Default::default() });
-                self.export_open |= clicks.export;
+                if clicks.export {
+                    self.export(!self.wav);
+                }
+                let formats = egui::ComboBox::from_id_salt("effect_format").width(52.0).selected_text(if self.wav { "WAV" } else { "MP3" }).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.wav, false, "MP3");
+                    ui.selectable_value(&mut self.wav, true, "WAV");
+                });
+                sango_ui::focus::combo_arrows(ui, &formats.response, &mut self.wav, &[false, true]);
+                formats.response.on_hover_text("The format of the file that Export writes.");
                 if clicks.import {
                     if let Some(path) = rfd::FileDialog::new().add_filter("Sound", &["wav", "mp3"]).pick_file() {
                         self.start_import(path, sd);
@@ -370,22 +379,6 @@ impl Effects {
             let room = waves::room_samples(self.slots[selected].size) as f32 / self.waves.get(selected).and_then(|w| w.as_ref().ok()).map_or(32000.0, |w| w.rate as f32);
             ui.label(widget::hint(&format!("Mono, {room:.2} s at most")));
             let ctx = ui.ctx().clone();
-            if self.export_open {
-                let (mut open, mut wav, mut mp3, mut close) = (true, false, false, false);
-                egui::Window::new("Export").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).open(&mut open).show(&ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        wav = widget::button(ui, "WAV file");
-                        mp3 = widget::button(ui, "MP3 file");
-                        close = widget::button(ui, "Cancel");
-                    });
-                });
-                if wav || mp3 {
-                    self.export(mp3);
-                }
-                if wav || mp3 || close || !open {
-                    self.export_open = false;
-                }
-            }
             if widget::reset_window(&ctx, &mut self.reset_open, "The wave of the sound", &mut []) {
                 self.reset(sd);
             }

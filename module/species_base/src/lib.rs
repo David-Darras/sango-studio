@@ -401,6 +401,21 @@ pub fn searchable_picker<T>(
 ) where
     T: Copy + Into<usize> + TryFrom<usize>,
 {
+    searchable_picker_marked(ui, id_salt, value, names, button_width, &|_| false);
+}
+
+/// [`searchable_picker`] for a list where some things are changed: they are blue, with a blue dot, as in the list of the species.
+/// `changed` says it for a number.
+pub fn searchable_picker_marked<T>(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    value: &mut T,
+    names: &[&str],
+    button_width: f32,
+    changed: &dyn Fn(usize) -> bool,
+) where
+    T: Copy + Into<usize> + TryFrom<usize>,
+{
     let current_id: usize = (*value).into();
     let label = if current_id == 0 {
         "#000 None".to_string()
@@ -589,7 +604,13 @@ pub fn searchable_picker<T>(
                         } else {
                             format!("#{:03} Unknown", id)
                         };
+                        let marked = id != 0 && changed(id);
+                        let text = egui::RichText::new(text);
+                        let text = if marked && !chosen { text.color(color::ACCENT) } else { text };
                         let row = ui.selectable_label(chosen, text);
+                        if marked {
+                            ui.painter().circle_filled(egui::pos2(row.rect.right() + 8.0, row.rect.center().y), 3.0, color::ACCENT);
+                        }
                         if chosen {
                             widget::glow(ui, row.rect, 4.0);
                             if (up || down) || !has_scrolled {
