@@ -259,7 +259,7 @@ impl NaviView {
         let texture = self.texture(ui.ctx(), at);
         widget::card(ui, |ui| {
             if let Some((w, h, format)) = &info {
-                ui.label(widget::hint(&format!("{w} × {h} pixels, format {format}. A picture that you import must have the same size.")));
+                ui.label(widget::hint(&format!("{w} × {h} pixels, format {format}")));
             }
             if let Some(texture) = &texture {
                 let size = texture.size_vec2();
@@ -314,7 +314,6 @@ impl NaviView {
                     }
                 }
             });
-            ui.label(widget::hint("The folder has one PNG file for each picture, named like the exported ones. The pictures that are not in the folder stay as they are."));
             if message.is_some() {
                 self.status = message;
             }

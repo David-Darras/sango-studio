@@ -142,86 +142,84 @@ impl SavePage {
     pub(crate) fn trainer_tab(&mut self, ui: &mut egui::Ui, loaded: &Save, work: &mut Save) {
         let file = Trainer::read(loaded);
         let mut now = Trainer::read(work);
-        ui.horizontal_wrapped(|ui| {
-            ui.vertical(|ui| {
-                widget::card(ui, |ui| {
-                    ui.label(widget::title("Trainer")).on_hover_text("The Pokémon of the player stay theirs only with the same name and the same two numbers.");
-                    egui::Grid::new("save_trainer").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
-                        value!(ui, "Name", now, file, name, text_field(ui, "player_name", &mut now.name, data::NAME_LENGTH, 180.0));
-                        value!(ui, "Rival", now, file, rival, text_field(ui, "rival_name", &mut now.rival, data::NAME_LENGTH, 180.0));
-                        value!(ui, "Character", now, file, gender, {
-                            let names: Vec<String> = GENDERS.iter().map(|g| g.to_string()).collect();
-                            let mut at = usize::from(now.gender);
-                            if menu(ui, "player_gender", &mut at, &names, 180.0) {
-                                now.gender = at as u8;
-                            }
-                        });
-                        value!(ui, "Trainer ID", now, file, trainer_id, widget::spin(ui, &mut now.trainer_id, 0.0, 65_535.0));
-                        value!(ui, "Secret ID", now, file, secret_id, widget::spin(ui, &mut now.secret_id, 0.0, 65_535.0));
-                        value!(ui, "Money", now, file, money, widget::spin(ui, &mut now.money, 0.0, f64::from(data::MAX_MONEY.max(file.money))));
-                        value!(ui, "Battle Points", now, file, battle_points, widget::spin(ui, &mut now.battle_points, 0.0, f64::from(data::MAX_POINTS.max(file.battle_points))));
-                    });
-                });
-                ui.add_space(8.0);
-                widget::card(ui, |ui| {
-                    ui.label(widget::title("Play time"));
-                    egui::Grid::new("save_time").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
-                        value!(ui, "Hours", now, file, hours, widget::spin(ui, &mut now.hours, 0.0, f64::from(data::MAX_HOURS.max(u32::from(file.hours)) as u16)));
-                        value!(ui, "Minutes", now, file, minutes, widget::spin(ui, &mut now.minutes, 0.0, f64::from(file.minutes.max(59))));
-                        value!(ui, "Seconds", now, file, seconds, widget::spin(ui, &mut now.seconds, 0.0, f64::from(file.seconds.max(59))));
-                    });
-                });
-            });
-            ui.vertical(|ui| {
-                widget::card(ui, |ui| {
-                    ui.label(widget::title("Badges"));
-                    if name(ui, "Badges won", now.badges != file.badges) {
-                        now.badges = file.badges;
-                    }
-                    egui::Grid::new("save_badges").num_columns(4).spacing([14.0, 6.0]).show(ui, |ui| {
-                        for (at, badge) in BADGES.iter().enumerate() {
-                            let mut on = now.badges & (1 << at) != 0;
-                            if widget::checkbox(ui, &mut on, badge).changed() {
-                                now.badges ^= 1 << at;
-                            }
-                            if at % 4 == 3 {
-                                ui.end_row();
-                            }
+        widget::card_columns(ui, "save_trainer_cards", 320.0, 430.0, 5, |ui, number| match number {
+            0 => widget::card(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.label(widget::title("Trainer")).on_hover_text("The Pokémon of the player stay theirs only with the same name and the same two numbers.");
+                egui::Grid::new("save_trainer").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
+                    value!(ui, "Name", now, file, name, text_field(ui, "player_name", &mut now.name, data::NAME_LENGTH, 180.0));
+                    value!(ui, "Rival", now, file, rival, text_field(ui, "rival_name", &mut now.rival, data::NAME_LENGTH, 180.0));
+                    value!(ui, "Character", now, file, gender, {
+                        let names: Vec<String> = GENDERS.iter().map(|g| g.to_string()).collect();
+                        let mut at = usize::from(now.gender);
+                        if menu(ui, "player_gender", &mut at, &names, 180.0) {
+                            now.gender = at as u8;
                         }
                     });
+                    value!(ui, "Trainer ID", now, file, trainer_id, widget::spin(ui, &mut now.trainer_id, 0.0, 65_535.0));
+                    value!(ui, "Secret ID", now, file, secret_id, widget::spin(ui, &mut now.secret_id, 0.0, 65_535.0));
+                    value!(ui, "Money", now, file, money, widget::spin(ui, &mut now.money, 0.0, f64::from(data::MAX_MONEY.max(file.money))));
+                    value!(ui, "Battle Points", now, file, battle_points, widget::spin(ui, &mut now.battle_points, 0.0, f64::from(data::MAX_POINTS.max(file.battle_points))));
                 });
-                ui.add_space(8.0);
-                widget::card(ui, |ui| {
-                    ui.label(widget::title("Mega Evolution"));
-                    if name(ui, "What the player can do", now.mega != file.mega) {
-                        now.mega = file.mega;
-                    }
-                    for (bit, text) in ["The player has the Mega Ring", "Rayquaza can Mega Evolve"].iter().enumerate() {
-                        let mut on = now.mega & (1 << bit) != 0;
-                        if widget::checkbox(ui, &mut on, text).changed() {
-                            now.mega ^= 1 << bit;
+            }),
+            1 => widget::card(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.label(widget::title("Play time"));
+                egui::Grid::new("save_time").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
+                    value!(ui, "Hours", now, file, hours, widget::spin(ui, &mut now.hours, 0.0, f64::from(data::MAX_HOURS.max(u32::from(file.hours)) as u16)));
+                    value!(ui, "Minutes", now, file, minutes, widget::spin(ui, &mut now.minutes, 0.0, f64::from(file.minutes.max(59))));
+                    value!(ui, "Seconds", now, file, seconds, widget::spin(ui, &mut now.seconds, 0.0, f64::from(file.seconds.max(59))));
+                });
+            }),
+            2 => widget::card(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.label(widget::title("Badges"));
+                if name(ui, "Badges won", now.badges != file.badges) {
+                    now.badges = file.badges;
+                }
+                egui::Grid::new("save_badges").num_columns(4).spacing([14.0, 6.0]).show(ui, |ui| {
+                    for (at, badge) in BADGES.iter().enumerate() {
+                        let mut on = now.badges & (1 << at) != 0;
+                        if widget::checkbox(ui, &mut on, badge).changed() {
+                            now.badges ^= 1 << at;
                         }
-                    }
-                });
-                ui.add_space(8.0);
-                widget::card(ui, |ui| {
-                    ui.label(widget::title("Options of the game"));
-                    egui::Grid::new("save_options").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
-                        for option in data::OPTIONS {
-                            let old = option.get(file.options);
-                            if name(ui, option.name, option.get(now.options) != old) {
-                                option.set(&mut now.options, old);
-                            }
-                            let names: Vec<String> = option.values.iter().map(|v| v.to_string()).collect();
-                            let mut at = option.get(now.options) as usize;
-                            if menu(ui, option.name, &mut at, &names, 150.0) {
-                                option.set(&mut now.options, at as u32);
-                            }
+                        if at % 4 == 3 {
                             ui.end_row();
                         }
-                    });
+                    }
                 });
-            });
+            }),
+            3 => widget::card(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.label(widget::title("Mega Evolution"));
+                if name(ui, "What the player can do", now.mega != file.mega) {
+                    now.mega = file.mega;
+                }
+                for (bit, text) in ["The player has the Mega Ring", "Rayquaza can Mega Evolve"].iter().enumerate() {
+                    let mut on = now.mega & (1 << bit) != 0;
+                    if widget::checkbox(ui, &mut on, text).changed() {
+                        now.mega ^= 1 << bit;
+                    }
+                }
+            }),
+            _ => widget::card(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.label(widget::title("Options of the game"));
+                egui::Grid::new("save_options").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
+                    for option in data::OPTIONS {
+                        let old = option.get(file.options);
+                        if name(ui, option.name, option.get(now.options) != old) {
+                            option.set(&mut now.options, old);
+                        }
+                        let names: Vec<String> = option.values.iter().map(|v| v.to_string()).collect();
+                        let mut at = option.get(now.options) as usize;
+                        if menu(ui, option.name, &mut at, &names, 150.0) {
+                            option.set(&mut now.options, at as u32);
+                        }
+                        ui.end_row();
+                    }
+                });
+            }),
         });
         now.write(work);
     }

@@ -225,15 +225,13 @@ impl Store {
 }
 
 /// The name and the description of a new move in a language.
-pub fn texts_ui(ui: &mut egui::Ui, item: &mut CustomMove, language: &mut usize) {
+pub fn texts_ui(ui: &mut egui::Ui, item: &mut CustomMove, language: &mut usize, width: f32) {
     let place = (*language).min(7);
-    egui::Grid::new("custom_move_texts").num_columns(2).spacing(egui::vec2(8.0, 6.0)).show(ui, |ui| {
+    ui.vertical(|ui| {
         ui.label("Name");
-        sango_ui::game_text::edit(ui, ("custom_move_name", item.id, place), &mut item.names[place], 1, 300.0).on_hover_text("A new move starts with the same text in every language: write the text of each language.");
-        ui.end_row();
+        sango_ui::game_text::edit(ui, ("custom_move_name", item.id, place), &mut item.names[place], 1, width).on_hover_text("A new move starts with the same text in every language: write the text of each language.");
         ui.label("Description");
-        sango_ui::game_text::edit(ui, ("custom_move_description", item.id, place), &mut item.descriptions[place], 3, 520.0);
-        ui.end_row();
+        sango_ui::game_text::edit(ui, ("custom_move_description", item.id, place), &mut item.descriptions[place], 3, width);
     });
 }
 
@@ -308,7 +306,7 @@ mod test {
         for _ in 0..2 {
             let _ = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0))), ..Default::default() }, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    texts_ui(ui, &mut item, &mut language);
+                    texts_ui(ui, &mut item, &mut language, 300.0);
                     reactions_ui(ui, &mut item);
                 });
             });

@@ -178,7 +178,16 @@ fn edit_with(ui: &mut egui::Ui, id_salt: impl std::hash::Hash, text: &mut String
     let mut layouter = |ui: &egui::Ui, text: &str, wrap: f32| ui.fonts(|f| f.layout_job(layout(ui, text, wrap)));
     let editor = if rows <= 1 { egui::TextEdit::singleline(text) } else { egui::TextEdit::multiline(text).desired_rows(rows) };
     let margin = egui::Margin { left: 4.0, right: KEY_MARGIN, top: 2.0, bottom: 2.0 };
-    let output = editor.id(id).desired_width(width).margin(margin).layouter(&mut layouter).show(ui);
+    // The width stays: in a table or in a narrow card, the box must not become a column of single letters.
+    let width = width.min((ui.ctx().screen_rect().width() * 0.45).max(120.0));
+    let line = ui.text_style_height(&egui::TextStyle::Body);
+    let size = egui::vec2(width + margin.left + margin.right, line * rows.max(1) as f32 + margin.top + margin.bottom);
+    let output = ui
+        .allocate_ui(size, |ui| {
+            ui.set_min_width(size.x);
+            editor.id(id).desired_width(width).margin(margin).layouter(&mut layouter).show(ui)
+        })
+        .inner;
     let mut response = output.response;
     // The frame of the field: the rectangle of the response does not have the margins.
     let field = egui::Rect::from_min_max(response.rect.min - margin.left_top(), response.rect.max + margin.right_bottom());

@@ -149,7 +149,7 @@ impl PackContent {
                 return;
             }
             let enabled = rows.iter().filter(|r| library.is_enabled(&id, &r.key)).count();
-            ui.label(widget::hint(&format!("Icons: {enabled} of {} turned on. Check the icons that you want. \"Before\" is the icon that the game has, \"After\" is the icon of the pack.", rows.len())));
+            ui.label(widget::hint(&format!("Icons: {enabled} of {} turned on", rows.len())));
             ui.add_space(4.0);
             let needle = self.search.to_lowercase();
             let shown: Vec<&Row> = rows.iter().filter(|r| needle.is_empty() || r.label.to_lowercase().contains(&needle)).collect();
@@ -249,7 +249,7 @@ impl PackContent {
         ui.separator();
         let on = files.iter().filter(|f| library.is_enabled(id, &f.key())).count();
         ui.label(widget::title("Files of the game"));
-        ui.label(widget::hint(&format!("{on} of {} turned on. A file that is turned on replaces the file of the game.", files.len())));
+        ui.label(widget::hint(&format!("{on} of {} turned on", files.len())));
         let needle = self.search.to_lowercase();
         let shown: Vec<&sango_pack::pack::PackFile> = files.iter().filter(|f| needle.is_empty() || f.label.to_lowercase().contains(&needle) || f.target.to_lowercase().contains(&needle)).collect();
         let mut toggles: Vec<(String, bool)> = Vec::new();
@@ -292,7 +292,6 @@ impl PackContent {
         ui.add_space(10.0);
         ui.separator();
         ui.label(widget::title("3D models"));
-        ui.label(widget::hint("Choose a model to see it. When it replaces a model of the game, the old one is shown beside it."));
         let mut chosen = None;
         egui::ScrollArea::vertical().id_salt("pack_models").max_height(220.0).auto_shrink([false, true]).show_rows(ui, 24.0, names.len(), |ui, range| {
             for name in &names[range] {

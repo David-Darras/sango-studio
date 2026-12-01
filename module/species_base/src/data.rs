@@ -284,4 +284,23 @@ mod test {
             assert_eq!(&table[id * FILE_SIZE..(id + 1) * FILE_SIZE], bytes, "file {id} in the table");
         }
     }
+
+    /// With the dump: the effort values of some species are the ones that Bulbapedia gives.
+    #[test]
+    fn the_effort_values_of_the_game_are_read_in_the_right_order() {
+        let Ok(path) = std::env::var("SANGO_DUMP") else { return };
+        let dump = sango_core::Dump::open(&path).unwrap();
+        let garc = sango_core::Garc::open(&dump.archive(crate::ARCHIVE)).unwrap();
+        let yields = |species: usize| {
+            let d = SpeciesData::from_bytes(garc.first_file(species).unwrap()).unwrap();
+            [d.ev_hp(), d.ev_attack(), d.ev_defense(), d.ev_special_attack(), d.ev_special_defense(), d.ev_speed()]
+        };
+        // Alakazam, Pikachu, Blissey, Machamp, Cloyster, Tentacruel.
+        assert_eq!(yields(65), [0, 0, 0, 3, 0, 0]);
+        assert_eq!(yields(25), [0, 0, 0, 0, 0, 2]);
+        assert_eq!(yields(242), [3, 0, 0, 0, 0, 0]);
+        assert_eq!(yields(68), [0, 3, 0, 0, 0, 0]);
+        assert_eq!(yields(91), [0, 0, 2, 0, 0, 0]);
+        assert_eq!(yields(73), [0, 0, 0, 0, 2, 0]);
+    }
 }

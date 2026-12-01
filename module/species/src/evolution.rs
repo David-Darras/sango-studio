@@ -51,6 +51,11 @@ fn menu_in(ui: &mut egui::Ui, cell: egui::Rect, add: impl FnOnce(&mut egui::Ui) 
     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(area), add).inner
 }
 
+/// True for a species and a form that a Pokémon can evolve into: not a Mega Evolution or a Primal Reversion.
+fn evolves_into(species: usize, form: usize) -> bool {
+    !sango_species_base::is_battle_form(species, form)
+}
+
 /// The value of a place of the file of the target forms that keeps the form of the game.
 const KEEP_FORM: u8 = 0xFF;
 
@@ -178,7 +183,7 @@ impl EvolutionTab {
                     // The same menu as everywhere: the Pokémon that it evolves into, with its form.
                     ui.add_enabled_ui(self.evolutions.has_room(), |ui| {
                         let mut chosen = (0, 0);
-                        if crate::menus::pokemon_menu(ui, "evolution_add", &mut chosen, 280.0, None, Some("+ Add an evolution")) && chosen.0 != 0 {
+                        if crate::menus::pokemon_menu_of(ui, "evolution_add", &mut chosen, 280.0, None, Some("+ Add an evolution"), &evolves_into) && chosen.0 != 0 {
                             let place = self.evolutions.list.len();
                             self.evolutions.list.push(Evolution { method: 4, argument: default_argument(Argument::Level), species: chosen.0 as u16 });
                             if let Some(form) = self.forms.get_mut(place) {
@@ -272,7 +277,7 @@ impl EvolutionTab {
         let cell = column(row, 0);
         let target = self.forms.get(index).copied().unwrap_or(KEEP_FORM);
         let mut value = (entry.species as usize, if target == KEEP_FORM { 0 } else { target as usize });
-        let changed = menu_in(ui, cell, |ui| crate::menus::pokemon_menu(ui, &format!("evolution_target_{index}"), &mut value, cell.width() - 6.0, None, None));
+        let changed = menu_in(ui, cell, |ui| crate::menus::pokemon_menu_of(ui, &format!("evolution_target_{index}"), &mut value, cell.width() - 6.0, None, None, &evolves_into));
         if changed {
             entry.species = value.0 as u16;
             // The first form is the rule of the game: the Pokémon keeps its form.
@@ -377,6 +382,8 @@ mod test {
         let mut tab = EvolutionTab::default();
         tab.load(Some(&sd), 412, 1, 412);
         assert_eq!(tab.forms, vec![KEEP_FORM; SLOTS]);
+        // Venusaur, but not Mega Venusaur or Primal Kyogre. Alolan and other forms stay.
+        assert!(evolves_into(3, 0) && !evolves_into(3, 1) && !evolves_into(382, 1) && evolves_into(479, 1));
         tab.evolutions.list = vec![Evolution { method: 4, argument: 20, species: 413 }];
         tab.forms[0] = 2;
         assert!(tab.changed());

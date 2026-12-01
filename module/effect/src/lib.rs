@@ -97,6 +97,8 @@ const PREVIEW_SIDE: usize = 380;
 const SCREEN_SIZE: (usize, usize) = (400, 240);
 const SCREEN_SHOWN: (f32, f32) = (600.0, 360.0);
 /// The two views, in the order of their tabs.
+/// From this width of the page, the preview is at the left of the settings.
+const TWO_COLUMNS: f32 = 780.0;
 const SCREEN: usize = 0;
 const FREE: usize = 1;
 /// The frames each second.
@@ -260,10 +262,9 @@ impl EffectPage {
         }
         view.place = view.place.min(places.len().saturating_sub(1));
         widget::card(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.label(widget::title("Preview"));
-            ui.label(widget::hint("The particles appear where and when the layers say, with their size, colour, transparency and picture. They do not move yet: the speeds and the forces are not read."));
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if widget::button(ui, if view.playing { "Pause" } else { "Play" }) {
                     view.playing = !view.playing;
                     view.last_tick = None;
@@ -294,12 +295,15 @@ impl EffectPage {
                     ui.label("Place");
                     let mut chosen = view.place as u16;
                     let entries = || vec![sango_ui::picker::Group { title: String::new(), entries: (0..places.len()).map(|at| (at as u16, label(at))).collect() }];
-                    if sango_ui::picker::picker(ui, "effect_place", &label(view.place), 420.0, &mut chosen, None, entries) {
+                    let width = (ui.available_width() - 10.0).clamp(160.0, 420.0);
+                    if sango_ui::picker::picker(ui, "effect_place", &label(view.place), width, &mut chosen, None, entries) {
                         view.place = usize::from(chosen);
                     }
                 });
             }
-            let size = if on_screen { egui::vec2(SCREEN_SHOWN.0, SCREEN_SHOWN.1) } else { egui::vec2(PREVIEW_SIDE as f32, PREVIEW_SIDE as f32) };
+            // The picture is as wide as its column, at most.
+            let natural = if on_screen { egui::vec2(SCREEN_SHOWN.0, SCREEN_SHOWN.1) } else { egui::vec2(PREVIEW_SIDE as f32, PREVIEW_SIDE as f32) };
+            let size = natural * (ui.available_width() / natural.x).min(1.0);
             let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
             if response.dragged() && !on_screen {
                 let delta = response.drag_delta();
@@ -338,12 +342,7 @@ impl EffectPage {
                 let full = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
                 ui.painter().image(texture.id(), rect, full, egui::Color32::WHITE);
             }
-            let hint = match (on_screen, places.is_empty()) {
-                (false, _) => "Drag to turn the view, scroll to zoom.",
-                (true, false) => "The top screen in a battle, with the place that a choreography gives to the effect. Scroll to zoom.",
-                (true, true) => "No choreography keeps this effect in front of the camera: it is shown there, far enough to be whole. Scroll to zoom.",
-            };
-            ui.label(widget::hint(hint));
+            response.on_hover_text(if on_screen { "Scroll to zoom." } else { "Drag to turn the view, scroll to zoom." });
         });
     }
 
@@ -444,39 +443,55 @@ impl EffectPage {
             return;
         }
         self.layer = self.layer.min(count - 1);
-        // The pictures come first: they are what the user sees of the effect.
-        if pictures_card(ui, effect, &mut self.textures, &mut self.status) {
-            for texture in self.textures.drain(..).flatten() {
-                self.retired.keep(texture);
-            }
-        }
-        ui.add_space(8.0);
         widget::card(ui, |ui| {
-            ui.label(widget::title("Layers"));
-            ui.label(widget::hint("An effect is made of layers. Each layer makes its own particles: choose one to change it."));
-            ui.add_space(4.0);
+            ui.set_min_width(ui.available_width());
             let labels: Vec<String> = (0..count)
                 .map(|layer| {
                     let name = effect.emitter_name(layer);
                     if name.is_empty() { format!("Layer {}", layer + 1) } else { format!("{}  {}", layer + 1, name) }
                 })
                 .collect();
-            let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
-            widget::tabs(ui, "effect_layer", &labels, &mut self.layer);
+            ui.horizontal(|ui| {
+                ui.label("Layer").on_hover_text("An effect is made of layers. Each layer makes its own particles: choose one to change it.");
+                let width = (ui.available_width() - 20.0).clamp(160.0, 420.0);
+                let combo = egui::ComboBox::from_id_salt("effect_layer").width(width).selected_text(labels[self.layer].as_str()).show_ui(ui, |ui| {
+                    for (layer, label) in labels.iter().enumerate() {
+                        ui.selectable_value(&mut self.layer, layer, label);
+                    }
+                });
+                let places: Vec<usize> = (0..count).collect();
+                sango_ui::focus::combo_arrows(ui, &combo.response, &mut self.layer, &places);
+            });
         });
         let layer = self.layer;
-        ui.add_space(8.0);
-        emission_card(ui, effect, layer);
-        ui.add_space(8.0);
-        shape_card(ui, effect, layer);
+        // The particles of the layer, then the particles that these ones make: they have their own look.
+        let mut groups: Vec<(usize, String)> = Vec::new();
         if let Some(group) = effect.group_of(layer) {
-            ui.add_space(8.0);
-            particles_card(ui, effect, group, "Particles", "What the particles of the layer look like during their life.");
-            // The particles that these ones make have their own look.
+            groups.push((group, "Particles".to_string()));
             for child in effect.child_groups(group) {
-                ui.add_space(8.0);
-                let title = format!("Child particles: {}", effect.group_name(child));
-                particles_card(ui, effect, child, &title, "The particles of this layer make these ones.");
+                groups.push((child, format!("Child particles: {}", effect.group_name(child))));
+            }
+        }
+        let salt = format!("effect_cards_{}_{layer}", self.file);
+        widget::card_columns(ui, &salt, 380.0, 560.0, 2 + groups.len(), |ui, number| match number {
+            0 => emission_card(ui, effect, layer),
+            1 => shape_card(ui, effect, layer),
+            _ => {
+                let (group, title) = &groups[number - 2];
+                particles_card(ui, effect, *group, title);
+            }
+        });
+    }
+
+    /// The pictures that the particles are drawn with.
+    fn pictures(&mut self, ui: &mut egui::Ui) {
+        let Some(effect) = self.effect.as_mut() else { return };
+        if effect.layer_count() == 0 {
+            return;
+        }
+        if pictures_card(ui, effect, &mut self.textures, &mut self.status) {
+            for texture in self.textures.drain(..).flatten() {
+                self.retired.keep(texture);
             }
         }
     }
@@ -488,9 +503,11 @@ fn pictures_card(ui: &mut egui::Ui, effect: &mut Effect, textures: &mut Vec<Opti
     let mut changed = false;
     textures.resize(effect.pictures().len(), None);
     widget::card(ui, |ui| {
-        ui.label(widget::title("Pictures of the particles"));
-        ui.label(widget::hint("The pictures that the particles of the effect are drawn with. Export one as a PNG file, change it, and import it back: it must keep its size."));
-        ui.add_space(4.0);
+        ui.set_min_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(widget::title("Pictures of the particles"));
+            widget::help(ui, "Export a picture as a PNG file, change it, and import it back: it must keep its size.");
+        });
         if effect.pictures().is_empty() {
             ui.label(widget::hint("This effect has no picture."));
             return;
@@ -506,7 +523,7 @@ fn pictures_card(ui: &mut egui::Ui, effect: &mut Effect, textures: &mut Vec<Opti
                             textures[place] = Some(sango_ui::textures::load(ui.ctx(), format!("effect_picture_{place}"), egui::ColorImage::from_rgba_unmultiplied([picture.width, picture.height], &rgba), egui::TextureOptions::NEAREST));
                         }
                     }
-                    let size = egui::vec2(160.0, 120.0);
+                    let size = egui::vec2(112.0, 84.0);
                     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
                     // A dark chequer behind the picture shows the transparent parts.
                     ui.painter().rect_filled(rect, 6.0, egui::Color32::from_gray(70));
@@ -569,9 +586,8 @@ fn emission_card(ui: &mut egui::Ui, effect: &mut Effect, layer: usize) {
     let mut emission = effect.emission(layer);
     let before = emission.clone();
     widget::card(ui, |ui| {
+        ui.set_min_width(ui.available_width());
         ui.label(widget::title("Emission"));
-        ui.label(widget::hint("How many particles the layer makes, and when."));
-        ui.add_space(4.0);
         egui::Grid::new(("effect_emission", layer)).num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
             ui.label("Particles at each emission");
             number(ui, &mut emission.ratio, 0.05, 0.0, 10_000.0);
@@ -589,7 +605,7 @@ fn emission_card(ui: &mut egui::Ui, effect: &mut Effect, layer: usize) {
             widget::spin(ui, &mut emission.start, 0.0, 100_000.0);
             ui.end_row();
             ui.label("Never stops");
-            ui.checkbox(&mut emission.infinite, "The layer makes particles as long as the effect lives");
+            ui.checkbox(&mut emission.infinite, "").on_hover_text("The layer makes particles as long as the effect lives.");
             ui.end_row();
             ui.add_enabled_ui(!emission.infinite, |ui| ui.label("Frames of work"));
             ui.add_enabled_ui(!emission.infinite, |ui| widget::spin(ui, &mut emission.span, 0.0, 100_000.0));
@@ -606,9 +622,8 @@ fn shape_card(ui: &mut egui::Ui, effect: &mut Effect, layer: usize) {
     let fields = effect.form_values(layer);
     let mut changes = Vec::new();
     widget::card(ui, |ui| {
-        ui.label(widget::title("Shape"));
-        ui.label(widget::hint(&format!("The area where the particles appear: a {}.", kind.name().to_lowercase())));
-        ui.add_space(4.0);
+        ui.set_min_width(ui.available_width());
+        ui.label(widget::title(&format!("Shape: {}", kind.name().to_lowercase()))).on_hover_text("The area where the particles appear.");
         if fields.is_empty() {
             ui.label(widget::hint("A point has no number to change."));
             return;
@@ -669,7 +684,7 @@ fn color_row(ui: &mut egui::Ui, label: &str, value: &mut [f32; 3]) {
     });
 }
 
-fn particles_card(ui: &mut egui::Ui, effect: &mut Effect, group: usize, title: &str, hint: &str) {
+fn particles_card(ui: &mut egui::Ui, effect: &mut Effect, group: usize, title: &str) {
     let mut color_curve = effect.color(group);
     let mut alpha_curve = effect.alpha(group);
     let mut size = effect.size(group);
@@ -680,12 +695,12 @@ fn particles_card(ui: &mut egui::Ui, effect: &mut Effect, group: usize, title: &
     let m0 = mixed.clone();
     let (c0, a0, s0, l0, k0) = (color_curve.clone(), alpha_curve.clone(), size.clone(), life, capacity);
     widget::card(ui, |ui| {
-        ui.label(widget::title(title));
-        ui.label(widget::hint(hint));
-        ui.add_space(4.0);
+        ui.set_min_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(widget::title(title));
+            widget::help(ui, "The bar shows the colour and the transparency of a particle, from its birth (left) to its end (right).");
+        });
         life_strip(ui, color_curve.as_ref(), alpha_curve.as_ref());
-        ui.label(widget::hint("Colour and transparency from the birth (left) to the end (right) of a particle."));
-        ui.add_space(6.0);
         egui::Grid::new(("effect_particles", group)).num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
             if let Some(curve) = color_curve.as_mut() {
                 if curve.fixed {
@@ -705,23 +720,18 @@ fn particles_card(ui: &mut egui::Ui, effect: &mut Effect, group: usize, title: &
                         number(ui, &mut curve.in_time, 0.01, 0.0, 1.0);
                         ui.label(widget::hint("to"));
                         number(ui, &mut curve.out_time, 0.01, 0.0, 1.0);
-                        ui.label(widget::hint("of the life (0 to 1)."));
+                        widget::help(ui, "Parts of the life of the particle, from 0 to 1.");
                     });
                     ui.end_row();
                 }
             } else {
                 ui.label("Colour");
-                ui.label(widget::hint("The colour follows a curve of the file: no number to change."));
+                ui.label(widget::hint("A curve of the file"));
                 ui.end_row();
             }
             for (place, (_, value)) in mixed.iter_mut().enumerate() {
                 let label = if place == 0 { "Picture colour".to_string() } else { format!("Picture colour {}", place + 1) };
                 color_row(ui, &label, value);
-                ui.end_row();
-            }
-            if !m0.is_empty() {
-                ui.label("");
-                ui.label(widget::hint("The picture mixes this colour with the colour of the particles."));
                 ui.end_row();
             }
             if let Some(curve) = alpha_curve.as_mut() {
@@ -848,9 +858,7 @@ impl Module for EffectPage {
 
     fn ui(&mut self, ui: &mut egui::Ui, session: &mut Session) {
         self.retired.tick(ui.ctx());
-        ui.add_space(8.0);
         ui.heading("Effect");
-        ui.add_space(8.0);
         let Some(dump) = session.dump.as_ref() else {
             widget::missing_card(ui, session.missing().unwrap_or("Choose the dump of the game on the Home page."));
             return;
@@ -869,11 +877,30 @@ impl Module for EffectPage {
         }
         self.tool_bar(ui, session);
         ui.add_space(8.0);
-        egui::ScrollArea::vertical().id_salt("effect_page").auto_shrink([false, false]).show(ui, |ui| {
-            self.preview_card(ui);
-            ui.add_space(8.0);
-            self.layers(ui);
-        });
+        let room = ui.available_size();
+        if room.x >= TWO_COLUMNS {
+            // The preview stays in sight at the left, while the settings scroll at the right.
+            let left = (room.x * 0.36).clamp(340.0, PREVIEW_SIDE as f32 + 22.0).floor();
+            let height = room.y.min(ui.ctx().screen_rect().height());
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(egui::vec2(left, height), egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                    ui.set_width(left);
+                    egui::ScrollArea::vertical().id_salt("effect_view_side").auto_shrink([false, false]).show(ui, |ui| {
+                        self.preview_card(ui);
+                        self.pictures(ui);
+                    });
+                });
+                ui.vertical(|ui| {
+                    egui::ScrollArea::vertical().id_salt("effect_page").auto_shrink([false, false]).show(ui, |ui| self.layers(ui));
+                });
+            });
+        } else {
+            egui::ScrollArea::vertical().id_salt("effect_page").auto_shrink([false, false]).show(ui, |ui| {
+                self.preview_card(ui);
+                self.pictures(ui);
+                self.layers(ui);
+            });
+        }
         // Ctrl+Z, Ctrl+Y and the buttons on the open effect. A drag is one step: nothing while the mouse button is down.
         if !ui.input(|i| i.pointer.any_down()) && self.history.track(ui, self.file as u64, &mut self.effect) {
             let count = self.effect.as_ref().map_or(0, |effect| effect.layer_count());

@@ -413,6 +413,20 @@ impl Module for BattlePage {
             ui.separator();
             let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(true), import: Some(true), reset: Some(open.replaced), save: Some(open.dirty), ..Default::default() });
             self.history.buttons(ui, true);
+            let (button, export_all) = ui.add_enabled_ui(!open.pictures.is_empty(), |ui| widget::button_response(ui, "Export all", None)).inner;
+            button.on_hover_text("Writes every picture of this part in a folder of your computer.");
+            if export_all {
+                if let Some(folder) = rfd::FileDialog::new().set_title("Export all the pictures").pick_folder() {
+                    let written = open.pictures.iter().try_for_each(|p| {
+                        let img = image::RgbaImage::from_raw(p.width as u32, p.height as u32, p.rgba.clone()).ok_or("Bad picture.".to_string())?;
+                        img.save(folder.join(format!("{}.png", p.name))).map_err(|e| e.to_string())
+                    });
+                    self.status = Some(match written {
+                        Ok(()) => (true, format!("{} picture(s) written in {}.", open.pictures.len(), folder.display())),
+                        Err(e) => (false, e),
+                    });
+                }
+            }
             if clicks.export {
                 self.status = export_bytes("Export the file", &format!("battle_{}.bin", open.id), ("File of the game", &["bin"]), &open.raw).or(self.status.take());
             }
@@ -512,7 +526,6 @@ impl Module for BattlePage {
             if open.pictures.is_empty() {
                 ui.label(widget::hint("This part has no picture that can be read."));
             }
-            let export_all = !open.pictures.is_empty() && ui.button("Export all").on_hover_text("Writes every picture of this part in a folder of your computer.").clicked();
             let mut export: Option<usize> = None;
             let mut replace: Option<usize> = None;
             let count = open.pictures.len();
@@ -562,18 +575,6 @@ impl Module for BattlePage {
                 if let Some(to) = focus::stepped(open.selected_picture, focus::steps(ui, false), count) {
                     open.selected_picture = to;
                     open.scroll_picture = true;
-                }
-            }
-            if export_all {
-                if let Some(folder) = rfd::FileDialog::new().set_title("Export all the pictures").pick_folder() {
-                    let written = open.pictures.iter().try_for_each(|p| {
-                        let img = image::RgbaImage::from_raw(p.width as u32, p.height as u32, p.rgba.clone()).ok_or("Bad picture.".to_string())?;
-                        img.save(folder.join(format!("{}.png", p.name))).map_err(|e| e.to_string())
-                    });
-                    self.status = Some(match written {
-                        Ok(()) => (true, format!("{} picture(s) written in {}.", open.pictures.len(), folder.display())),
-                        Err(e) => (false, e),
-                    });
                 }
             }
             if let Some(i) = export {

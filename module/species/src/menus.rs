@@ -72,6 +72,11 @@ pub fn set_source(session: &Session) {
 /// A menu of the Pokémon: the button shows the icon and the name of `value` (a species and a form). `allowed` greys out the
 /// lines that cannot be chosen; `none` adds the line "No Pokémon" (the species 0). Gives true when the value changed.
 pub fn pokemon_menu(ui: &mut egui::Ui, id_salt: &str, value: &mut (usize, usize), width: f32, allowed: Option<&dyn Fn(usize, usize) -> bool>, none: Option<&str>) -> bool {
+    pokemon_menu_of(ui, id_salt, value, width, allowed, none, &|_, _| true)
+}
+
+/// [`pokemon_menu`] with only the species and the forms that `listed` takes. The button still shows another value.
+pub fn pokemon_menu_of(ui: &mut egui::Ui, id_salt: &str, value: &mut (usize, usize), width: f32, allowed: Option<&dyn Fn(usize, usize) -> bool>, none: Option<&str>, listed: &dyn Fn(usize, usize) -> bool) -> bool {
     let Ok(mut catalog) = catalog().lock() else { return false };
     let catalog = &mut *catalog;
     let id = ui.make_persistent_id(("pokemon_menu", id_salt));
@@ -137,6 +142,7 @@ pub fn pokemon_menu(ui: &mut egui::Ui, id_salt: &str, value: &mut (usize, usize)
         catalog.sort = (column, descending);
         ui.separator();
         let mut places = crate::match_entries(&catalog.entries, &catalog.search);
+        places.retain(|&place| listed(catalog.entries[place].species, catalog.entries[place].form));
         sort_entries(&mut places, &catalog.entries, column, descending);
         if none.is_some() {
             let (row, response) = ui.allocate_exact_size(egui::vec2(LIST_WIDTH, 26.0), egui::Sense::click());

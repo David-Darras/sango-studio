@@ -379,7 +379,7 @@ impl EncounterPage {
         ui.add_space(6.0);
         let Some(table) = self.table.as_ref() else { return };
         if table.rates[method.rate_at] == 0 && table.places(&method).iter().all(|s| s.species == 0) {
-            ui.label(widget::hint("The game has no wild Pokémon here. Give a rate above 0 and a Pokémon to the places to add some."));
+            ui.label(widget::hint("No wild Pokémon here: give a rate above 0 to add some."));
         }
         // The places, with the chance of each one.
         let mut edits: Vec<(usize, Slot)> = Vec::new();
@@ -478,7 +478,6 @@ impl EncounterPage {
     /// All the Pokémon of the map, for each kind of place, with their total chance.
     fn summary_tab(&mut self, ui: &mut egui::Ui) {
         let Some(table) = self.table.as_ref() else { return };
-        ui.label(widget::hint("The Pokémon that the player can meet on this map. The chance is the chance among the Pokémon of the same kind of place."));
         for method in &METHODS {
             let found = table.species_of(method);
             if found.is_empty() {

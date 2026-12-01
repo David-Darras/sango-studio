@@ -24,6 +24,18 @@ use sango_ui::theme::color;
 use sango_ui::{egui, widget, Session};
 use std::collections::HashMap;
 
+/// True for a form that a Pokémon only has for a time in a battle, after its item: a Mega Evolution or a Primal Reversion.
+pub fn is_battle_form(species: usize, form: usize) -> bool {
+    if form == 0 {
+        return false;
+    }
+    match form_names::game_form_name(species, form) {
+        // The Primal forms of Kyogre and Groudon have the names Alpha and Omega.
+        Some(name) => name.starts_with("Mega") || matches!((species, name), (382, "Alpha") | (383, "Omega")),
+        None => extras::pack_forms(species).iter().any(|f| f.form as usize == form && f.mega.is_mega()),
+    }
+}
+
 /// The name of a type: a type of the game or a new type of the user, or "-".
 pub fn type_name(kind: u8) -> String {
     battle_icons::custom_type_name(kind).or_else(|| names::TYPE.get(kind as usize).map(|name| name.to_string())).unwrap_or_else(|| "-".to_string())

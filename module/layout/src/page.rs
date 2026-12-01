@@ -834,7 +834,7 @@ fn tree_and_properties(ui: &mut egui::Ui, open: &mut Open, action: &mut Option<A
 
     match node.kind {
         Kind::Text => {
-            ui.label(widget::hint(&format!("Text in the layout: “{}”. The game usually writes its own text here.", open.layout.text(b))));
+            ui.label(widget::hint(&format!("Text in the layout: “{}”", open.layout.text(b))));
             let mut fs = open.layout.font_size(b);
             ui.horizontal(|ui| {
                 ui.label("Character size");
@@ -880,7 +880,7 @@ fn tree_and_properties(ui: &mut egui::Ui, open: &mut Open, action: &mut Option<A
         }
     });
     if *confirm {
-        ui.label(widget::hint("The game finds panes by their place in a table. If the game writes in this pane (a name, a number), deleting it can stop the game. Hiding is safer."));
+        ui.label(widget::hint("Deleting this pane can stop the game: hiding it is safer."));
     }
 
     if changed && open.layout != before {
@@ -902,7 +902,6 @@ fn tree_and_properties(ui: &mut egui::Ui, open: &mut Open, action: &mut Option<A
 fn animations(ui: &mut egui::Ui, open: &mut Open) {
     ui.add_space(4.0);
     ui.label(widget::title("Animations"));
-    ui.label(widget::hint("The animations that the game plays on this layout: a color that changes, a pane that moves. The game chooses which one to play."));
     let mut names: Vec<String> = open.bundle.darc.files.iter().filter_map(|f| f.path.rsplit('/').next()).filter(|n| n.ends_with(".bclan")).map(String::from).collect();
     names.sort();
     if names.is_empty() {

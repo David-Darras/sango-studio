@@ -5,7 +5,7 @@ use sango_ui::theme::color;
 use sango_ui::{widget, Module, Session};
 
 /// The width of the side bar, in points.
-const SIDE_BAR_WIDTH: f32 = 210.0;
+const SIDE_BAR_WIDTH: f32 = 184.0;
 
 /// The sections of the side bar: the place of their first page in [`App::pages`], and their title.
 const SECTIONS: [(usize, &str); 5] = [(2, "Pokémon"), (9, "Battle"), (14, "World"), (20, "Look and sound"), (24, "Tools")];

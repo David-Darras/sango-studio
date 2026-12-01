@@ -153,6 +153,9 @@ impl AbilityTexts {
             self.errors.clear();
         }
         egui::Grid::new("ability_texts").num_columns(2).spacing(egui::vec2(8.0, 6.0)).show(ui, |ui| {
+            ui.label(widget::hint("Language")).on_hover_text("The language of the texts that the page shows and changes.");
+            sango_ui::language::menu(ui, "ability_text_language", &mut self.language, None);
+            ui.end_row();
             for field in &FIELDS {
                 // The name of the field is blue when the text is not as in the game, and ↺ puts back the text of the game.
                 let language = self.language;

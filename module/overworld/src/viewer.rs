@@ -1560,7 +1560,7 @@ impl Viewer {
         self.newmap_cell.1 = self.newmap_cell.1.min(matrix.height.saturating_sub(1));
         let zone_of = |c: usize, r: usize| matrix.zones.get((r * 4) * matrix.width * 4 + c * 4).copied().unwrap_or(0xFFFF);
         let open = self.ev.at().map(|a| (a.column, a.row));
-        ui.label(egui::RichText::new("The grid of the world: the number is the block, the colour is the map. Click a cell.").weak());
+        sango_ui::widget::help(ui, "The grid of the world: the number is the block, the colour is the map. Click a cell.");
         // The grid.
         let mut clicked: Option<(usize, usize)> = None;
         egui::Grid::new("world_grid").spacing([2.0, 2.0]).show(ui, |ui| {

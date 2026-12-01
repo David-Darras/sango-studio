@@ -18,9 +18,15 @@ use sango_species_base::battle_icons;
 use sango_ui::theme::color;
 use sango_ui::{egui, widget, Module, Session};
 use std::path::PathBuf;
+use sango_species::SpeciesTable;
 
-/// The width of one column of groups, in points.
-const COLUMN_WIDTH: f32 = 470.0;
+/// The narrowest and the widest column of cards, in points.
+const COLUMN_MIN: f32 = 300.0;
+const COLUMN_MAX: f32 = 430.0;
+/// The room between two cards.
+const GAP: f32 = 8.0;
+/// The room of the names of the settings in a column, with the room around the card.
+const NAMES_WIDTH: f32 = 142.0;
 
 /// The moves of the romfs, to show examples in the notes.
 struct Index {
@@ -38,6 +44,9 @@ impl Index {
         (shown, same.len().saturating_sub(4))
     }
 }
+
+/// The room of the card of the Pokémon that learn the move.
+const LEARNERS_WIDTH: f32 = SpeciesTable::ICONS_WIDTH + 30.0;
 
 pub struct Move {
     /// The dump that the archive comes from.
@@ -69,6 +78,16 @@ pub struct Move {
     store: custom::Store,
     /// The language of the texts of a new move.
     custom_language: usize,
+    /// Who learns each move, and the dump, the SD card and the number of changes of the files that it was read with.
+    learners: Result<std::collections::BTreeMap<u16, sango_species::Learners>, String>,
+    learners_of: Option<(Option<PathBuf>, Option<PathBuf>, u64)>,
+    /// The icons of the Pokémon that learn the move.
+    species_table: SpeciesTable,
+    /// The width of a column of cards, from the room of the window.
+    column: f32,
+    /// How much higher than its room the page was at the last draw, in points: 0 when all of it shows.
+    #[cfg(test)]
+    overflow: f32,
     /// The rules that replace the code of the moves of the game.
     game_rules: sango_rules::game_files::Store,
     /// The reaction of the game as rules, for the open move of the game that has no file yet. It goes in `game_rules` at the
@@ -98,6 +117,12 @@ impl Default for Move {
             tools: tools::Tools::default(),
             store: custom::Store::default(),
             custom_language: sango_ui::language::preferred(),
+            learners: Ok(Default::default()),
+            learners_of: None,
+            species_table: Default::default(),
+            column: COLUMN_MIN,
+            #[cfg(test)]
+            overflow: 0.0,
             game_rules: sango_rules::game_files::Store::new(&sango_rules::game_files::MOVES),
             draft: None,
             history: Default::default(),
@@ -300,6 +325,8 @@ impl Move {
         let mut delete = false;
         widget::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
+                ui.heading("Move");
+                ui.add_space(6.0);
                 let rows = self.menu_rows(session);
                 let mut chosen = self.id;
                 picker::move_menu(ui, "move_menu", &mut chosen, 280.0, &rows);
@@ -325,6 +352,7 @@ impl Move {
                             import: "Reads the CSV files of all the moves.",
                             reset: "Reset one move or all the moves, for the parts that you choose.",
                         },
+                        all: false,
                     },
                 );
                 (add, delete, export, import, reset_more, save) = (clicks.new, clicks.delete, clicks.export, clicks.import, clicks.reset, clicks.save);
@@ -450,12 +478,16 @@ impl Move {
 
     /// A line with a bar and the number: for a value that has a usual range. The number can go beyond the bar.
     fn bar_line(&self, ui: &mut egui::Ui, data: &mut MoveData, key: &str, bar_min: i32, bar_max: i32, meaning: &dyn Fn(i32) -> &'static str) {
+        let width = (self.column - NAMES_WIDTH - 70.0).max(70.0);
         self.line(ui, data, key, |ui, value, def| {
-            widget::value_bar(ui, value, bar_min, bar_max);
+            widget::value_bar_sized(ui, value, bar_min, bar_max, width);
             widget::spin(ui, value, def.min() as f64, def.max() as f64);
+            // A short meaning shows after the number; a long one is a note on a mark.
             let text = meaning(*value);
-            if !text.is_empty() {
+            if text == "%" {
                 ui.label(widget::hint(text));
+            } else if !text.is_empty() {
+                widget::help(ui, text);
             }
         });
     }
@@ -468,7 +500,7 @@ impl Move {
                 let (shown, more) = index.examples(def, *value, self.id);
                 if !shown.is_empty() {
                     let more = if more > 0 { format!(" +{more}") } else { String::new() };
-                    ui.label(widget::hint(&format!("{}{more}", shown.iter().take(2).copied().collect::<Vec<_>>().join(", "))));
+                    widget::help(ui, &format!("Same value: {}{more}.", shown.join(", ")));
                 }
             }
         });
@@ -480,7 +512,7 @@ impl Move {
             let Kind::Named(list) = def.kind else { return };
             let text = list.iter().find(|(v, _)| v == value).map_or(format!("Value {value}"), |(_, name)| name.to_string());
             let place = list.iter().position(|(v, _)| v == value);
-            let combo = egui::ComboBox::from_id_salt(def.key).selected_text(text).width(250.0).height(360.0).show_ui(ui, |ui| {
+            let combo = egui::ComboBox::from_id_salt(def.key).selected_text(text).width(self.column - NAMES_WIDTH - 12.0).height(360.0).show_ui(ui, |ui| {
                 for (number, name) in list.iter() {
                     let row = ui.selectable_label(*value == *number, *name);
                     widget::scroll_to_chosen(ui, &row, *value == *number);
@@ -504,7 +536,7 @@ impl Move {
         self.line(ui, data, key, |ui, value, def| {
             let Kind::Choice(list) = def.kind else { return };
             let text = list.get(*value as usize).map_or(format!("Value {value}"), |s| s.to_string());
-            let combo = egui::ComboBox::from_id_salt(def.key).selected_text(text).width(220.0).show_ui(ui, |ui| {
+            let combo = egui::ComboBox::from_id_salt(def.key).selected_text(text).width(self.column - NAMES_WIDTH - 12.0).show_ui(ui, |ui| {
                 for (place, name) in list.iter().enumerate() {
                     let row = ui.selectable_label(*value == place as i32, *name);
                     widget::scroll_to_chosen(ui, &row, *value == place as i32);
@@ -537,25 +569,23 @@ impl Move {
 
     /// A card of a group: the title, what `add` draws, and the word "unused" for the fields of the group that no code reads.
     fn card(&self, ui: &mut egui::Ui, group: Group, add: impl FnOnce(&mut egui::Ui)) {
+        let unused: Vec<&str> = UNUSED.iter().filter(|u| u.show == Some(group)).map(|u| u.label).collect();
         widget::card(ui, |ui| {
-            ui.set_min_width(COLUMN_WIDTH - 36.0);
-            ui.label(widget::title(group.title()));
-            ui.add_space(4.0);
+            ui.set_width(self.column - 22.0);
+            ui.horizontal(|ui| {
+                ui.label(widget::title(group.title()));
+                if !unused.is_empty() {
+                    widget::help(ui, &format!("No code of the game reads: {}.", unused.join(", ")));
+                }
+            });
             add(ui);
-            for unused in UNUSED.iter().filter(|u| u.show == Some(group)) {
-                ui.horizontal(|ui| {
-                    ui.label(widget::hint(unused.label));
-                    ui.label(widget::hint("unused"));
-                });
-            }
         });
-        ui.add_space(10.0);
     }
 
     /// The group "Basics".
     fn basics_group(&self, ui: &mut egui::Ui, data: &mut MoveData) {
         self.card(ui, Group::Basics, |ui| {
-            egui::Grid::new("move_basics").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+            egui::Grid::new("move_basics").num_columns(2).spacing([8.0, 3.0]).show(ui, |ui| {
                 self.line(ui, data, "type", |ui, value, _| {
                     let mut kind = (*value).clamp(0, 31) as u8;
                     sango_species_base::type_menu(ui, "move_type", &mut kind, None);
@@ -602,7 +632,7 @@ impl Move {
     /// The group "Damage and recovery".
     fn damage_group(&self, ui: &mut egui::Ui, data: &mut MoveData) {
         self.card(ui, Group::Damage, |ui| {
-            egui::Grid::new("move_damage").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+            egui::Grid::new("move_damage").num_columns(2).spacing([8.0, 3.0]).show(ui, |ui| {
                 self.bar_line(ui, data, "max_hits", 0, 6, &|v| if v == 0 { "one hit" } else { "" });
                 self.bar_line(ui, data, "crit_stage", 0, 6, &|v| if v >= 6 { "always" } else { "" });
                 self.bar_line(ui, data, "flinch", 0, 100, &|_| "%");
@@ -623,7 +653,7 @@ impl Move {
     /// The group "Status condition".
     fn status_group(&self, ui: &mut egui::Ui, data: &mut MoveData) {
         self.card(ui, Group::Status, |ui| {
-            egui::Grid::new("move_status").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+            egui::Grid::new("move_status").num_columns(2).spacing([8.0, 3.0]).show(ui, |ui| {
                 self.named_line(ui, data, "status");
                 self.bar_line(ui, data, "status_chance", 0, 100, &|_| "%");
                 self.choice_line(ui, data, "status_duration");
@@ -633,23 +663,67 @@ impl Move {
         });
     }
 
-    /// The group "Stat changes": three slots.
+    /// The group "Stat changes": three slots, one on each line.
     fn stats_group(&self, ui: &mut egui::Ui, data: &mut MoveData) {
         self.card(ui, Group::Stats, |ui| {
-            egui::Grid::new("move_stats").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+            let list_width = (self.column - 195.0).max(90.0);
+            egui::Grid::new("move_stats").num_columns(3).spacing([8.0, 3.0]).show(ui, |ui| {
+                for (name, note) in [("Stat", "The stat that the move changes."), ("Stages", "How many stages: below zero, the stat goes down."), ("Chance", "The chance of the change, in percent. 0 means always for a move that only changes stats.")] {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.label(widget::hint(name));
+                        widget::help(ui, note);
+                    });
+                }
+                ui.end_row();
                 for (stat, stages, chance) in [("stat_1", "stat_1_stages", "stat_1_chance"), ("stat_2", "stat_2_stages", "stat_2_chance"), ("stat_3", "stat_3_stages", "stat_3_chance")] {
-                    self.choice_line(ui, data, stat);
-                    self.bar_line(ui, data, stages, -6, 6, &|_| "");
-                    self.bar_line(ui, data, chance, 0, 100, &|_| "%");
+                    self.cell(ui, data, stat, |ui, value, def| {
+                        let Kind::Choice(list) = def.kind else { return };
+                        let text = list.get(*value as usize).map_or(format!("Value {value}"), |s| s.to_string());
+                        let combo = egui::ComboBox::from_id_salt(def.key).selected_text(text).width(list_width).show_ui(ui, |ui| {
+                            for (place, name) in list.iter().enumerate() {
+                                let row = ui.selectable_label(*value == place as i32, *name);
+                                widget::scroll_to_chosen(ui, &row, *value == place as i32);
+                                if row.clicked() {
+                                    *value = place as i32;
+                                }
+                            }
+                        });
+                        focus_combo(ui, &combo.response, value, list.len() as i32 - 1);
+                    });
+                    for key in [stages, chance] {
+                        self.cell(ui, data, key, |ui, value, def| {
+                            widget::spin(ui, value, def.min() as f64, def.max() as f64);
+                        });
+                    }
+                    ui.end_row();
                 }
             });
+        });
+    }
+
+    /// A value of a table, with the mark that puts the value of the game back. The note of the field shows on the value.
+    fn cell(&self, ui: &mut egui::Ui, data: &mut MoveData, key: &str, add: impl FnOnce(&mut egui::Ui, &mut i32, &Def)) {
+        let def = Self::def(key);
+        let game = self.game_value(data, def);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            let mut value = def.get(&data.bytes);
+            let before = value;
+            add(ui, &mut value, def);
+            if value != before {
+                def.set(&mut data.bytes, value);
+            }
+            if let (true, Some(value)) = (widget::reset_mark(ui, game.is_some()), game) {
+                def.set(&mut data.bytes, value);
+            }
         });
     }
 
     /// The group "Target and AI".
     fn target_group(&self, ui: &mut egui::Ui, data: &mut MoveData) {
         self.card(ui, Group::Target, |ui| {
-            egui::Grid::new("move_target").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+            egui::Grid::new("move_target").num_columns(2).spacing([8.0, 3.0]).show(ui, |ui| {
                 self.choice_line(ui, data, "target");
                 self.code_line(ui, data, "ai_script");
             });
@@ -677,15 +751,37 @@ impl Move {
     }
 
     /// The texts of the open move: a new move keeps them in its own file.
-    fn texts_ui(&mut self, ui: &mut egui::Ui, session: &Session) {
+    fn texts_card(&mut self, ui: &mut egui::Ui, session: &Session) {
         let id = self.id;
-        if let Some(entry) = self.store.find_mut(id) {
-            let mut language = self.custom_language;
-            custom::texts_ui(ui, entry, &mut language);
-            self.custom_language = language;
-        } else {
-            self.texts.compact_ui(ui, session.sd.as_ref(), id);
-        }
+        let width = self.column - 54.0;
+        widget::card(ui, |ui| {
+            ui.set_width(self.column - 22.0);
+            ui.horizontal(|ui| {
+                ui.label("Language").on_hover_text("The language of the texts that the page shows and changes.");
+                if self.store.find(id).is_some() {
+                    sango_ui::language::menu(ui, "move_new_language", &mut self.custom_language, None);
+                } else {
+                    sango_ui::language::menu(ui, "move_text_language", &mut self.texts.language, None);
+                }
+            });
+            if let Some(entry) = self.store.find_mut(id) {
+                let mut language = self.custom_language;
+                custom::texts_ui(ui, entry, &mut language, width);
+                self.custom_language = language;
+            } else {
+                self.texts.compact_ui(ui, session.sd.as_ref(), id, width);
+            }
+        });
+    }
+
+    /// What the move does besides its data, in a card of `width` points under the others: it can grow with its rules and
+    /// pushes nothing down. Rules wider than the card scroll sideways.
+    fn reactions_card(&mut self, ui: &mut egui::Ui, session: &Session, width: f32) {
+        widget::card(ui, |ui| {
+            ui.set_width(width - 22.0);
+            ui.label(widget::title("Reactions"));
+            egui::ScrollArea::horizontal().id_salt("move_reactions").show(ui, |ui| self.reactions_ui(ui, session));
+        });
     }
 
     /// The reactions of the open move: a new move keeps them in its own file.
@@ -696,45 +792,65 @@ impl Move {
         }
     }
 
-    /// The page: the card of the texts, the card of the reactions, then the groups of the data in one or two columns.
+    /// The page: columns of small cards, as many as the window has room for, and the Pokémon that learn the move in a column of
+    /// their own. All of it shows at once in a window of a usual size.
     fn page_view(&mut self, ui: &mut egui::Ui, session: &Session) {
         let Some(mut data) = self.data.take() else { return };
-        let id = self.id;
-        if self.store.find(id).is_some() {
-            sango_ui::language::bar(ui, "move_new_language", &mut self.custom_language);
-        } else {
-            sango_ui::language::bar(ui, "move_text_language", &mut self.texts.language);
-        }
-        egui::ScrollArea::vertical().id_salt("move_page").auto_shrink([false, false]).show(ui, |ui| {
-            let columns = (((ui.available_width() + 10.0) / (COLUMN_WIDTH + 10.0)).floor() as usize).clamp(1, 2);
-            let width = COLUMN_WIDTH * columns as f32 + 10.0 * (columns - 1) as f32;
-            ui.vertical(|ui| {
-                ui.set_width(width);
-                widget::card(ui, |ui| {
-                    ui.set_min_width(width - 36.0);
-                    self.texts_ui(ui, session);
-                });
-                ui.add_space(10.0);
-                widget::card(ui, |ui| {
-                    ui.set_min_width(width - 36.0);
-                    self.reactions_ui(ui, session);
-                });
-            });
-            ui.add_space(10.0);
-            let layout: Vec<Vec<Group>> = if columns == 2 { vec![vec![Group::Basics, Group::Damage, Group::Target], vec![Group::Status, Group::Stats, Group::Properties]] } else { vec![Group::ALL.to_vec()] };
+        let height = ui.available_height();
+        let _shown = egui::ScrollArea::vertical().id_salt("move_page").auto_shrink([false, false]).show(ui, |ui| {
+            let all = ui.available_width();
+            let side = LEARNERS_WIDTH + GAP;
+            let room_for = |count: usize| count as f32 * COLUMN_MIN + (count - 1) as f32 * GAP;
+            let (columns, beside) = if all >= room_for(3) + side {
+                (3, true)
+            } else if all >= room_for(2) + side {
+                (2, true)
+            } else if all >= room_for(2) {
+                (2, false)
+            } else {
+                (1, false)
+            };
+            let room = if beside { all - side } else { all };
+            self.column = ((room - (columns - 1) as f32 * GAP) / columns as f32).floor().clamp(COLUMN_MIN, COLUMN_MAX);
+            let layout: &[&[Block]] = match columns {
+                3 => &[&[Block::Texts, Block::Data(Group::Basics)], &[Block::Data(Group::Damage), Block::Data(Group::Status), Block::Data(Group::Target)], &[Block::Data(Group::Stats), Block::Data(Group::Properties)]],
+                2 => &[&[Block::Texts, Block::Data(Group::Basics), Block::Data(Group::Damage)], &[Block::Data(Group::Status), Block::Data(Group::Target), Block::Data(Group::Stats), Block::Data(Group::Properties)]],
+                _ => &[&[Block::Texts, Block::Data(Group::Basics), Block::Data(Group::Damage), Block::Data(Group::Status), Block::Data(Group::Target), Block::Data(Group::Stats), Block::Data(Group::Properties)]],
+            };
+            let width = columns as f32 * self.column + (columns - 1) as f32 * GAP;
             ui.horizontal_top(|ui| {
-                for column in layout {
-                    ui.vertical(|ui| {
-                        ui.set_width(COLUMN_WIDTH);
-                        for group in column {
-                            self.group(ui, &mut data, group);
+                ui.spacing_mut().item_spacing.x = GAP;
+                // The settings in their columns, and the reactions under them.
+                ui.vertical(|ui| {
+                    ui.set_width(width);
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = GAP;
+                        for column in layout {
+                            ui.vertical(|ui| {
+                                ui.set_width(self.column);
+                                for &block in *column {
+                                    match block {
+                                        Block::Texts => self.texts_card(ui, session),
+                                        Block::Data(group) => self.group(ui, &mut data, group),
+                                    }
+                                }
+                            });
                         }
                     });
-                    ui.add_space(10.0);
+                    self.reactions_card(ui, session, width);
+                });
+                if beside {
+                    ui.vertical(|ui| self.learners_card(ui, session, height));
                 }
             });
-            ui.add_space(10.0);
+            if !beside {
+                self.learners_card(ui, session, 420.0);
+            }
         });
+        #[cfg(test)]
+        {
+            self.overflow = (_shown.content_size.y - _shown.inner_rect.height()).max(0.0);
+        }
         // A reset or an import reads the files again: the data of this frame is then forgotten.
         if self.loaded.is_some() {
             // Ctrl+Z and Ctrl+Y on the data of the open move.
@@ -742,6 +858,76 @@ impl Move {
             self.data = Some(data);
         }
     }
+
+    /// The card of the Pokémon that learn the open move, for each way to learn it, in `height` points.
+    fn learners_card(&mut self, ui: &mut egui::Ui, session: &Session, height: f32) {
+        // The files are read again after a change: a learnset of the Species page counts at once.
+        let key = (session.dump.as_ref().map(|dump| dump.root().to_path_buf()), session.sd.as_ref().map(|sd| sd.root().to_path_buf()), sango_core::change_count());
+        if self.learners_of.as_ref() != Some(&key) {
+            self.learners_of = Some(key);
+            self.learners = sango_species::move_learners(session);
+            self.species_table.load(session);
+        }
+        widget::card(ui, |ui| {
+            ui.set_width(LEARNERS_WIDTH - 22.0);
+            let found = match &self.learners {
+                Ok(all) => all.get(&(self.id as u16)).cloned().unwrap_or_default(),
+                Err(message) => {
+                    ui.label(widget::title("Pokémon that learn this move"));
+                    ui.label(egui::RichText::new(message).color(color::ROSE));
+                    return;
+                }
+            };
+            let mut everyone: Vec<(usize, usize)> = found.iter().flatten().copied().collect();
+            everyone.sort_unstable();
+            everyone.dedup();
+            ui.horizontal(|ui| {
+                ui.label(widget::title(&format!("Pokémon that learn this move ({})", everyone.len())));
+                widget::help(ui, "A click on a Pokémon opens it in the Species page, where its moves are chosen. The data of the SD card counts.");
+            });
+            if everyone.is_empty() {
+                ui.label(widget::hint("No Pokémon learns it."));
+            }
+            // The lines of icons that fit: a short list takes its lines, the long ones share the rest.
+            let needed: Vec<usize> = found.iter().map(|list| list.len().div_ceil(SpeciesTable::ICONS_PER_ROW)).collect();
+            let ways = needed.iter().filter(|&&rows| rows > 0).count();
+            let room = height - 70.0 - ways as f32 * 24.0;
+            let rows = shared_rows(&needed, (room / SpeciesTable::ICON_ROW_HEIGHT).max(0.0) as usize);
+            for (way, title) in sango_species::LEARNING_WAYS.iter().enumerate() {
+                let list = &found[way];
+                if list.is_empty() {
+                    continue;
+                }
+                ui.label(egui::RichText::new(format!("{title} ({})", list.len())).strong());
+                let clicked = ui.push_id(way, |ui| self.species_table.icons(ui, "move_learners", list, rows[way] as f32 * SpeciesTable::ICON_ROW_HEIGHT)).inner;
+                if let Some((species, form)) = clicked {
+                    sango_species_base::open_species_form(ui.ctx(), species, form);
+                }
+            }
+        });
+    }
+}
+
+/// One card of the page.
+#[derive(Clone, Copy)]
+enum Block {
+    Texts,
+    Data(Group),
+}
+
+/// Shares `room` lines between lists that need some lines each: from the shortest list on, each one takes what it needs, or an
+/// equal part of what is left. A list always has two lines when it needs them.
+fn shared_rows(needed: &[usize], room: usize) -> Vec<usize> {
+    let mut given = vec![0; needed.len()];
+    let mut order: Vec<usize> = (0..needed.len()).filter(|&at| needed[at] > 0).collect();
+    order.sort_by_key(|&at| needed[at]);
+    let mut left = room;
+    for (done, &at) in order.iter().enumerate() {
+        let part = left / (order.len() - done);
+        given[at] = needed[at].min(part.max(2));
+        left = left.saturating_sub(given[at]);
+    }
+    given
 }
 
 /// Lets the page focus a menu: a click or the arrows of the page make it active, then Up and Down change the choice.
@@ -797,10 +983,9 @@ impl Module for Move {
     fn ui(&mut self, ui: &mut egui::Ui, session: &mut Session) {
         widget::set_page_focus(ui.ctx(), session.focus_page);
         widget::update_navigation(ui);
-        ui.add_space(8.0);
-        ui.heading("Move");
-        ui.add_space(8.0);
+        ui.add_space(2.0);
         let (None, Some(dump)) = (session.missing(), session.dump.clone()) else {
+            ui.heading("Move");
             if let Some(message) = session.missing() {
                 widget::missing_card(ui, message);
             }
@@ -839,7 +1024,7 @@ impl Module for Move {
         }
         self.reset_window(ui.ctx(), session);
         self.csv_windows(ui.ctx(), session);
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         if self.data.is_none() && self.loaded.is_some() {
             return;
         }
@@ -940,6 +1125,34 @@ mod game_rules_test {
     }
 
     /// The reaction of the game shows as rules and changes nothing; the first change puts the rules in the list to save.
+    /// With the dump of the game: in a window of a usual size (a screen of 1536 x 864 points less the side bar), all the page
+    /// shows at once, also for a move that many Pokémon learn or that has rules.
+    #[test]
+    fn the_page_fits_in_the_window() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let session = Session { dump: Some(sango_core::Dump::open(&root).unwrap()), sd: None, save_file: None, focus_page: true };
+        let mut page = Move::default();
+        let ctx = egui::Context::default();
+        sango_ui::theme::apply(&ctx);
+        // Pound, Toxic (nearly all the Pokémon learn it), Protect, Swords Dance.
+        for id in [1, 92, 182, 14] {
+            page.id = id;
+            for _ in 0..4 {
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1300.0, 780.0))), ..Default::default() };
+                let _ = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| page.ui(ui, &mut Session { dump: session.dump.clone(), sd: None, save_file: None, focus_page: true }));
+                });
+            }
+            assert!(page.overflow < 1.0, "the move {id} is {} points higher than the window", page.overflow);
+        }
+    }
+
+    #[test]
+    fn the_lines_of_icons_are_shared() {
+        assert_eq!(shared_rows(&[7, 0, 60, 1], 14), [6, 0, 7, 1]);
+        assert_eq!(shared_rows(&[50, 50], 1), [2, 2]);
+    }
+
     #[test]
     fn a_game_move_reaction_goes_to_the_store_at_the_first_change() {
         let session = Session::default();

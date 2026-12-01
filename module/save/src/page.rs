@@ -15,14 +15,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-pub const TABS: [&str; 5] = ["Party", "Boxes", "Bag", "Trainer", "Map"];
+pub const TABS: [&str; 5] = ["Party", "Boxes", "Bag", "Map", "Trainer"];
 /// The blocks that each tab changes, to mark the tabs that have changes.
 const TAB_BLOCKS: [&[usize]; 5] = [
     &[format::PARTY],
     &[format::BOXES, format::BOX_NAMES],
     &[format::ITEMS],
-    &[format::TRAINER, format::MISC, format::PLAY_TIME, format::OPTIONS],
     &[format::POSITION],
+    &[format::TRAINER, format::MISC, format::PLAY_TIME, format::OPTIONS],
 ];
 
 /// The changed blocks of the save: what the undo and the redo keep.
@@ -250,7 +250,6 @@ impl SavePage {
         let (mut open, mut close, mut chosen) = (true, false, None);
         egui::Window::new("Put back a copy of the save").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).open(&mut open).show(ctx, |ui| {
             ui.set_max_width(460.0);
-            ui.label(widget::hint("The file as it was before a Save. Choose one, then Save."));
             ui.add_space(4.0);
             egui::ScrollArea::vertical().id_salt("save_copies").max_height(320.0).show(ui, |ui| {
                 for path in format::copies(&sango_core::setting::save_copies_folder()).iter().rev() {
@@ -295,6 +294,7 @@ impl SavePage {
                         import: "Shows another save: Save then writes it",
                         reset: "Puts back a copy of the save from before a Save",
                     },
+                    all: false,
                 },
             );
             self.history.buttons(ui, ready);
@@ -350,8 +350,8 @@ impl SavePage {
             0 => self.party_tab(ui, &loaded, &mut work),
             1 => self.boxes_tab(ui, &loaded, &mut work),
             2 => self.bag_tab(ui, &mut work),
-            3 => self.trainer_tab(ui, &loaded, &mut work),
-            _ => self.map_tab(ui, &loaded, &mut work),
+            3 => self.map_tab(ui, &loaded, &mut work),
+            _ => self.trainer_tab(ui, &loaded, &mut work),
         });
         let mut changes = overrides(&loaded, &work);
         if self.history.track(ui, self.reads, &mut changes) {

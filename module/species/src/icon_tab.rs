@@ -10,6 +10,7 @@
 use crate::icon_files::{FEMALE, FORMS};
 use crate::icons::{ICON_ARCHIVE, ICON_FILES};
 use sango_core::{lz, Clim, Dump, Garc, SdCard};
+use sango_ui::task::{Outcome, Progress};
 use sango_ui::theme::color;
 use sango_ui::{egui, widget, Session};
 use std::collections::{HashMap, HashSet};
@@ -72,6 +73,59 @@ fn new_species(species: usize) -> Option<(String, usize)> {
     }
     let record = crate::extras::pack_species(species)?;
     Some((record.name, usize::from(sango_pack::library::FIRST_PACK_ICON) + species - usize::from(sango_pack::table::FIRST_SPECIES)))
+}
+
+/// The icon of a species, a form and a sex: the file that a change goes to, the file that the game shows when this one has no icon
+/// of its own, and the owner of the icon when it goes in the pack of the user. None when the table has no icon for the species.
+fn target(species: usize, form: usize, female: bool) -> Option<(usize, usize, Option<Owner>)> {
+    let own = new_species(species);
+    let added = added_form(species, form);
+    let species_file = own.as_ref().map(|(_, file)| *file).or_else(|| icon_file(species, if added { 0 } else { form }, female))?;
+    let file = if added { ADDED + species * 1000 + form } else { species_file };
+    let owner = match (added, own) {
+        (true, own) => {
+            let reference = own.map_or_else(|| sango_pack::Ref::Game(species as u16), |(name, _)| sango_pack::Ref::key(&name));
+            Some(Owner::Form(reference, form as u16))
+        }
+        (false, own) => own.map(|(name, _)| Owner::Species(name)),
+    };
+    Some((file, species_file, owner))
+}
+
+/// Every icon, each file once: the first species, form and sex that use it.
+fn all_icons() -> Vec<(usize, usize, bool)> {
+    let mut seen = HashSet::new();
+    let mut list = Vec::new();
+    for species in sango_species_base::extras::species_ids() {
+        let forms = FORMS.iter().find(|(number, _)| *number as usize == species).map_or(1, |(_, files)| files.len());
+        let added = crate::extras::pack_forms(species).into_iter().map(|f| usize::from(f.form)).filter(|&form| added_form(species, form));
+        for form in (0..forms).chain(added) {
+            for female in [false, true] {
+                if let Some((file, _, _)) = target(species, form, female) {
+                    if seen.insert(file) {
+                        list.push((species, form, female));
+                    }
+                }
+            }
+        }
+    }
+    list
+}
+
+/// The name of the picture of an icon in a folder: `icon_0025_0.png`, and `icon_0025_0_f.png` for the females.
+fn picture_name(species: usize, form: usize, female: bool) -> String {
+    format!("icon_{species:04}_{form}{}.png", if female { "_f" } else { "" })
+}
+
+/// The species, the form and the sex of the name of a picture of an export.
+fn named(path: &std::path::Path) -> Option<(usize, usize, bool)> {
+    if !path.extension()?.to_str()?.eq_ignore_ascii_case("png") {
+        return None;
+    }
+    let rest = path.file_stem()?.to_str()?.strip_prefix("icon_")?;
+    let (rest, female) = rest.strip_suffix("_f").map_or((rest, false), |rest| (rest, true));
+    let (species, form) = rest.split_once('_')?;
+    Some((species.parse().ok()?, form.parse().ok()?, female))
 }
 
 /// The state of the icon card.
@@ -205,6 +259,77 @@ impl IconTab {
         Ok(())
     }
 
+    /// Writes every icon as a PNG file in a folder of the computer.
+    pub fn export_all(dump: &Dump, sd: Option<&SdCard>, folder: &std::path::Path, progress: &Progress) -> Outcome {
+        let mut icons = IconTab::default();
+        icons.open(dump);
+        let list = all_icons();
+        progress.set_total(list.len());
+        let mut written = 0;
+        for (species, form, female) in list {
+            let Some((file, _, _)) = target(species, form, female) else { continue };
+            // A form that a pack adds and that has no icon of its own shows the one of its species: it has no file.
+            let bytes = if added_form(species, form) {
+                sango_species_base::mapped_icon(species, form).and_then(|shown| sd.and_then(|sd| sd.read(&sd_path(shown))))
+            } else {
+                icons.current(sd, file)
+            };
+            if let Some(rgba) = bytes.as_deref().and_then(|bytes| decode(bytes).ok()) {
+                let path = folder.join(picture_name(species, form, female));
+                image::save_buffer(&path, &rgba, WIDTH as u32, HEIGHT as u32, image::ColorType::Rgba8).map_err(|e| format!("{}: {e}", path.display()))?;
+                written += 1;
+            }
+            if !progress.step() {
+                break;
+            }
+        }
+        Ok(format!("{written} icons written."))
+    }
+
+    /// Gives their new icon to the species that the pictures of a folder name, and writes the icons on the SD card. A picture that
+    /// looks like the icon of now changes nothing: an export can come back as it is.
+    pub fn import_all(dump: &Dump, sd: &SdCard, folder: &std::path::Path, progress: &Progress) -> Outcome {
+        let mut icons = IconTab::default();
+        icons.open(dump);
+        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?.flatten().map(|entry| entry.path()).filter(|path| named(path).is_some()).collect();
+        files.sort();
+        progress.set_total(files.len());
+        let (mut changed, mut problems) = (0, Vec::new());
+        for path in &files {
+            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let done = (|| -> Result<bool, String> {
+                let (species, form, female) = named(path).ok_or("a wrong name")?;
+                let (file, species_file, owner) = target(species, form, female).filter(|_| sango_species_base::extras::is_species(species)).ok_or("there is no such species")?;
+                let now = if added_form(species, form) {
+                    let shown = sango_species_base::mapped_icon(species, form).unwrap_or(species_file);
+                    sd.read(&sd_path(shown)).or_else(|| icons.romfs(shown))
+                } else {
+                    icons.current(Some(sd), file)
+                };
+                // The same picture as the one of now: nothing changes.
+                let picture = image::open(path).map_err(|error| error.to_string())?.to_rgba8();
+                if now.and_then(|now| decode(&now).ok()).is_some_and(|now| now == *picture.as_raw()) {
+                    return Ok(false);
+                }
+                icons.import(path, file, owner.as_ref())?;
+                Ok(true)
+            })();
+            match done {
+                Ok(true) => changed += 1,
+                Ok(false) => {}
+                Err(message) => problems.push(format!("{name}: {message}")),
+            }
+            if !progress.step() {
+                break;
+            }
+        }
+        icons.save(sd)?;
+        match problems.first() {
+            None => Ok(format!("{changed} icons changed.")),
+            Some(first) => Err(format!("{changed} icons changed. {} picture(s) were not taken, the first one: {first}", problems.len())),
+        }
+    }
+
     /// Draws the tab.
     pub fn ui(&mut self, ui: &mut egui::Ui, session: &Session, species: usize, form: usize) {
         self.retired.tick(ui.ctx());
@@ -212,19 +337,10 @@ impl IconTab {
         if !has_female_icon(species) {
             self.female = false;
         }
-        let own = new_species(species);
         let added = added_form(species, form);
-        let Some(species_file) = own.as_ref().map(|(_, file)| *file).or_else(|| icon_file(species, if added { 0 } else { form }, self.female)) else {
+        let Some((file, species_file, owner)) = target(species, form, self.female) else {
             ui.label(widget::hint("This species has no icon in the table."));
             return;
-        };
-        let file = if added { ADDED + species * 1000 + form } else { species_file };
-        let owner = match (added, own) {
-            (true, own) => {
-                let reference = own.map_or_else(|| sango_pack::Ref::Game(species as u16), |(name, _)| sango_pack::Ref::key(&name));
-                Some(Owner::Form(reference, form as u16))
-            }
-            (false, own) => own.map(|(name, _)| Owner::Species(name)),
         };
         let bytes = if added {
             // The icon of the form, else the one of the species, which the form shows until it has its own.
@@ -315,7 +431,7 @@ impl IconTab {
                 if self.texture.is_none() {
                     ui.label(widget::hint("No icon yet: the game shows the icon of an unknown Pokémon."));
                 }
-                ui.label(widget::hint(&format!("A PNG image of {WIDTH} × {HEIGHT} pixels. One icon for the species and its forms.")));
+                ui.label(widget::hint(&format!("PNG, {WIDTH} × {HEIGHT} pixels")));
             }
             if let Some((ok, message)) = &self.status {
                 ui.add_space(6.0);

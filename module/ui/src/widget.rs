@@ -6,15 +6,81 @@ pub fn card<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R)
     egui::Frame::none()
         .fill(color::WHITE)
         .stroke(Stroke::new(1.0_f32, color::BORDER))
-        .rounding(Rounding::same(14.0))
-        .inner_margin(egui::Margin::same(18.0))
+        .rounding(Rounding::same(10.0))
+        .inner_margin(egui::Margin::symmetric(10.0, 7.0))
         .show(ui, add_contents)
         .inner
 }
 
+/// The room between two cards of [`card_columns`].
+const CARD_GAP: f32 = 8.0;
+
+/// Cards in as many columns as the room gives, each column between `min` and `max` points wide: a narrow window has less
+/// columns and nothing is cut. `add` draws the card number `n` (from 0) in the width of the column (`ui.available_width()`).
+///
+/// A card goes to the column that is the lowest when the cards before it are placed. The places are chosen again only when the
+/// number of columns changes: a card does not jump while the user changes it.
+pub fn card_columns(ui: &mut egui::Ui, id_salt: &str, min: f32, max: f32, count: usize, mut add: impl FnMut(&mut egui::Ui, usize)) {
+    if count == 0 {
+        return;
+    }
+    let id = ui.make_persistent_id(("card_columns", id_salt));
+    let room = ui.available_width();
+    let columns = (((room + CARD_GAP) / (min + CARD_GAP)).floor() as usize).clamp(1, count);
+    let width = ((room - (columns - 1) as f32 * CARD_GAP) / columns as f32).floor().min(max);
+    let heights: Vec<f32> = ui.data(|d| d.get_temp(id.with("heights"))).unwrap_or_default();
+    let kept: Option<(usize, Vec<usize>)> = ui.data(|d| d.get_temp(id.with("places")));
+    let places = match kept {
+        Some((of, places)) if of == columns && places.len() == count => places,
+        _ if heights.len() == count => {
+            let mut totals = vec![0.0f32; columns];
+            let places: Vec<usize> = heights
+                .iter()
+                .map(|height| {
+                    let lowest = (0..columns).fold(0, |best, at| if totals[at] + 0.5 < totals[best] { at } else { best });
+                    totals[lowest] += height + CARD_GAP;
+                    lowest
+                })
+                .collect();
+            ui.data_mut(|d| d.insert_temp(id.with("places"), (columns, places.clone())));
+            places
+        }
+        // The first frame: the heights are not known.
+        _ => {
+            ui.ctx().request_repaint();
+            (0..count).map(|number| number % columns).collect()
+        }
+    };
+    let mut measured = vec![0.0; count];
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = CARD_GAP;
+        for column in 0..columns {
+            ui.vertical(|ui| {
+                ui.set_width(width);
+                for number in (0..count).filter(|&number| places[number] == column) {
+                    let drawn = ui.vertical(|ui| {
+                        ui.set_width(width);
+                        add(ui, number);
+                    });
+                    measured[number] = drawn.response.rect.height();
+                    ui.add_space(CARD_GAP - ui.spacing().item_spacing.y);
+                }
+            });
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(id.with("heights"), measured));
+}
+
+/// In a row that wraps: goes to the next line when less than `width` points are left, so that what comes next stays together.
+pub fn keep_together(ui: &mut egui::Ui, width: f32) {
+    if ui.layout().main_wrap() && ui.available_size_before_wrap().x < width && ui.max_rect().width() >= width {
+        ui.end_row();
+    }
+}
+
 /// The title of a section.
 pub fn title(text: &str) -> egui::RichText {
-    egui::RichText::new(text).strong().size(17.0)
+    egui::RichText::new(text).strong().size(14.5)
 }
 
 /// A grey line of explanation.
@@ -62,7 +128,7 @@ fn confirm_response(ui: &mut egui::Ui, text: &str, confirm_text: &str) -> (egui:
 /// A button of the side bar: filled with the main colour when it is the current page. The icon is in
 /// a column of its own, so that the labels of all the buttons start at the same place.
 pub fn side_button(ui: &mut egui::Ui, icon: &str, label: &str, selected: bool) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 38.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
     let fill = if selected {
         color::ACCENT
     } else if response.hovered() {
@@ -613,66 +679,6 @@ pub fn stepped(value: f64, delta: f64, min: f64, max: f64) -> f64 {
     (value + delta).clamp(min, max)
 }
 
-/// One of the two small arrow buttons of a spin box. Returns how many steps to do now:
-/// one at the click, then more while the button stays pressed.
-fn arrow_button(ui: &mut egui::Ui, up: bool) -> u32 {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(22.0, 14.0), egui::Sense::click_and_drag());
-    let id = response.id.with("hold");
-    let pointer_down = response.is_pointer_button_down_on() || response.dragged();
-    let mut steps: u32 = 0;
-
-    if pointer_down {
-        let now = ui.input(|i| i.time);
-        let state: Option<(f64, f64)> = ui.data_mut(|d| d.get_temp(id));
-
-        match state {
-            None => {
-                // First frame of press: fire 1 step immediately and record start time
-                ui.data_mut(|d| d.insert_temp(id, (now, now)));
-                steps = 1;
-            }
-            Some((start, last)) => {
-                let hold_duration = now - start;
-                let interval = if hold_duration > 2.5 {
-                    0.02
-                } else if hold_duration > 1.2 {
-                    0.035
-                } else {
-                    0.06
-                };
-
-                if hold_duration > 0.35 && now - last >= interval {
-                    ui.data_mut(|d| d.insert_temp(id, (start, now)));
-                    steps = 1;
-                }
-            }
-        }
-        ui.ctx().request_repaint();
-    } else {
-        ui.data_mut(|d| d.remove::<(f64, f64)>(id));
-    }
-
-    let is_active = pointer_down;
-    let fill = if is_active {
-        color::ACCENT
-    } else if response.hovered() {
-        color::ACCENT_SOFT
-    } else {
-        color::SURFACE_STRONG
-    };
-    ui.painter().rect_filled(rect, Rounding::same(4.0), fill);
-    let ink = if is_active { color::WHITE } else { color::TEXT };
-    let c = rect.center();
-    let (w, h) = (4.5, 2.5);
-    let points = if up {
-        vec![egui::pos2(c.x - w, c.y + h), egui::pos2(c.x + w, c.y + h), egui::pos2(c.x, c.y - h)]
-    } else {
-        vec![egui::pos2(c.x - w, c.y - h), egui::pos2(c.x + w, c.y - h), egui::pos2(c.x, c.y + h)]
-    };
-    ui.painter().add(egui::Shape::convex_polygon(points, ink, Stroke::NONE));
-
-    steps
-}
 
 /// A button that can be focused with keyboard navigation. Pressing Enter or Space clicks it.
 pub fn button(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> bool {
@@ -904,7 +910,7 @@ pub fn decimal(ui: &mut egui::Ui, value: &mut f32, step: f32, range: std::ops::R
 pub fn chip(ui: &mut egui::Ui, text: &str, on: &mut bool) -> egui::Response {
     let font_id = egui::FontId::proportional(13.0);
     let text_width = ui.fonts(|f| f.layout_no_wrap(text.to_string(), font_id.clone(), color::WHITE).size().x);
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(text_width + 24.0, 26.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(text_width + 18.0, 22.0), egui::Sense::click());
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -942,9 +948,16 @@ pub fn chip(ui: &mut egui::Ui, text: &str, on: &mut bool) -> egui::Response {
 /// from zero, to the left in red for a negative value and to the right for a positive one. Gives true when the value
 /// changed.
 pub fn value_bar(ui: &mut egui::Ui, value: &mut i32, min: i32, max: i32) -> bool {
-    let width = 180.0_f32;
-    let bar_height = 10.0_f32;
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::click_and_drag());
+    // A narrow card has a shorter bar: the number after it stays in sight.
+    let width = (ui.available_width() - 60.0).clamp(70.0, 180.0);
+    value_bar_sized(ui, value, min, max, width)
+}
+
+/// [`value_bar`] with its width, in points. It is as high as a line of the page, 28 points at most.
+pub fn value_bar_sized(ui: &mut egui::Ui, value: &mut i32, min: i32, max: i32, width: f32) -> bool {
+    let height = ui.spacing().interact_size.y.min(28.0);
+    let bar_height = if height < 24.0 { 8.0_f32 } else { 10.0_f32 };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click_and_drag());
     if response.hovered() || response.dragged() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -977,9 +990,8 @@ pub fn value_bar(ui: &mut egui::Ui, value: &mut i32, min: i32, max: i32) -> bool
     *value != before
 }
 
-/// A number field with two arrow buttons. When active, plain ArrowUp and ArrowDown
-/// directly increment and decrement the value without requiring an edit mode.
-/// Holding Shift steps by 10. PageUp and PageDown step by 10.
+/// A number field. A click types a number, a drag changes it. When it is the active widget, the arrows Up and Down add and take one
+/// without an edit mode; with Shift, and with PageUp and PageDown, the step is 10.
 pub fn spin<T: egui::emath::Numeric>(ui: &mut egui::Ui, value: &mut T, min: f64, max: f64) -> bool {
     let before = value.to_f64();
     let mut delta = 0.0;
@@ -997,28 +1009,21 @@ pub fn spin<T: egui::emath::Numeric>(ui: &mut egui::Ui, value: &mut T, min: f64,
                 widgets.inactive.bg_stroke = Stroke::new(1.0_f32, color::FIELD_BORDER);
                 widgets.hovered.weak_bg_fill = color::WHITE;
                 widgets.hovered.bg_fill = color::WHITE;
-                ui.add_sized([drag_width, 24.0], egui::DragValue::new(value).range(min..=max).speed(0.5))
+                let height = ui.spacing().interact_size.y.min(24.0);
+                ui.add_sized([drag_width, height], egui::DragValue::new(value).range(min..=max).speed(0.5))
             })
             .inner
             .on_hover_text(format!("Click to type a number from {} to {}, drag to change it, or use the arrows.", min, max));
-        let (up_steps, down_steps) = ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            let up = arrow_button(ui, true);
-            let down = arrow_button(ui, false);
-            (up, down)
-        }).inner;
-        (drag_response, up_steps, down_steps)
+        drag_response
     });
 
-    let (drag_response, up_steps, down_steps) = res.inner;
+    let drag_response = res.inner;
     let total_rect = res.response.rect;
     register_focusable(ui, id, total_rect);
 
     let clicked = drag_response.clicked()
         || drag_response.dragged()
         || drag_response.has_focus()
-        || up_steps > 0
-        || down_steps > 0
         || res.response.interact(egui::Sense::click()).clicked();
 
     if clicked {
@@ -1047,10 +1052,6 @@ pub fn spin<T: egui::emath::Numeric>(ui: &mut egui::Ui, value: &mut T, min: f64,
             }
         });
     }
-
-    let unit = if ui.input(|i| i.modifiers.shift) { 10.0 } else { 1.0 };
-    delta += unit * up_steps as f64;
-    delta -= unit * down_steps as f64;
 
     if delta != 0.0 {
         *value = T::from_f64(stepped(value.to_f64(), delta, min, max));
@@ -1288,61 +1289,6 @@ mod test {
     }
 
     #[test]
-    fn spin_arrow_button_repeats_while_held() {
-        let ctx = egui::Context::default();
-        let mut hp: u8 = 45;
-        let click_pos = egui::pos2(65.0, 14.0);
-
-        // Frame 0: Lay out UI and position pointer over the arrow button
-        let mut warm_up = egui::RawInput::default();
-        warm_up.events.push(egui::Event::PointerMoved(click_pos));
-        let _ = ctx.run(warm_up, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                spin(ui, &mut hp, 0.0, 255.0);
-            });
-        });
-        assert_eq!(hp, 45);
-
-        // Frame 1: Press down on the arrow button at time = 0.0
-        let mut input0 = egui::RawInput::default();
-        input0.time = Some(0.0);
-        input0.events.push(egui::Event::PointerButton {
-            pos: click_pos,
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        });
-        let _ = ctx.run(input0, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                spin(ui, &mut hp, 0.0, 255.0);
-            });
-        });
-        assert_eq!(hp, 46); // stepped immediately on click!
-
-        // Frame 2: Holding past initial repeat delay (t = 0.45s)
-        let mut input1 = egui::RawInput::default();
-        input1.time = Some(0.45);
-        let _ = ctx.run(input1, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                spin(ui, &mut hp, 0.0, 255.0);
-            });
-        });
-        assert_eq!(hp, 47);
-
-        // Frame 3: Holding continuously through multiple intervals
-        for t in 1..=10 {
-            let mut input = egui::RawInput::default();
-            input.time = Some(0.45 + t as f64 * 0.07);
-            let _ = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    spin(ui, &mut hp, 0.0, 255.0);
-                });
-            });
-        }
-        assert!(hp >= 55);
-    }
-
-    #[test]
     fn spatial_navigation_picks_closest_neighbor() {
         let top_left = FocusableWidget {
             id: egui::Id::new("w_top_left"),
@@ -1537,6 +1483,8 @@ pub struct ActionBar<'a> {
     pub reset: Option<bool>,
     /// True when something changed: the button Save is blue.
     pub save: Option<bool>,
+    /// True when Export and Import are for all the entries, with a choice of what: the buttons then say it.
+    pub all: bool,
     /// What the buttons do on this page, shown over them with their shortcut.
     pub notes: ActionNotes<'a>,
 }
@@ -1578,38 +1526,73 @@ pub fn shortcut(ui: &egui::Ui, key: egui::Key) -> bool {
 /// pressed (Ctrl+N, Ctrl+E, Ctrl+I, Ctrl+S: the text over a button gives its shortcut).
 pub fn action_bar(ui: &mut egui::Ui, bar: ActionBar) -> ActionClicks {
     let mut clicks = ActionClicks::default();
+    let (export_text, import_text) = if bar.all { ("Export all", "Import all") } else { ("Export", "Import") };
+    // The words of a button never break. When the buttons do not fit after what the row already has, they all go to the next line.
+    let wrap_before = ui.style().wrap_mode;
+    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+    let texts: Vec<&str> = [bar.new.map(|(text, _)| text), bar.delete.map(|_| "Delete"), bar.export.map(|_| export_text), bar.import.map(|_| import_text), bar.reset.map(|_| "Reset"), bar.save.map(|_| "Save")].into_iter().flatten().collect();
+    let widths: Vec<f32> = texts.iter().map(|text| button_width(ui, text)).collect();
+    // After the buttons come the two buttons of undo and redo, and the state of the entry.
+    let all: f32 = widths.iter().sum::<f32>() + AFTER_THE_BUTTONS;
+    if ui.layout().main_wrap() && ui.available_size_before_wrap().x < all && ui.max_rect().width() >= all {
+        ui.end_row();
+    }
+    let mut widths = widths.into_iter();
+    let mut room = move |ui: &mut egui::Ui| {
+        let width = widths.next().unwrap_or(0.0);
+        if ui.layout().main_wrap() && ui.available_size_before_wrap().x < width {
+            ui.end_row();
+        }
+    };
     // The note of the page, then the shortcut.
     let with = |note: &str, shortcut: &str| if note.is_empty() { shortcut.to_string() } else { format!("{note}  ({shortcut})") };
     if let Some((text, enabled)) = bar.new {
+        room(ui);
         let (response, clicked) = ui.add_enabled_ui(enabled, |ui| button_response(ui, egui::RichText::new(text).color(color::WHITE), Some(color::ACCENT))).inner;
         tip(response, &with(bar.notes.new, SHORTCUT_NEW));
         clicks.new = clicked || (enabled && shortcut(ui, egui::Key::N));
     }
     if let Some(enabled) = bar.delete {
+        room(ui);
         let (response, clicked) = ui.add_enabled_ui(enabled, |ui| confirm_response(ui, "Delete", "Click again to delete")).inner;
         tip(response, bar.notes.delete);
         clicks.delete = clicked;
     }
     if let Some(enabled) = bar.export {
-        let (response, clicked) = ui.add_enabled_ui(enabled, |ui| button_response(ui, "Export", None)).inner;
+        room(ui);
+        let (response, clicked) = ui.add_enabled_ui(enabled, |ui| button_response(ui, export_text, None)).inner;
         tip(response, &with(bar.notes.export, SHORTCUT_EXPORT));
         clicks.export = clicked || (enabled && shortcut(ui, egui::Key::E));
     }
     if let Some(enabled) = bar.import {
-        let (response, clicked) = ui.add_enabled_ui(enabled, |ui| button_response(ui, "Import", None)).inner;
+        room(ui);
+        let (response, clicked) = ui.add_enabled_ui(enabled, |ui| button_response(ui, import_text, None)).inner;
         tip(response, &with(bar.notes.import, SHORTCUT_IMPORT));
         clicks.import = clicked || (enabled && shortcut(ui, egui::Key::I));
     }
     if let Some(enabled) = bar.reset {
+        room(ui);
         let (response, clicked) = ui.add_enabled_ui(enabled, |ui| button_response(ui, "Reset", None)).inner;
         tip(response, bar.notes.reset);
         clicks.reset = clicked;
     }
     if let Some(changed) = bar.save {
+        room(ui);
         clicks.save = save_button(ui, changed);
         clicks.save |= changed && shortcut(ui, egui::Key::S);
     }
+    ui.style_mut().wrap_mode = wrap_before;
     clicks
+}
+
+/// The room that a top bar keeps after its buttons, in points.
+const AFTER_THE_BUTTONS: f32 = 190.0;
+
+/// The width of a button with these words, with the room before the next widget.
+fn button_width(ui: &egui::Ui, text: &str) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let words = ui.fonts(|fonts| fonts.layout_no_wrap(text.to_string(), font, color::TEXT).size().x);
+    words + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x
 }
 
 /// The text of the name of a field: blue when the value is not the one of the game, grey otherwise.
@@ -1735,7 +1718,7 @@ mod top_bar_test {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     ui.horizontal(|ui| {
                         let notes = ActionNotes { export: "Writes a file.", delete: "Removes it.", ..Default::default() };
-                        action_bar(ui, ActionBar { new: Some(("+ New", on)), delete: Some(on), export: Some(on), import: Some(on), reset: Some(on), save: Some(on), notes });
+                        action_bar(ui, ActionBar { new: Some(("+ New", on)), delete: Some(on), export: Some(on), import: Some(on), reset: Some(on), save: Some(on), notes, all: false });
                     });
                 });
             });

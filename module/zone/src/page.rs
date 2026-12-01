@@ -11,7 +11,13 @@ use sango_ui::theme::color;
 use sango_ui::{egui, focus, widget, Module, Session};
 use std::path::PathBuf;
 
-const TABS: [&str; 6] = ["Place", "Rules", "Look", "Positions", "Camera", "Advanced"];
+/// The narrowest and the widest column of cards.
+const COLUMN_MIN: f32 = 320.0;
+const COLUMN_MAX: f32 = 440.0;
+/// The cards of the page, in their order.
+const CARDS: usize = 8;
+/// The room of the names of the settings in a card.
+const NAMES_WIDTH: f32 = 150.0;
 /// The English language, for the lists.
 const ENGLISH: usize = 2;
 const FIRST_ZONE: usize = 6;
@@ -33,7 +39,6 @@ pub struct ZonePage {
     /// The names of the places in English, by their line, for the menu.
     places: Vec<(u16, String)>,
     musics: Vec<(i64, String)>,
-    tab: usize,
     language: usize,
     /// The camera that the Camera tab shows.
     camera_shown: usize,
@@ -48,7 +53,7 @@ pub struct ZonePage {
 
 impl Default for ZonePage {
     fn default() -> Self {
-        ZonePage { opened_for: None, store: None, error: None, zone: FIRST_ZONE, edit: None, saved: None, game: None, changed: Vec::new(), name_files: Vec::new(), game_cameras: None, places: Vec::new(), musics: lists::musics(), tab: 0, language: sango_ui::language::preferred(), camera_shown: 0, status: None, reset_open: false, reset_parts: [true; 4], pending: None, history: History::default() }
+        ZonePage { opened_for: None, store: None, error: None, zone: FIRST_ZONE, edit: None, saved: None, game: None, changed: Vec::new(), name_files: Vec::new(), game_cameras: None, places: Vec::new(), musics: lists::musics(), language: sango_ui::language::preferred(), camera_shown: 0, status: None, reset_open: false, reset_parts: [true; 4], pending: None, history: History::default() }
     }
 }
 
@@ -80,7 +85,8 @@ fn list_row(ui: &mut egui::Ui, label: &str, note: &str, settings: &mut Settings,
     name_cell(ui, label, note, settings, game, field);
     let mut value = settings.get(field);
     let shown = entries.iter().find(|(v, _)| *v == value).map_or_else(|| format!("Value {value}"), |(_, name)| name.clone());
-    let combo = egui::ComboBox::from_id_salt(("zone_list", field.key)).selected_text(shown).width(260.0).height(360.0).show_ui(ui, |ui| {
+    let width = menu_width(ui);
+    let combo = egui::ComboBox::from_id_salt(("zone_list", field.key)).selected_text(shown).width(width).height(360.0).show_ui(ui, |ui| {
         for (place, (v, name)) in entries.iter().enumerate() {
             let mut row = ui.selectable_label(*v == value, name);
             if let Some(hint) = hints.get(place) {
@@ -125,7 +131,13 @@ fn number_row(ui: &mut egui::Ui, label: &str, note: &str, settings: &mut Setting
 
 /// A grid of two columns.
 fn grid(ui: &mut egui::Ui, id: &str, rows: impl FnOnce(&mut egui::Ui)) {
-    egui::Grid::new(id).num_columns(2).spacing(egui::vec2(18.0, 8.0)).min_col_width(170.0).show(ui, rows);
+    egui::Grid::new(id).num_columns(2).spacing(egui::vec2(8.0, 4.0)).show(ui, rows);
+}
+
+/// The width of a menu in a card: what the card has beside the names.
+fn menu_width(ui: &egui::Ui) -> f32 {
+    // In a cell of a grid, the room of the card is not known: the size of the card comes from the card itself.
+    ui.data(|d| d.get_temp::<f32>(egui::Id::new("zone_card_width"))).map_or(220.0, |width| (width - NAMES_WIDTH).clamp(130.0, 300.0))
 }
 
 impl ZonePage {
@@ -361,8 +373,13 @@ impl ZonePage {
             name_cell(ui, "Place", "The name that the game shows for this map. Many maps can use the same place.", &mut edit.settings, &game.settings, data::PLACE_NAME);
             let mut line = edit.settings.get(data::PLACE_NAME) as u16;
             let shown = places.iter().find(|(l, _)| *l == line).map_or_else(|| format!("Place {line}"), |(_, name)| name.clone());
-            picker(ui, "zone_place_name", &shown, 300.0, &mut line, None, || vec![Group { title: String::new(), entries: places.clone() }]);
+            picker(ui, "zone_place_name", &shown, menu_width(ui), &mut line, None, || vec![Group { title: String::new(), entries: places.clone() }]);
             edit.settings.set(data::PLACE_NAME, i64::from(line));
+            ui.end_row();
+
+            // The language of the name of the place.
+            ui.label(widget::hint("Language")).on_hover_text("The language of the texts that the page shows and changes.");
+            sango_ui::language::menu(ui, "zone_language", &mut self.language, Some(menu_width(ui)));
             ui.end_row();
 
             data::add_names(&self.name_files, edit);
@@ -380,7 +397,7 @@ impl ZonePage {
             ui.horizontal(|ui| {
                 let key = (self.language, line);
                 if let Some(text) = edit.names.get_mut(&key) {
-                    sango_ui::game_text::edit_line(ui, ("zone_name", key), text, 280.0);
+                    sango_ui::game_text::edit_line(ui, ("zone_name", key), text, menu_width(ui) - 30.0);
                 }
             });
             if back {
@@ -427,9 +444,9 @@ impl ZonePage {
             flag_row(ui, "Visible breath", "The breath of the player shows in the cold.", settings, game_settings, data::BREATH);
             number_row(ui, "Lights", "How many lights can light the map at the same time. The game uses 4 everywhere: keep 4 if you are not sure.", settings, game_settings, data::LIGHTS);
         });
-        ui.add_space(12.0);
-        ui.label(widget::title("Water"));
-        ui.label(widget::hint("Four surfaces of water at most, each one with its height."));
+    }
+
+    fn water_card(ui: &mut egui::Ui, edit: &mut Edit, game: &Edit) {
         grid(ui, "zone_water", |ui| {
             for surface in 0..4 {
                 let changed = edit.water.on(surface) != game.water.on(surface) || edit.water.height(surface) != game.water.height(surface);
@@ -452,25 +469,22 @@ impl ZonePage {
         });
     }
 
-    fn positions_tab(ui: &mut egui::Ui, edit: &mut Edit, game: &Edit, count: usize) {
+    fn fly_card(ui: &mut egui::Ui, edit: &mut Edit, game: &Edit, count: usize) {
         let (settings, game) = (&mut edit.settings, &game.settings);
-        ui.label(widget::title("Fly"));
-        ui.label(widget::hint("Where the player arrives with Fly, when this map is chosen on the Town Map."));
-        ui.add_space(6.0);
         grid(ui, "zone_fly", |ui| {
             name_cell(ui, "Arrival map", "The map where the player arrives.", settings, game, data::FLY_MAP);
             let mut map = settings.get(data::FLY_MAP) as u16;
-            picker(ui, "zone_fly_map", &map_label(map as usize), 360.0, &mut map, None, || vec![Group { title: String::new(), entries: (0..count).map(|z| (z as u16, map_label(z))).collect() }]);
+            picker(ui, "zone_fly_map", &map_label(map as usize), menu_width(ui), &mut map, None, || vec![Group { title: String::new(), entries: (0..count).map(|z| (z as u16, map_label(z))).collect() }]);
             settings.set(data::FLY_MAP, i64::from(map));
             ui.end_row();
             number_row(ui, "X", "From left to right. A tile is 18 long.", settings, game, data::FLY_X);
             number_row(ui, "Height", "", settings, game, data::FLY_Y);
             number_row(ui, "Z", "From top to bottom. A tile is 18 long.", settings, game, data::FLY_Z);
         });
-        ui.add_space(12.0);
-        ui.label(widget::title("Start position"));
-        ui.label(widget::hint("The position of the map when the game has no other one."));
-        ui.add_space(6.0);
+    }
+
+    fn start_card(ui: &mut egui::Ui, edit: &mut Edit, game: &Edit) {
+        let (settings, game) = (&mut edit.settings, &game.settings);
         grid(ui, "zone_start", |ui| {
             number_row(ui, "X", "From left to right. A tile is 18 long.", settings, game, data::START_X);
             number_row(ui, "Height", "", settings, game, data::START_Y);
@@ -480,7 +494,7 @@ impl ZonePage {
 
     fn camera_tab(&mut self, ui: &mut egui::Ui, edit: &mut Edit, game: &Edit) {
         let maps = self.store.as_ref().map_or(0, |store| store.maps_of_area(edit.area));
-        ui.label(widget::hint(&format!("The cameras belong to the scenery {} of the map. {maps} map(s) use this scenery: a change shows on all of them.", edit.area)));
+        ui.label(widget::hint(&format!("Scenery {}: its cameras are shared by {maps} map(s).", edit.area)));
         ui.add_space(6.0);
         // The game values are the ones of the same area (the area of the map can be changed).
         if self.game_cameras.as_ref().map(|c| c.0) != Some(edit.area) {
@@ -490,7 +504,7 @@ impl ZonePage {
         let mut shown_camera = self.camera_shown;
         let entries: Vec<(usize, String)> = (0..CAMERA_COUNT).map(|n| (n, format!("Camera {n}"))).collect();
         let menu = |ui: &mut egui::Ui, id: &str, value: &mut usize| {
-            let combo = egui::ComboBox::from_id_salt(id).selected_text(format!("Camera {value}")).width(200.0).height(420.0).show_ui(ui, |ui| {
+            let combo = egui::ComboBox::from_id_salt(id).selected_text(format!("Camera {value}")).width(130.0).height(420.0).show_ui(ui, |ui| {
                 for (n, name) in &entries {
                     ui.selectable_value(value, *n, name);
                 }
@@ -578,23 +592,32 @@ impl ZonePage {
         }
     }
 
-    fn tabs(&mut self, ui: &mut egui::Ui, sd: Option<&SdCard>) {
+    /// All the settings of the map in small cards, in as many columns as the window has room for.
+    fn cards(&mut self, ui: &mut egui::Ui, sd: Option<&SdCard>) {
         let (Some(mut edit), Some(game)) = (self.edit.take(), self.game.clone()) else { return };
-        widget::tabs(ui, "zone", &TABS, &mut self.tab);
-        ui.add_space(6.0);
         let count = self.store.as_ref().map_or(0, Store::zone_count);
-        // Only the first tab has a text: the name of the place.
-        if self.tab == 0 {
-            sango_ui::language::bar(ui, "zone_language", &mut self.language);
-        }
-        egui::ScrollArea::vertical().id_salt("zone_tab").auto_shrink([false, false]).show(ui, |ui| {
-            widget::card(ui, |ui| match self.tab {
-                0 => self.place_tab(ui, &mut edit, &game),
-                1 => ZonePage::rules_tab(ui, &mut edit, &game),
-                2 => ZonePage::look_tab(ui, &mut edit, &game),
-                3 => ZonePage::positions_tab(ui, &mut edit, &game, count),
-                4 => self.camera_tab(ui, &mut edit, &game),
-                _ => self.advanced_tab(ui, &mut edit, &game),
+        egui::ScrollArea::vertical().id_salt("zone_cards").auto_shrink([false, false]).show(ui, |ui| {
+            widget::card_columns(ui, "zone_cards", COLUMN_MIN, COLUMN_MAX, CARDS, |ui, number| {
+                widget::card(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    let width = ui.available_width();
+                    ui.data_mut(|d| d.insert_temp(egui::Id::new("zone_card_width"), width));
+                    let title = ["Place", "Rules", "Look", "Water", "Fly", "Start position", "Camera", "Files"][number];
+                    let label = ui.label(widget::title(title));
+                    match number {
+                        0 => self.place_tab(ui, &mut edit, &game),
+                        1 => ZonePage::rules_tab(ui, &mut edit, &game),
+                        2 => ZonePage::look_tab(ui, &mut edit, &game),
+                        3 => ZonePage::water_card(ui, &mut edit, &game),
+                        4 => {
+                            label.on_hover_text("Where the player arrives with Fly, when this map is chosen on the Town Map.");
+                            ZonePage::fly_card(ui, &mut edit, &game, count);
+                        }
+                        5 => ZonePage::start_card(ui, &mut edit, &game),
+                        6 => self.camera_tab(ui, &mut edit, &game),
+                        _ => self.advanced_tab(ui, &mut edit, &game),
+                    }
+                });
             });
         });
         // Another area: its cameras come with it.
@@ -657,7 +680,7 @@ impl Module for ZonePage {
         self.top_bar(ui, sd.as_ref());
         self.windows(ui.ctx(), sd.as_ref());
         ui.add_space(8.0);
-        self.tabs(ui, sd.as_ref());
+        self.cards(ui, sd.as_ref());
         // Ctrl+Z, Ctrl+Y and the buttons on the open map. A drag is one step.
         if !ui.input(|i| i.pointer.any_down()) {
             self.history.track(ui, self.zone as u64, &mut self.edit);
@@ -691,15 +714,12 @@ mod test {
         for zone in [0, 6, 100, 300, 535] {
             let sd = None;
             page.load(sd, zone);
-            for tab in 0..TABS.len() {
-                page.tab = tab;
+            for _ in 0..4 {
                 frame(&mut page, Default::default());
-                frame(&mut page, Default::default());
-                assert!(page.edit == page.saved, "map {zone}, tab {tab}: the page changed the map by itself");
             }
+            assert!(page.edit == page.saved, "map {zone}: the page changed the map by itself");
         }
         page.load(None, 6);
-        page.tab = 1;
         frame(&mut page, Default::default());
         page.edit.as_mut().unwrap().settings.set(data::FLY, 0);
         frame(&mut page, Default::default());
@@ -707,7 +727,6 @@ mod test {
         frame(&mut page, sango_ui::history::test_keys(egui::Key::Z));
         assert!(!page.unsaved(), "undone");
         // A new name is a change; after the save it is not, and it can be undone.
-        page.tab = 0;
         frame(&mut page, Default::default());
         let line = page.edit.as_ref().unwrap().settings.get(data::PLACE_NAME) as usize;
         let old = page.edit.as_ref().unwrap().names[&(ENGLISH, line)].clone();
@@ -724,9 +743,9 @@ mod test {
         let _ = std::fs::remove_dir_all(&folder);
     }
 
-    /// With the dump: with the keys alone, the tabs open and a check box changes.
+    /// With the dump: with the keys alone, a check box of a card is reached and changes.
     #[test]
-    fn the_keys_reach_the_tabs_and_the_check_boxes() {
+    fn the_keys_reach_the_check_boxes() {
         let Ok(root) = std::env::var("SANGO_DUMP") else { return };
         let folder = std::env::temp_dir().join(format!("sango_zone_keys_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
@@ -738,27 +757,32 @@ mod test {
         let mut frame = |page: &mut ZonePage, key: Option<(egui::Key, egui::Modifiers)>| {
             let events = key.map(|(key, modifiers)| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
             let modifiers = key.map_or_else(Default::default, |(_, modifiers)| modifiers);
-            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 900.0))), events: events.into_iter().collect(), modifiers, ..Default::default() };
-            let _ = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| page.ui(ui, &mut session));
-            });
-            let _ = ctx.run(Default::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| page.ui(ui, &mut session));
-            });
+            let screen = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 900.0)));
+            for input in [egui::RawInput { screen_rect: screen, events: events.into_iter().collect(), modifiers, ..Default::default() }, egui::RawInput { screen_rect: screen, ..Default::default() }] {
+                let _ = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| page.ui(ui, &mut session));
+                });
+            }
         };
-        for _ in 0..2 {
+        for _ in 0..3 {
             frame(&mut page, None);
         }
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new("sango_active_widget"), widget::tab_id("zone", 0)));
-        frame(&mut page, None);
-        frame(&mut page, Some((egui::Key::ArrowRight, egui::Modifiers::NONE)));
-        assert_eq!(page.tab, 1, "Right opens the next tab");
-        // Down goes to the first check box (Fly), and Space changes it.
-        let fly = page.edit.as_ref().unwrap().settings.get(data::FLY);
-        frame(&mut page, Some((egui::Key::ArrowDown, egui::Modifiers::NONE)));
-        frame(&mut page, Some((egui::Key::Space, egui::Modifiers::NONE)));
-        assert_ne!(page.edit.as_ref().unwrap().settings.get(data::FLY), fly, "Space changes the check box");
-        assert_eq!(page.tab, 1);
+        let flags = [data::FLY, data::BICYCLE, data::BICYCLE_MUSIC, data::RUNNING, data::ESCAPE_ROPE, data::SKY, data::BLOOM];
+        let read = |page: &ZonePage| flags.map(|flag| page.edit.as_ref().unwrap().settings.get(flag));
+        let before = read(&page);
+        // Ctrl and an arrow walk from widget to widget; Space changes a check box. Down into the cards, right to the rules,
+        // then down their lines.
+        for step in 0..30 {
+            let way = if step == 0 || step > 2 { egui::Key::ArrowDown } else { egui::Key::ArrowRight };
+            frame(&mut page, Some((way, egui::Modifiers::CTRL)));
+            frame(&mut page, Some((egui::Key::Space, egui::Modifiers::NONE)));
+            if read(&page) != before {
+                break;
+            }
+            // Space opened a menu: Escape closes it.
+            frame(&mut page, Some((egui::Key::Escape, egui::Modifiers::NONE)));
+        }
+        assert_ne!(read(&page), before, "a check box changes with the keys");
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

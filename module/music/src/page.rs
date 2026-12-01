@@ -418,7 +418,6 @@ impl MusicPage {
                 let (mut open, mut choose, mut close) = (true, false, false);
                 egui::Window::new("Import").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).open(&mut open).show(&ctx, |ui| {
                     ui.set_max_width(460.0);
-                    ui.label(widget::hint("A WAV or an MP3 file. It is brought to 32728 Hz and to the channels of this music."));
                     let zone = ui.horizontal(|ui| {
                         ui.checkbox(&mut self.loop_on, "Loop from");
                         ui.add_enabled(self.loop_on, egui::DragValue::new(&mut self.loop_seconds).speed(0.1).range(0.0..=3600.0).suffix(" s"));

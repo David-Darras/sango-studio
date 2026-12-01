@@ -491,7 +491,7 @@ impl Viewer {
                 words.iter().all(|w| id.to_string() == *w || name.contains(w.as_str()))
             })
             .collect();
-        ui.label(format!("{} models. Click one, then click a tile of the map. The new character has the script 65535 until you give it one.", shown.len()));
+        ui.label(format!("{} models. Click one, then a tile of the map.", shown.len()));
         let columns = ((ui.available_width() / (THUMB as f32 + 8.0)).floor() as usize).max(1);
         let rows = shown.len().div_ceil(columns);
         let mut clicked = None;
@@ -1664,7 +1664,6 @@ impl Viewer {
         egui::CollapsingHeader::new(format!("Blocks of the world (matrix {}, {}x{})", at.matrix, matrix.width, matrix.height))
             .default_open(false)
             .show(ui, |ui| {
-                ui.label("Each square is a block. Yellow: the block that you edit. Click a square to choose a place.");
                 let mut chosen = self.ev.cell;
                 egui::Grid::new("matrix_grid").spacing([2.0, 2.0]).show(ui, |ui| {
                     for r in 0..matrix.height {
@@ -1740,7 +1739,7 @@ impl Viewer {
     /// an event changed (the squares must be drawn again).
     pub(super) fn events_ui(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
-        ui.label(egui::RichText::new("Click an event to select it. Arrows: move one tile. G then click: move it. Delete: remove it.").weak());
+        sango_ui::widget::help(ui, "Click an event to select it. Arrows: move one tile. G then click: move it. Delete: remove it.");
         if self.ev.maps.len() > 1 {
             let before = self.ev.map;
             let text = |z: &MapAt| format!("{} [{}]", map_name(z.map as u16), z.map);

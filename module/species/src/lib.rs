@@ -11,10 +11,12 @@ mod examples;
 mod icon_files;
 pub mod icon_pack;
 mod cry_tab;
+mod bulk;
 mod cry_bulk;
 mod icon_tab;
 mod learnset;
 mod learnset_csv;
+mod learners;
 mod machines;
 pub mod custom_moves;
 pub mod model_export;
@@ -55,6 +57,7 @@ pub const ARCHIVE: usize = 195;
 pub use extras::{is_species, max_species, species_ids, species_name};
 pub use names::{is_unused_rate, LEVELING_RATE, SPECIES};
 pub use sango_species_base::{rate_names, set_rate_name};
+pub use learners::{move_learners, Learners, WAYS as LEARNING_WAYS};
 pub use table::SpeciesTable;
 
 /// A GLB file of a model of the game that is a plain BCH with its textures (the models of the trainers): the skeleton, the meshes and
@@ -1025,11 +1028,12 @@ impl Species {
                         import: Some(has_card),
                         reset: Some(has_card),
                         save: self.data.is_some().then(|| self.unsaved()),
+                        all: true,
                         notes: widget::ActionNotes {
                             new: "Makes a new species-form (for example \"Rotom-Ice\"), with its own data, icon and model. It starts as a copy of the open one or as a template.",
                             delete: if added { "Deletes this added species-form: its data, and its place in the lists." } else { "Only an added species-form can be deleted, not one of the game." },
-                            export: "Writes CSV files of all the species: choose the parts in the window.",
-                            import: "Reads CSV files of all the species: choose the parts in the window.",
+                            export: "Writes the tables, the icons, the cries and the 3D models of all the species: choose in the window.",
+                            import: "Reads the tables, the icons, the cries and the 3D models of all the species: choose in the window.",
                             reset: "Puts parts of one form, one species or all the species back to the romfs: choose in the window.",
                         },
                     },
@@ -1037,6 +1041,7 @@ impl Species {
                 (add_form, delete_open, reset_more, save) = (clicks.new, clicks.delete, clicks.reset, clicks.save);
                 self.tools.export_open |= clicks.export;
                 self.tools.import_open |= clicks.import;
+                self.tools.focus_window |= clicks.export || clicks.import;
                 // The history is for the data of the first tab.
                 self.history.buttons(ui, self.tab == 0 && self.loaded.is_some() && self.data.is_some());
                 if self.data.is_some() && (self.data != self.baseline || self.shape != self.shape_baseline || self.learnset.changed() || self.evolution.changed() || self.text.changed() || self.icon_tab.changed() || self.cry_tab.changed()) {
@@ -1128,13 +1133,6 @@ impl Species {
                 ui.end_row();
             });
             ui.add_space(6.0);
-            if state.own {
-                let shown = if state.name.trim().is_empty() { "(name)".to_string() } else { state.name.trim().to_string() };
-                ui.label(widget::hint(&format!("In the lists: {shown}, with the next free number (724 and more). It has no evolution and no move at first. It shows the model of {} until you import its own (Model tab). Give it its icon and its cry in the General tab.", species_name(borrowed_model(self.species)))));
-            } else {
-                let shown_name = if state.name.trim().is_empty() { "Form".to_string() } else { state.name.trim().replace(' ', "-") };
-                ui.label(widget::hint(&format!("In the lists: {}-{shown_name}. Then give it its icon (General tab) and its model (Model tab).", species_name(state.species))));
-            }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let named = !state.own || !state.name.trim().is_empty();
@@ -1863,7 +1861,9 @@ fn color_menu(ui: &mut egui::Ui, id: &str, value: &mut u8) {
 }
 
 /// The width of one column of groups, in points.
-const COLUMN_WIDTH: f32 = 430.0;
+const COLUMN_MIN: f32 = 390.0;
+const COLUMN_MAX: f32 = 460.0;
+const COLUMN_GAP: f32 = 8.0;
 
 /// A grid for the fields of a group.
 fn grid(name: &'static str) -> egui::Grid {
@@ -1875,11 +1875,10 @@ fn group(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     // The fields of the group know their group: "HP" is a base stat and an EV yield.
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(GROUP_ID), title.to_string()));
     widget::card(ui, |ui| {
-        ui.set_min_width(COLUMN_WIDTH - 36.0);
+        ui.set_min_width(ui.available_width());
         ui.label(widget::title(title));
         add(ui);
     });
-    ui.add_space(10.0);
 }
 
 fn stat_line(ui: &mut egui::Ui, label: &str, field: Field, summary: &'static str, value: &mut u8) {
@@ -2101,12 +2100,10 @@ fn group_characteristics(ui: &mut egui::Ui, d: &mut SpeciesData, shape: &mut u8)
                     example: Some((Field::GenderRatio, d.gender_ratio as u32)),
                 }),
                 |ui| {
-                    ui.vertical(|ui| {
-                        ui.horizontal(|ui| gender_widget(ui, &mut d.gender_ratio));
-                        if d.gender_ratio != 255 && ui.small_button("Genderless").on_hover_text("Genderless / gender-unknown (255)").clicked() {
-                            d.gender_ratio = 255;
-                        }
-                    });
+                    gender_widget(ui, &mut d.gender_ratio);
+                    if d.gender_ratio != 255 && ui.small_button("⊘").on_hover_text("Genderless / gender-unknown (255)").clicked() {
+                        d.gender_ratio = 255;
+                    }
                 },
             );
             line_with_note(
@@ -2324,36 +2321,52 @@ fn group_ev_yield(ui: &mut egui::Ui, d: &mut SpeciesData, _shape: &mut u8) {
     });
 }
 
-/// The groups of the General tab, side by side: as many columns as the window has room for.
-fn general_tab(ui: &mut egui::Ui, d: &mut SpeciesData, shape: &mut u8, side: impl FnOnce(&mut egui::Ui)) {
-    const GROUPS: [fn(&mut egui::Ui, &mut SpeciesData, &mut u8); 3] = [
-        group_statistics,
-        group_characteristics,
-        group_ev_yield,
-    ];
-    let columns = (((ui.available_width() + 10.0) / (COLUMN_WIDTH + 10.0)).floor() as usize).clamp(1, 2);
-    let layout: Vec<Vec<usize>> = match columns {
-        2 => vec![
-            vec![0, 2], // Column 0: Base stats, EV yield
-            vec![1], // Column 1: Characteristics
-        ],
-        _ => vec![(0..GROUPS.len()).collect()],
-    };
+/// The cards of the General tab. At the left, the texts, then the icon and the cry side by side; in the middle, the
+/// characteristics; at the right, the base stats and the EV yield. A narrow window has two columns or one. `side` draws the
+/// texts (0), the icon (1) and the cry (2).
+fn general_tab(ui: &mut egui::Ui, d: &mut SpeciesData, shape: &mut u8, mut side: impl FnMut(&mut egui::Ui, usize)) {
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        let room = ui.available_width();
+        let columns = (((room + COLUMN_GAP) / (COLUMN_MIN + COLUMN_GAP)).floor() as usize).clamp(1, 3);
+        let width = ((room - (columns - 1) as f32 * COLUMN_GAP) / columns as f32).floor().min(COLUMN_MAX);
+        let layout: &[&[Card]] = match columns {
+            3 => &[&[Card::Texts, Card::IconAndCry], &[Card::Characteristics], &[Card::Stats, Card::Effort]],
+            2 => &[&[Card::Texts, Card::IconAndCry, Card::Characteristics], &[Card::Stats, Card::Effort]],
+            _ => &[&[Card::Texts, Card::IconAndCry, Card::Characteristics, Card::Stats, Card::Effort]],
+        };
         ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = COLUMN_GAP;
             for column in layout {
                 ui.vertical(|ui| {
-                    ui.set_width(COLUMN_WIDTH);
-                    for index in column {
-                        GROUPS[index](ui, d, shape);
+                    ui.set_width(width);
+                    for card in *column {
+                        match card {
+                            Card::Texts => side(ui, 0),
+                            Card::IconAndCry => {
+                                ui.horizontal_top(|ui| {
+                                    ui.vertical(|ui| side(ui, 1));
+                                    ui.vertical(|ui| side(ui, 2));
+                                });
+                            }
+                            Card::Characteristics => group_characteristics(ui, d, shape),
+                            Card::Stats => group_statistics(ui, d, shape),
+                            Card::Effort => group_ev_yield(ui, d, shape),
+                        }
                     }
                 });
-                ui.add_space(10.0);
             }
-            // The texts, the icon and the cry, under each other, next to the characteristics.
-            ui.vertical(|ui| side(ui));
         });
     });
+}
+
+/// One card of the General tab.
+#[derive(Clone, Copy)]
+enum Card {
+    Texts,
+    IconAndCry,
+    Characteristics,
+    Stats,
+    Effort,
 }
 
 impl Module for Species {
@@ -2558,13 +2571,10 @@ impl Module for Species {
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(MODIFIED_ID), modified));
                     let mut shape = self.shape;
                     let place = self.pokedex.as_ref().map_or(self.species, |pokedex| pokedex.place(self.species, self.form));
-                    sango_ui::language::bar(ui, "species_text_language", &mut self.text.language);
-                    general_tab(ui, &mut data, &mut shape, |ui| {
-                        self.text.compact_ui(ui, session, self.species, self.form, place);
-                        ui.add_space(8.0);
-                        self.icon_tab.ui(ui, session, self.species, self.form);
-                        ui.add_space(8.0);
-                        self.cry_tab.ui(ui, session, self.species, self.form);
+                    general_tab(ui, &mut data, &mut shape, |ui, card| match card {
+                        0 => self.text.compact_ui(ui, session, self.species, self.form, place),
+                        1 => self.icon_tab.ui(ui, session, self.species, self.form),
+                        _ => self.cry_tab.ui(ui, session, self.species, self.form),
                     });
                     if let (Some(key), Some(game)) = (ui.ctx().data_mut(|d| d.remove_temp::<String>(egui::Id::new(REVERT_ID))), &self.game) {
                         if let Some(value) = field_value(&key, game) {
@@ -2726,7 +2736,7 @@ mod test {
                 widget::set_page_focus(ctx, true);
                 widget::update_navigation(ui);
                 species.top_bar(ui, &session);
-                general_tab(ui, &mut data, &mut 0u8, |_| {});
+                general_tab(ui, &mut data, &mut 0u8, |_, _| {});
             });
         });
 
@@ -2743,7 +2753,7 @@ mod test {
                     widget::set_page_focus(ctx, true);
                     widget::update_navigation(ui);
                     species.top_bar(ui, &session);
-                    general_tab(ui, &mut data, &mut 0u8, |_| {});
+                    general_tab(ui, &mut data, &mut 0u8, |_, _| {});
                 });
             });
         }

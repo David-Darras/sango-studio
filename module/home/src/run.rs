@@ -240,7 +240,6 @@ impl Run {
         widget::card(ui, |ui| {
             ui.set_width(680.0_f32.min(ui.available_width()));
             ui.label(widget::title("Run"));
-            ui.label(widget::hint("Builds the plugin for Alpha Sapphire and starts the game in the emulator."));
             ui.add_space(6.0);
             let plugin = checked_row(ui, "Plugin folder", "C:\\...\\sango_plugin", "Folder of the Sango plugin", &mut self.plugin, check_plugin, |s, folder| s.plugin = Some(folder));
             ui.add_space(6.0);

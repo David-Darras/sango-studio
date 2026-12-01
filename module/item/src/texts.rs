@@ -143,7 +143,7 @@ impl ItemTexts {
             self.buffers.clear();
             self.errors.clear();
         }
-        egui::Grid::new("item_texts").num_columns(2).spacing(egui::vec2(8.0, 6.0)).show(ui, |ui| {
+        ui.vertical(|ui| {
             for field in &FIELDS {
                 // The name of the field is blue when the text is not as in the game, and ↺ puts back the text of the game.
                 let language = self.language;
@@ -160,8 +160,7 @@ impl ItemTexts {
                 if let (true, Some(text)) = (back, game) {
                     self.put_back(language, field.file, id, text);
                 }
-                ui.vertical(|ui| self.edit(ui, sd, field, id));
-                ui.end_row();
+                self.edit(ui, sd, field, id);
             }
         });
     }
@@ -208,7 +207,7 @@ impl ItemTexts {
             return;
         };
         let buffer = self.buffers.entry(key).or_insert(original);
-        let response = sango_ui::game_text::edit(ui, key, buffer, field.rows, 520.0);
+        let response = sango_ui::game_text::edit(ui, key, buffer, field.rows, (ui.available_width() - 34.0).clamp(150.0, 520.0));
         if response.changed() {
             match file.set_text(id, buffer) {
                 Ok(()) => {

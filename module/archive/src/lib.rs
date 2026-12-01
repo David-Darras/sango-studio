@@ -268,8 +268,7 @@ impl Archive {
     fn files(ui: &mut egui::Ui, loaded: &mut Loaded, list_id: egui::Id) {
         let count = loaded.garc.file_count();
         ui.horizontal(|ui| {
-            ui.label(widget::title(&format!("Files ({count})")));
-            ui.label(widget::hint("Up and down: choose a file. Right and left: show the languages."));
+            ui.label(widget::title(&format!("Files ({count})"))).on_hover_text("Up and down: choose a file. Right and left: show the languages.");
         });
         let mut rows: Vec<Row> = Vec::with_capacity(count);
         for id in 0..count {
@@ -571,7 +570,6 @@ impl Module for Archive {
     fn ui(&mut self, ui: &mut egui::Ui, session: &mut Session) {
         ui.add_space(8.0);
         ui.heading("Archive");
-        ui.label(widget::hint("The files of the romfs, with the tree of each GARC archive."));
         ui.add_space(10.0);
         let (None, Some(dump)) = (session.missing(), session.dump.clone()) else {
             if let Some(message) = session.missing() {

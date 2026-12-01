@@ -24,6 +24,11 @@ use std::path::PathBuf;
 /// The number of abilities (the ability 0 is no ability).
 pub const COUNT: usize = 191;
 
+/// The width of the cards of the texts and of the reactions.
+const CARDS_WIDTH: f32 = 720.0;
+/// The room of the card of the Pokémon that have the ability.
+const USERS_WIDTH: f32 = SpeciesTable::ICONS_WIDTH + 50.0;
+
 /// The tabs of the page.
 
 
@@ -289,6 +294,7 @@ impl Ability {
                             reset: "Puts the texts or the reactions of one ability or of all the abilities back to the game: choose in the window.",
                             ..Default::default()
                         },
+                        all: false,
                     },
                 );
                 (add, delete, reset, save) = (clicks.new, clicks.delete, clicks.reset, clicks.save);
@@ -324,40 +330,46 @@ impl Ability {
 
     /// The page: the texts and the reactions on the left, the Pokémon that have the ability on the right.
     fn page_view(&mut self, ui: &mut egui::Ui, session: &Session) {
-        let id = self.id;
-        if self.store.find(id).is_some_and(|entry| !entry.is_game()) {
-            sango_ui::language::bar(ui, "ability_new_language", &mut self.custom_language);
-        } else {
-            sango_ui::language::bar(ui, "ability_text_language", &mut self.texts.language);
-        }
         egui::ScrollArea::vertical().id_salt("ability_page").auto_shrink([false, false]).show(ui, |ui| {
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(720.0);
-                    // The card of the texts, then the card of the reactions.
-                    let custom = self.store.find(self.id).is_some_and(|entry| !entry.is_game());
-                    widget::card(ui, |ui| {
-                        ui.set_min_width(690.0);
-                        match self.store.find_mut(self.id).filter(|_| custom) {
-                            Some(entry) => {
-                                let mut language = self.custom_language;
-                                custom::texts_ui(ui, entry, &mut language);
-                                self.custom_language = language;
-                            }
-                            None => self.texts.compact_ui(ui, session.sd.as_ref(), self.id),
-                        }
-                    });
-                    ui.add_space(10.0);
-                    widget::card(ui, |ui| {
-                        ui.set_min_width(690.0);
-                        match self.store.find_mut(self.id).filter(|_| custom) {
-                            Some(entry) => custom::reactions_ui(ui, entry),
-                            None => self.game_reactions_tab(ui, session),
-                        }
-                    });
+            // The Pokémon go at the right when there is room for them, else under the cards.
+            if ui.available_width() >= CARDS_WIDTH + 12.0 + USERS_WIDTH {
+                ui.horizontal_top(|ui| {
+                    self.cards(ui, session);
+                    ui.add_space(12.0);
+                    ui.vertical(|ui| self.users_card(ui, session));
                 });
-                ui.add_space(12.0);
-                ui.vertical(|ui| self.users_card(ui, session));
+            } else {
+                self.cards(ui, session);
+                ui.add_space(10.0);
+                self.users_card(ui, session);
+            }
+        });
+    }
+
+    /// The card of the texts, then the card of the reactions.
+    fn cards(&mut self, ui: &mut egui::Ui, session: &Session) {
+        ui.vertical(|ui| {
+            let width = CARDS_WIDTH.min(ui.available_width());
+            ui.set_width(width);
+            let custom = self.store.find(self.id).is_some_and(|entry| !entry.is_game());
+            widget::card(ui, |ui| {
+                ui.set_min_width(width - 30.0);
+                match self.store.find_mut(self.id).filter(|_| custom) {
+                    Some(entry) => {
+                        let mut language = self.custom_language;
+                        custom::texts_ui(ui, entry, &mut language);
+                        self.custom_language = language;
+                    }
+                    None => self.texts.compact_ui(ui, session.sd.as_ref(), self.id),
+                }
+            });
+            ui.add_space(10.0);
+            widget::card(ui, |ui| {
+                ui.set_min_width(width - 30.0);
+                match self.store.find_mut(self.id).filter(|_| custom) {
+                    Some(entry) => custom::reactions_ui(ui, entry),
+                    None => self.game_reactions_tab(ui, session),
+                }
             });
         });
     }
@@ -366,13 +378,13 @@ impl Ability {
     fn users_card(&mut self, ui: &mut egui::Ui, session: &Session) {
         let users = self.usage.get(self.id).cloned().unwrap_or_default();
         widget::card(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.set_width(SpeciesTable::ICONS_WIDTH + 12.0);
+            ui.horizontal_wrapped(|ui| {
                 ui.label(widget::title(&format!("Pokémon with this ability ({})", self.user_count(self.id))));
                 if widget::button(ui, "Read again") {
                     self.read_usage(session);
                 }
             });
-            ui.label(widget::hint("A click on a species opens it in the Species page, where its abilities are chosen. The data of the SD card counts."));
             ui.add_space(6.0);
             for (slot, title) in SLOTS.iter().enumerate() {
                 // Each form is a Pokémon of its own: Rotom-Heat is not Rotom.
@@ -383,8 +395,8 @@ impl Ability {
                 if numbers.is_empty() {
                     ui.label(widget::hint("No species."));
                 } else {
-                    // Each slot has its own list: its widgets (the header, the scroll area) need their own ids.
-                    let clicked = ui.push_id(slot, |ui| self.species_table.show(ui, "ability_users", &numbers, 4.0 * SpeciesTable::ROW_HEIGHT)).inner;
+                    // Each slot has its own list: its widgets (the scroll area, the chosen icon) need their own ids.
+                    let clicked = ui.push_id(slot, |ui| self.species_table.icons(ui, "ability_users", &numbers, 5.0 * SpeciesTable::ICON_ROW_HEIGHT)).inner;
                     if let Some((species, form)) = clicked {
                         sango_species_base::open_species_form(ui.ctx(), species, form);
                     }

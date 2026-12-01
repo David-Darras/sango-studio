@@ -272,7 +272,6 @@ impl Module for FeaturePage {
         widget::update_navigation(ui);
         ui.add_space(8.0);
         ui.heading("Features");
-        ui.label(widget::hint("Without a change, the game is the game. A change applies when the game starts; the menu of the plugin can still change it."));
         ui.add_space(8.0);
         let sd = session.sd.clone();
         let now = sd.as_ref().map(|sd| sd.root().to_path_buf());

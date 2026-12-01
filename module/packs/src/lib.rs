@@ -156,8 +156,7 @@ impl Packs {
     fn install_card(&mut self, ui: &mut egui::Ui, session: &Session) {
         let busy = self.job.is_some();
         widget::card(ui, |ui| {
-            ui.label(widget::title("Install"));
-            ui.label(widget::hint("A pack is a .sangopack file with the species, the forms and the 3D models. Choose one or several: a pack that needs another one waits for it."));
+            ui.label(widget::title("Install")).on_hover_text("A pack is a .sangopack file with the species, the forms and the 3D models. Choose one or several: a pack that needs another one waits for it.");
             ui.add_space(6.0);
             ui.add_enabled_ui(!busy, |ui| {
                 if widget::button_styled(ui, egui::RichText::new("+ Install packs").color(color::WHITE), Some(color::ACCENT)) {

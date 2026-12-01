@@ -288,7 +288,41 @@ impl Module for Character {
                 let mut value = self.chosen as u16;
                 picker(ui, "character_model", &shown, 320.0, &mut value, None, || groups(&self.labels, &changed_packs));
                 self.chosen = value as usize;
+                let changed = changed_packs.contains(&self.chosen);
+                let clicks = widget::action_bar(
+                    ui,
+                    widget::ActionBar {
+                        export: Some(self.loaded.is_some()),
+                        import: Some(sd.is_some()),
+                        reset: Some(changed && sd.is_some()),
+                        notes: widget::ActionNotes { export: "Writes the model and its motions in a GLB file.", import: "Replaces the model with the one of a glTF or GLB file.", reset: "Puts the model of the game back.", ..Default::default() },
+                        ..Default::default()
+                    },
+                );
+                if clicks.export {
+                    self.export(sd.as_ref());
+                }
+                if let (true, Some(sd)) = (clicks.import, sd.as_ref()) {
+                    self.import(sd);
+                }
+                self.reset_open |= clicks.reset;
+                if let (Some(step), Some(sd)) = (self.steps.asked(ui, sd.is_some()), sd.as_ref()) {
+                    self.step(step, sd);
+                }
+                if widget::button(ui, "Export all") {
+                    self.export_all(&dump, sd.as_ref());
+                }
+                if let Some(sd) = sd.as_ref() {
+                    if widget::button(ui, "Import all") {
+                        self.import_all(&dump, sd);
+                    }
+                }
+                ui.label(widget::hint("Scale"));
+                ui.add(egui::DragValue::new(&mut self.scale).speed(0.01).range(0.05..=20.0)).on_hover_text("The size of an imported model");
             });
+            if let Some((good, message)) = &self.status {
+                ui.label(egui::RichText::new(message).color(if *good { color::GREEN } else { color::ROSE }));
+            }
         });
         let what = format!("The model {}", self.labels.get(self.chosen).map_or("", |label| label.as_str()));
         if widget::reset_window(ui.ctx(), &mut self.reset_open, &what, &mut []) {
@@ -299,51 +333,17 @@ impl Module for Character {
         ui.add_space(6.0);
         egui::ScrollArea::vertical().id_salt("character_scroll").auto_shrink([false, false]).show(ui, |ui| {
             widget::card(ui, |ui| {
-                ui.horizontal_top(|ui| {
+                // What is said about the model is beside it when there is room, else under it.
+                let beside = ui.available_width() >= SIZE as f32 + 360.0;
+                let layout = if beside { egui::Layout::left_to_right(egui::Align::TOP) } else { egui::Layout::top_down(egui::Align::LEFT) };
+                ui.with_layout(layout, |ui| {
                     self.preview(ui);
                     ui.vertical(|ui| {
                         ui.set_max_width(520.0);
-                        if let Some((_, loaded)) = &self.loaded {
+                        if self.loaded.is_some() {
                             ui.label(widget::title(self.labels.get(self.chosen).map_or("", |s| s.as_str())));
-                            ui.label(widget::hint(&format!("{} joints, {} parts, {} pictures, {} motions.", loaded.model.bones.len(), loaded.model.meshes.len(), loaded.textures.len(), loaded.motion_count())));
                         }
                         ui.add_space(6.0);
-                        ui.horizontal_wrapped(|ui| {
-                            let changed = changed_packs.contains(&self.chosen);
-                            let clicks = widget::action_bar(
-                                ui,
-                                widget::ActionBar {
-                                    export: Some(self.loaded.is_some()),
-                                    import: Some(sd.is_some()),
-                                    reset: Some(changed && sd.is_some()),
-                                    notes: widget::ActionNotes { export: "Writes the model and its motions in a GLB file.", import: "Replaces the model with the one of a glTF or GLB file.", reset: "Puts the model of the game back.", ..Default::default() },
-                                    ..Default::default()
-                                },
-                            );
-                            if clicks.export {
-                                self.export(sd.as_ref());
-                            }
-                            if let (true, Some(sd)) = (clicks.import, sd.as_ref()) {
-                                self.import(sd);
-                            }
-                            self.reset_open |= clicks.reset;
-                            if let (Some(step), Some(sd)) = (self.steps.asked(ui, sd.is_some()), sd.as_ref()) {
-                                self.step(step, sd);
-                            }
-                            if widget::button(ui, "Export all") {
-                                self.export_all(&dump, sd.as_ref());
-                            }
-                            if let Some(sd) = sd.as_ref() {
-                                if widget::button(ui, "Import all") {
-                                    self.import_all(&dump, sd);
-                                }
-                            }
-                            ui.label(widget::hint("Scale"));
-                            ui.add(egui::DragValue::new(&mut self.scale).speed(0.01).range(0.05..=20.0)).on_hover_text("The size of an imported model");
-                        });
-                        if let Some((good, message)) = &self.status {
-                            ui.label(egui::RichText::new(message).color(if *good { color::GREEN } else { color::ROSE }));
-                        }
                     });
                 });
             });

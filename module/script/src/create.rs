@@ -167,7 +167,7 @@ impl Creator {
             ui.horizontal_wrapped(|ui| {
                 ui.label(widget::hint("Name"));
                 ui.add(egui::TextEdit::singleline(&mut self.events[number].name).desired_width(240.0).hint_text("(optional)"));
-                ui.label(widget::hint(&format!("Script number {}: give it to a sign, a trigger or a character on the 3D Maps page.", FIRST_SCRIPT as usize + number)));
+                ui.label(widget::hint(&format!("Script number {}", FIRST_SCRIPT as usize + number)));
             });
             match model::step_count(&self.events[number]) {
                 Ok(count) => {
@@ -185,7 +185,6 @@ impl Creator {
 
     /// Draws the tab.
     pub fn ui(&mut self, ui: &mut egui::Ui, sd: Option<&SdCard>) {
-        ui.label(widget::hint("Scripts made of blocks, without code. A script can show texts, ask questions, test flags and items, give items and Pokémon, start battles and send the player to a map."));
         ui.add_space(6.0);
         let Some(sd) = sd else {
             widget::missing_card(ui, "Choose the SD card on the Home page to create scripts.");
@@ -274,7 +273,7 @@ fn condition_fields(ui: &mut egui::Ui, condition: &mut Condition) {
             number_field(ui, "", value, 65535);
         }
         Condition::Ask => {
-            ui.label(widget::hint("The text of the block before is the question."));
+            ui.label(widget::hint("Asks the text of the block before."));
         }
     }
 }

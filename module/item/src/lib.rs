@@ -19,11 +19,14 @@ use sango_ui::theme::color;
 use sango_ui::{egui, widget, Module, Session};
 use std::path::PathBuf;
 
-/// The width of the card of the icon, in points.
-const ICON_CARD_WIDTH: f32 = 230.0;
 
 /// The width of one column of groups, in points.
-const COLUMN_WIDTH: f32 = 470.0;
+const COLUMN_MIN: f32 = 320.0;
+/// From this width of a column, the lines of the HP and of the PP that an item restores also have a bar.
+const WIDE_COLUMN: f32 = 400.0;
+const COLUMN_MAX: f32 = 460.0;
+/// The room between two cards.
+const GAP: f32 = 8.0;
 
 /// The items of the romfs, to show examples in the notes.
 struct Index {
@@ -79,6 +82,8 @@ pub struct Item {
     icons: icons::ItemIcons,
     tools: tools::Tools,
     store: custom::Store,
+    /// The width of the column of cards that is being drawn: the bars follow it.
+    column: f32,
     /// The language of the texts of a new item.
     custom_language: usize,
     /// The rules that replace the code of the held items of the game.
@@ -113,6 +118,7 @@ impl Default for Item {
             icons: icons::ItemIcons::default(),
             tools: tools::Tools::default(),
             store: custom::Store::default(),
+            column: COLUMN_MAX,
             custom_language: sango_ui::language::preferred(),
             game_rules: sango_rules::game_files::Store::new(&sango_rules::game_files::ITEMS),
             draft: None,
@@ -366,6 +372,7 @@ impl Item {
                             import: "Reads the CSV files of all the items.",
                             reset: "Reset one item or all the items, for the parts that you choose.",
                         },
+                        all: false,
                     },
                 );
                 (add, delete, export, import, reset_more, save) = (clicks.new, clicks.delete, clicks.export, clicks.import, clicks.reset, clicks.save);
@@ -502,8 +509,9 @@ impl Item {
 
     /// A line with a bar and the number: for a value that has a usual range. The number can go beyond the bar.
     fn bar_line(&self, ui: &mut egui::Ui, item: &mut ItemData, key: &str, bar_min: i32, bar_max: i32) {
+        let bar_width = (self.column - 250.0).clamp(50.0, 180.0);
         self.line(ui, item, key, |ui, value, def| {
-            widget::value_bar(ui, value, bar_min, bar_max);
+            widget::value_bar_sized(ui, value, bar_min, bar_max, bar_width);
             widget::spin(ui, value, def.min() as f64, def.max() as f64);
         });
     }
@@ -526,7 +534,7 @@ impl Item {
                 let (shown, more) = index.examples(def, *value, self.item);
                 if !shown.is_empty() {
                     let more = if more > 0 { format!(" +{more}") } else { String::new() };
-                    ui.label(widget::hint(&format!("{}{more}", shown.iter().take(2).copied().collect::<Vec<_>>().join(", "))));
+                    widget::help(ui, &format!("Same value: {}{more}.", shown.join(", ")));
                 }
             }
         });
@@ -566,10 +574,27 @@ impl Item {
         });
     }
 
+    /// One column of cards.
+    fn column_of(&mut self, ui: &mut egui::Ui, session: &Session, item: &mut ItemData, pockets_table: &mut [u8], cards: &[Card]) {
+        ui.vertical(|ui| {
+            ui.set_width(self.column);
+            for &card in cards {
+                match card {
+                    Card::Texts => widget::card(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        self.texts_ui(ui, session);
+                    }),
+                    Card::Icon => self.icon_card(ui, session),
+                    Card::Data(group) => self.group(ui, item, pockets_table, group),
+                }
+            }
+        });
+    }
+
     /// A card of a group: the title, what `add` draws, and the word "unused" for the fields of the group that no code reads.
     fn card(&self, ui: &mut egui::Ui, group: Group, add: impl FnOnce(&mut egui::Ui)) {
         widget::card(ui, |ui| {
-            ui.set_min_width(COLUMN_WIDTH - 36.0);
+            ui.set_min_width(ui.available_width());
             ui.label(widget::title(group.title()));
             ui.add_space(4.0);
             add(ui);
@@ -580,16 +605,15 @@ impl Item {
                 });
             }
         });
-        ui.add_space(10.0);
     }
 
     /// The group "Shop and Bag".
     fn shop_group(&self, ui: &mut egui::Ui, item: &mut ItemData) {
         self.card(ui, Group::Shop, |ui| {
-            egui::Grid::new("item_shop").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+            egui::Grid::new("item_shop").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                 self.line(ui, item, "price", |ui, value, def| {
                     widget::spin(ui, value, def.min() as f64, def.max() as f64);
-                    ui.label(widget::hint(&format!("× 10 = {} Poké Dollars", *value * 10)));
+                    ui.label(widget::hint(&format!("× 10 = {}", *value * 10))).on_hover_text("The price in Poké Dollars.");
                 });
                 self.choice_line(ui, item, "pocket", &data::POCKETS);
                 self.choice_line(ui, item, "category", &data::CATEGORIES);
@@ -605,7 +629,7 @@ impl Item {
     /// The group "Held item".
     fn held_group(&self, ui: &mut egui::Ui, item: &mut ItemData) {
         self.card(ui, Group::Held, |ui| {
-            egui::Grid::new("item_held").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+            egui::Grid::new("item_held").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                 self.code_line(ui, item, "hold_effect");
                 self.bar_line(ui, item, "hold_power", 0, 100);
                 self.code_line(ui, item, "fling_effect");
@@ -626,7 +650,7 @@ impl Item {
     fn use_group(&self, ui: &mut egui::Ui, item: &mut ItemData, pockets_table: &mut [u8]) {
         let item_number = self.item;
         self.card(ui, Group::Use, |ui| {
-            egui::Grid::new("item_use").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+            egui::Grid::new("item_use").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                 self.code_line(ui, item, "field_use");
                 self.choice_line(ui, item, "battle_use", &data::BATTLE_USES);
             });
@@ -682,7 +706,7 @@ impl Item {
             self.chips(ui, item, &["revive", "revive_all", "level_up", "evolve", "pp_up", "pp_max", "guard_stat_stages"]);
             ui.add_space(8.0);
             ui.label(egui::RichText::new("Stat stages in battle").strong());
-            egui::Grid::new("item_stages").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+            egui::Grid::new("item_stages").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                 for key in ["raise_attack", "raise_defense", "raise_sp_atk", "raise_sp_def", "raise_speed", "raise_accuracy"] {
                     self.bar_line(ui, item, key, 0, 6);
                 }
@@ -690,7 +714,7 @@ impl Item {
             });
             ui.add_space(8.0);
             ui.label(egui::RichText::new("Restores").strong());
-            egui::Grid::new("item_restore").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+            egui::Grid::new("item_restore").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                 self.hp_line(ui, item);
                 self.pp_line(ui, item);
             });
@@ -704,11 +728,13 @@ impl Item {
         self.label(ui, item, hp, &["restore_hp"]);
         ui.horizontal(|ui| {
             let mut on = flag.get(&item.bytes) != 0;
-            widget::chip(ui, "Restores HP", &mut on);
+            widget::chip(ui, "On", &mut on).on_hover_text("The item restores HP.");
             flag.set(&mut item.bytes, on as i32);
             let mut value = hp.get(&item.bytes);
             let before = value;
-            widget::value_bar(ui, &mut value, 0, 200);
+            if self.column >= WIDE_COLUMN {
+                widget::value_bar_sized(ui, &mut value, 0, 200, (self.column - 300.0).clamp(50.0, 180.0));
+            }
             widget::spin(ui, &mut value, hp.min() as f64, hp.max() as f64);
             ui.label(widget::hint(match value {
                 255 => "all the HP",
@@ -731,7 +757,7 @@ impl Item {
         ui.horizontal(|ui| {
             let mode = if Self::def("restore_all_pp").get(&item.bytes) != 0 { 2 } else { Self::def("restore_pp").get(&item.bytes) as usize };
             let mut chosen = mode;
-            let combo = egui::ComboBox::from_id_salt("pp_mode").selected_text(MODES[mode]).width(100.0).show_ui(ui, |ui| {
+            let combo = egui::ComboBox::from_id_salt("pp_mode").selected_text(MODES[mode]).width(80.0).show_ui(ui, |ui| {
                 for (place, name) in MODES.iter().enumerate() {
                     let row = ui.selectable_label(chosen == place, *name);
                     widget::scroll_to_chosen(ui, &row, chosen == place);
@@ -749,7 +775,9 @@ impl Item {
             }
             let mut value = pp.get(&item.bytes);
             let before = value;
-            widget::value_bar(ui, &mut value, 0, 20);
+            if self.column >= WIDE_COLUMN {
+                widget::value_bar_sized(ui, &mut value, 0, 20, (self.column - 300.0).clamp(50.0, 180.0));
+            }
             widget::spin(ui, &mut value, pp.min() as f64, pp.max() as f64);
             ui.label(widget::hint(if value == 127 { "all the PP" } else { "PP" }));
             if value != before {
@@ -762,7 +790,7 @@ impl Item {
     /// The group "Effort values".
     fn ev_group(&self, ui: &mut egui::Ui, item: &mut ItemData) {
         self.card(ui, Group::Evs, |ui| {
-            egui::Grid::new("item_evs").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+            egui::Grid::new("item_evs").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                 for (value, flag) in [("ev_hp_value", "ev_hp"), ("ev_attack_value", "ev_attack"), ("ev_defense_value", "ev_defense"), ("ev_sp_atk_value", "ev_sp_atk"), ("ev_sp_def_value", "ev_sp_def"), ("ev_speed_value", "ev_speed")] {
                     self.amount_line(ui, item, value, flag, -30, 30);
                 }
@@ -775,7 +803,7 @@ impl Item {
     /// The group "Friendship".
     fn friendship_group(&self, ui: &mut egui::Ui, item: &mut ItemData) {
         self.card(ui, Group::Friendship, |ui| {
-            egui::Grid::new("item_friendship").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+            egui::Grid::new("item_friendship").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                 for (value, flag) in [("friendship_1_value", "friendship_1"), ("friendship_2_value", "friendship_2"), ("friendship_3_value", "friendship_3")] {
                     self.amount_line(ui, item, value, flag, -20, 20);
                 }
@@ -798,6 +826,14 @@ impl Item {
     /// The texts of the open item: a new item keeps them in its own file.
     fn texts_ui(&mut self, ui: &mut egui::Ui, session: &Session) {
         let id = self.item;
+        ui.horizontal(|ui| {
+            ui.label("Language").on_hover_text("The language of the texts that the page shows and changes.");
+            if self.store.find(id).is_some() {
+                sango_ui::language::menu(ui, "item_new_language", &mut self.custom_language, None);
+            } else {
+                sango_ui::language::menu(ui, "item_text_language", &mut self.texts.language, None);
+            }
+        });
         if let Some(entry) = self.store.find_mut(id) {
             let mut language = self.custom_language;
             custom::texts_ui(ui, entry, &mut language);
@@ -815,57 +851,44 @@ impl Item {
         }
     }
 
-    /// The page: the texts and the icon, the reactions, then the groups of the data in one or two columns.
+    /// The page: columns of cards, as many as the window has room for. The reactions are under the first two columns, which
+    /// are short: they can grow there and stay in sight.
     fn page_view(&mut self, ui: &mut egui::Ui, session: &Session) {
+        use Card::{Data, Icon, Texts};
         let Some(mut item) = self.data.take() else { return };
         let mut pockets_table = std::mem::take(&mut self.pockets);
-        let id = self.item;
-        if self.store.find(id).is_some() {
-            sango_ui::language::bar(ui, "item_new_language", &mut self.custom_language);
-        } else {
-            sango_ui::language::bar(ui, "item_text_language", &mut self.texts.language);
-        }
         egui::ScrollArea::vertical().id_salt("item_page").auto_shrink([false, false]).show(ui, |ui| {
-            let columns = (((ui.available_width() + 10.0) / (COLUMN_WIDTH + 10.0)).floor() as usize).clamp(1, 2);
-            let width = COLUMN_WIDTH * columns as f32 + 10.0 * (columns - 1) as f32;
-            ui.vertical(|ui| {
-                ui.set_width(width);
-                // The texts, with the icon on their right.
-                ui.horizontal_top(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(width - ICON_CARD_WIDTH - 10.0);
-                        widget::card(ui, |ui| {
-                            ui.set_min_width(width - ICON_CARD_WIDTH - 46.0);
-                            self.texts_ui(ui, session);
-                        });
-                    });
-                    ui.add_space(10.0);
-                    self.icon_card(ui, session);
-                });
-                ui.add_space(10.0);
-                widget::card(ui, |ui| {
-                    ui.set_min_width(width - 36.0);
-                    self.reactions_ui(ui, session);
-                });
-            });
-            ui.add_space(10.0);
-            let layout: Vec<Vec<Group>> = if columns == 2 {
-                vec![vec![Group::Shop, Group::Use, Group::Friendship, Group::Evs], vec![Group::Held, Group::Effects]]
-            } else {
-                vec![Group::ALL.to_vec()]
+            let room = ui.available_width();
+            let columns = (((room + GAP) / (COLUMN_MIN + GAP)).floor() as usize).clamp(1, 4);
+            self.column = ((room - (columns - 1) as f32 * GAP) / columns as f32).floor().min(COLUMN_MAX);
+            // The columns that have the reactions under them, then the other ones.
+            let (first, others): (&[&[Card]], &[&[Card]]) = match columns {
+                4 => (&[&[Texts, Data(Group::Friendship)], &[Icon, Data(Group::Use)]], &[&[Data(Group::Shop), Data(Group::Effects)], &[Data(Group::Held), Data(Group::Evs)]]),
+                3 => (&[&[Texts, Data(Group::Friendship), Data(Group::Evs)], &[Icon, Data(Group::Use), Data(Group::Held)]], &[&[Data(Group::Shop), Data(Group::Effects)]]),
+                2 => (&[&[Texts, Data(Group::Friendship), Data(Group::Held), Data(Group::Evs)], &[Icon, Data(Group::Use), Data(Group::Shop), Data(Group::Effects)]], &[]),
+                _ => (&[&[Texts, Icon, Data(Group::Use), Data(Group::Friendship), Data(Group::Shop), Data(Group::Held), Data(Group::Effects), Data(Group::Evs)]], &[]),
             };
+            let width = first.len() as f32 * self.column + (first.len() - 1) as f32 * GAP;
             ui.horizontal_top(|ui| {
-                for column in layout {
-                    ui.vertical(|ui| {
-                        ui.set_width(COLUMN_WIDTH);
-                        for group in column {
-                            self.group(ui, &mut item, &mut pockets_table, group);
+                ui.spacing_mut().item_spacing.x = GAP;
+                ui.vertical(|ui| {
+                    ui.set_width(width);
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = GAP;
+                        for column in first {
+                            self.column_of(ui, session, &mut item, &mut pockets_table, column);
                         }
                     });
-                    ui.add_space(10.0);
+                    widget::card(ui, |ui| {
+                        ui.set_width(width - 22.0);
+                        ui.label(widget::title("Reactions"));
+                        egui::ScrollArea::horizontal().id_salt("item_reactions").show(ui, |ui| self.reactions_ui(ui, session));
+                    });
+                });
+                for column in others {
+                    self.column_of(ui, session, &mut item, &mut pockets_table, column);
                 }
             });
-            ui.add_space(10.0);
         });
         // A reset or an import reads the files again: the data of this frame is then forgotten.
         if self.loaded.is_some() {
@@ -881,6 +904,14 @@ impl Item {
             self.pockets = pockets_table;
         }
     }
+}
+
+/// One card of the page.
+#[derive(Clone, Copy)]
+enum Card {
+    Texts,
+    Icon,
+    Data(Group),
 }
 
 /// Lets the page focus a menu: a click or the arrows of the page make it active, then Up and Down change the choice.

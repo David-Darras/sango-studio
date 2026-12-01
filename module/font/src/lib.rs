@@ -312,7 +312,7 @@ impl FontPage {
                 }
             });
             if !single {
-                ui.label(widget::hint(&format!("One file for each language (language {language}): it cannot be saved for the game yet.")));
+                ui.label(widget::hint(&format!("Language {language}: it cannot be saved for the game yet.")));
             }
             if let Some((ok, message)) = &self.status {
                 if !message.is_empty() {

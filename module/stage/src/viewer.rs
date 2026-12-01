@@ -380,9 +380,8 @@ impl StageViewer {
         }
         let missing = missing(shown.choreography);
         if !missing.is_empty() {
-            ui.label(widget::hint(&format!("In this file, the preview does not show: {}.", missing.join(", "))));
+            ui.label(widget::hint("ℹ")).on_hover_text(format!("The preview does not show: {}.", missing.join(", ")));
         }
-        ui.label(widget::hint("The preview follows the rules of the game. The light, the sky, the random numbers of the particles and the shadows are not the ones of the game."));
     }
 }
 

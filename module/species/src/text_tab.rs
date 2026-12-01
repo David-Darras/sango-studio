@@ -54,6 +54,8 @@ pub(crate) const FIELDS: [Field; 6] = [
 #[derive(Default)]
 pub struct TextTab {
     archives: Vec<Option<Garc>>,
+    /// The width of a text box of the card.
+    box_width: f32,
     /// The files that were read, as the user changed them. The key is the language and the file.
     files: HashMap<(usize, usize), TextFile>,
     /// The files as they were read or saved: to know what changed.
@@ -161,13 +163,21 @@ impl TextTab {
         // The name of the species, for every form: the form name stays in the CSV files.
         let fields = [&FIELDS[0], &FIELDS[1], &FIELDS[2]];
         widget::card(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            // The text boxes take all the width of the card: the lines look as in the game.
+            self.box_width = (ui.available_width() - 34.0).max(150.0);
             ui.horizontal(|ui| {
                 ui.label(widget::title("Texts"));
                 if self.changed() {
                     widget::badge(ui, "Not saved", color::AMBER);
                 }
             });
-            egui::Grid::new("species_texts").num_columns(2).spacing(egui::vec2(8.0, 6.0)).show(ui, |ui| {
+            // The language of these texts.
+            ui.horizontal(|ui| {
+                ui.label("Language").on_hover_text("The language of the texts that the page shows and changes.");
+                sango_ui::language::menu(ui, "species_text_language", &mut self.language, None);
+            });
+            ui.vertical(|ui| {
                 for field in fields {
                     // The name of the field is blue when the text is not as in the game, and ↺ puts back the text of the game.
                     let (language, line) = (self.language, Self::line_of(field, species, place));
@@ -184,8 +194,7 @@ impl TextTab {
                     if let (true, Some(text)) = (back, game) {
                         self.put_back(language, field.file, line, text);
                     }
-                    ui.vertical(|ui| self.edit(ui, sd, field, species, place));
-                    ui.end_row();
+                    self.edit(ui, sd, field, species, place);
                 }
             });
         });
@@ -234,7 +243,7 @@ impl TextTab {
             return;
         };
         let buffer = self.buffers.entry(key).or_insert(original);
-        let response = sango_ui::game_text::edit(ui, key, buffer, if field.rows == 1 { 1 } else { 3 }, 300.0);
+        let response = sango_ui::game_text::edit(ui, key, buffer, if field.rows == 1 { 1 } else { 3 }, self.box_width);
         if response.changed() {
             match file.set_text(line, buffer) {
                 Ok(()) => {

@@ -2,7 +2,7 @@
 //! changes the name, the ability, the gender and the experience.
 
 use crate::context::GameData;
-use crate::controls::{menu, text_field};
+use crate::controls::{menu, menu_showing, text_field};
 use crate::data::Trainer;
 use crate::pokemon::{self, Pokemon, MAX_EV, MAX_EV_TOTAL, STAT_NAMES};
 use sango_species::menus;
@@ -167,8 +167,8 @@ macro_rules! line {
 fn section(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) {
     ui.vertical(|ui| {
         widget::card(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.label(widget::title(title));
-            ui.add_space(4.0);
             content(ui);
         });
     });
@@ -182,15 +182,11 @@ pub fn show(ui: &mut egui::Ui, data: &mut GameData, lists: &Lists, trainer: &Tra
     if data.species(pokemon.species(), pokemon.form()).is_none() {
         widget::badge(ui, "Species not known: its pack is not on the SD card", color::AMBER);
     }
-    ui.horizontal_wrapped(|ui| {
-        section(ui, "Pokémon", |ui| identity(ui, data, lists, pokemon, file));
-        ui.vertical(|ui| {
-            section(ui, "Moves", |ui| moves(ui, data, pokemon, file));
-            ui.add_space(8.0);
-            section(ui, "Statistics", |ui| statistics(ui, data, pokemon, file, in_party));
-            ui.add_space(8.0);
-            section(ui, "Where it comes from", |ui| origin(ui, trainer, pokemon, file));
-        });
+    widget::card_columns(ui, "save_pokemon", 390.0, 470.0, 4, |ui, number| match number {
+        0 => section(ui, "Pokémon", |ui| identity(ui, data, lists, pokemon, file)),
+        1 => section(ui, "Moves", |ui| moves(ui, data, pokemon, file)),
+        2 => section(ui, "Statistics", |ui| statistics(ui, data, pokemon, file, in_party)),
+        _ => section(ui, "Where it comes from", |ui| origin(ui, trainer, pokemon, file)),
     });
 }
 
@@ -280,7 +276,8 @@ fn identity(ui: &mut egui::Ui, data: &mut GameData, lists: &Lists, pokemon: &mut
         line!(ui, "Nature", pokemon, file, nature, set_nature, {
             let names: Vec<String> = data.natures.natures.iter().map(|n| format!("{}  ({})", n.name, n.summary())).collect();
             let mut at = usize::from(pokemon.nature());
-            if menu(ui, "nature", &mut at, &names, 260.0) {
+            let shown = data.natures.natures.get(at).map_or_else(|| format!("Value {at}"), |n| n.name.clone());
+            if menu_showing(ui, "nature", &mut at, &names, &shown, 150.0) {
                 pokemon.set_nature(at as u8);
             }
         });

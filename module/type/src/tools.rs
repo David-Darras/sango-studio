@@ -10,7 +10,9 @@
 //! | Types | `type/types.csv`, the folder `type/icon` |
 //! | Names | the file of the names of the types, `text/<language>/18.bin` |
 
-use crate::{chart, icons, texts, types, Type};
+use crate::icons::{self, TypeIcons};
+use crate::{chart, texts, types, Type, GAME_TYPES};
+use sango_core::text::LANGUAGES;
 use sango_core::{Backup, SdCard};
 use sango_ui::theme::color;
 use sango_ui::{egui, widget, Session};
@@ -68,19 +70,64 @@ pub struct Tools {
     pub parts: [bool; 3],
     /// The parts of the CSV files: Types, Chart, Names.
     pub csv_parts: [bool; 3],
-    /// The windows of the buttons Export and Import.
+    /// The windows of the buttons Export all and Import all.
     pub export_open: bool,
     pub import_open: bool,
+    /// True when a window just opened: its first check box takes the keys.
+    pub focus_window: bool,
+    /// True when these windows take the icons too.
+    pub icons: bool,
 }
 
 impl Default for Tools {
     fn default() -> Self {
-        Tools { history: Vec::new(), reset_open: false, parts: [true, false, false], csv_parts: [true; 3], export_open: false, import_open: false }
+        Tools { history: Vec::new(), reset_open: false, parts: [true, false, false], csv_parts: [true; 3], export_open: false, import_open: false, focus_window: false, icons: true }
     }
 }
 
 /// The CSV parts: the part, the name of the file, and the label. The types come first: the chart needs them.
 const CSV_PARTS: [(Part, &str, &str); 3] = [(Part::Types, "types.csv", "Types"), (Part::Chart, "type_chart.csv", "Chart"), (Part::Names, "type_texts.csv", "Names")];
+
+/// The folder of the pictures of the icons, in the folder of an export.
+const ICON_FOLDER: &str = "type_icons";
+
+/// The type and the language of the name of a picture of an export, as in `type_9_en.png`.
+fn icon_named(path: &Path) -> Option<(usize, usize)> {
+    if !path.extension()?.to_str()?.eq_ignore_ascii_case("png") {
+        return None;
+    }
+    let (id, folder) = path.file_stem()?.to_str()?.strip_prefix("type_")?.split_once('_')?;
+    Some((id.parse().ok()?, LANGUAGES.iter().position(|language| language.folder == folder)?))
+}
+
+/// Gives their new icon to the types that the pictures of a folder name. A picture that looks like the icon of now changes
+/// nothing. Gives the number of icons that changed.
+fn import_icons(sd: &SdCard, folder: &Path) -> Result<usize, String> {
+    // The types of the SD card (the table that was just imported, when it is ticked) tell which types exist.
+    let list = sd.read(types::SD_PATH).and_then(|b| String::from_utf8(b).ok()).and_then(|t| types::TypeList::from_csv(&t).ok()).unwrap_or_default();
+    let known = list.ids();
+    let mut icons = TypeIcons::default();
+    icons.load_card(Some(sd));
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?.flatten().map(|entry| entry.path()).filter(|path| icon_named(path).is_some()).collect();
+    // The English icons first: the other languages of a new type are compared with them.
+    files.sort_by_key(|path| icon_named(path).map(|(id, language)| (id, language != icons::ENGLISH, language)));
+    let mut changed = 0;
+    for path in files {
+        let Some((id, language)) = icon_named(&path) else { continue };
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if !known.contains(&id) {
+            return Err(format!("{name}: there is no type {id}."));
+        }
+        let picture = image::open(&path).map_err(|e| format!("{name}: {e}"))?.to_rgba8();
+        if icons.rgba(id, language).is_some_and(|now| now == *picture.as_raw()) {
+            continue;
+        }
+        icons.import(id, language, &path).map_err(|message| format!("{name}: {message}"))?;
+        changed += 1;
+    }
+    icons.save(sd)?;
+    Ok(changed)
+}
 
 /// Copies the files of some parts.
 fn snapshot(sd: &SdCard, parts: &[Part], label: String) -> Backup {
@@ -201,7 +248,7 @@ impl Type {
         }
     }
 
-    /// The windows of the buttons Export and Import: the CSV files of the types, for the parts that the user ticks.
+    /// The windows of the buttons Export all and Import all: the CSV files and the icons of the types, for what the user ticks.
     pub fn csv_windows(&mut self, ctx: &egui::Context, session: &Session) {
         for import in [false, true] {
             let shown = if import { self.tools.import_open } else { self.tools.export_open };
@@ -211,27 +258,37 @@ impl Type {
             let mut open = true;
             let mut run = false;
             let mut close = false;
-            let title = if import { "Import CSV files" } else { "Export CSV files" };
+            let title = if import { "Import all" } else { "Export all" };
             egui::Window::new(title).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).open(&mut open).show(ctx, |ui| {
-                ui.set_max_width(460.0);
+                ui.set_width(300.0);
+                ui.label(widget::title("Tables (CSV)"));
                 for (place, (_, file, label)) in CSV_PARTS.iter().enumerate() {
-                    ui.checkbox(&mut self.tools.csv_parts[place], format!("{label} ({file})"));
+                    let response = widget::checkbox(ui, &mut self.tools.csv_parts[place], label).on_hover_text(*file);
+                    if place == 0 && std::mem::take(&mut self.tools.focus_window) {
+                        widget::set_active_id(ui, response.id);
+                    }
                 }
                 ui.add_space(6.0);
-                ui.label(widget::hint(if import { "Choose the folder of the files: they are checked, then the changes go on the SD card." } else { "Choose a folder for the files." }));
+                ui.label(widget::title("Files"));
+                widget::checkbox(ui, &mut self.tools.icons, "Icons (PNG)").on_hover_text(format!("In the folder \"{ICON_FOLDER}\": one picture for each type and each language."));
+                ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    let any = self.tools.csv_parts.iter().any(|on| *on) && (!import || session.sd.is_some());
+                    let any = (self.tools.icons || self.tools.csv_parts.iter().any(|on| *on)) && (!import || session.sd.is_some());
                     ui.add_enabled_ui(any, |ui| {
-                        run = widget::button_styled(ui, egui::RichText::new(if import { "Import" } else { "Export" }).color(color::WHITE), Some(color::ACCENT));
+                        let label = egui::RichText::new(if import { "Choose the folder and import" } else { "Choose the folder and export" }).color(color::WHITE);
+                        run = widget::button_styled(ui, label, Some(color::ACCENT));
                     });
                     close = widget::button(ui, "Cancel");
                 });
             });
             if run {
-                if import {
-                    self.import_csv_files(session);
-                } else {
-                    self.export_csv_files(session);
+                let title = if import { "Folder of the files to import" } else { "Folder for the export" };
+                if let Some(folder) = rfd::FileDialog::new().set_title(title).pick_folder() {
+                    if import {
+                        self.import_all(session, &folder);
+                    } else {
+                        self.export_all(session, &folder);
+                    }
                 }
             }
             if run || close || !open {
@@ -244,9 +301,86 @@ impl Type {
         }
     }
 
-    /// Writes the CSV files of the ticked parts in a folder that the user chooses.
-    fn export_csv_files(&mut self, session: &Session) {
-        let Some(folder) = rfd::FileDialog::new().set_title("Folder for the CSV files").pick_folder() else { return };
+    /// Writes what is ticked in a folder.
+    pub fn export_all(&mut self, session: &Session, folder: &Path) {
+        self.status = None;
+        if self.tools.csv_parts.iter().any(|on| *on) {
+            self.export_csv_files(session, folder);
+        }
+        if !self.tools.icons || self.status.as_ref().is_some_and(|(ok, _)| !ok) {
+            return;
+        }
+        let before = self.status.take().map_or_else(String::new, |(_, message)| message);
+        self.status = Some(match self.export_icons(&folder.join(ICON_FOLDER)) {
+            Ok(count) => (true, format!("{before} {count} icons written.").trim().to_string()),
+            Err(message) => (false, message),
+        });
+    }
+
+    /// Writes every icon in a folder: the icons of the game, and the icons of the user.
+    fn export_icons(&self, folder: &Path) -> Result<usize, String> {
+        std::fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
+        let mut written = 0;
+        for id in self.list.ids() {
+            for (language, names) in LANGUAGES.iter().enumerate() {
+                // A new type shows its English icon in a language that has none: it has no file there.
+                let own = id < GAME_TYPES || self.icons.has_override(id, language);
+                if own && self.icons.rgba(id, language).is_some() {
+                    self.icons.export(id, language, &folder.join(format!("type_{id}_{}.png", names.folder)))?;
+                    written += 1;
+                }
+            }
+        }
+        Ok(written)
+    }
+
+    /// Reads what is ticked from a folder, checks it, and writes the changes on the SD card. One Undo takes all of it back.
+    pub fn import_all(&mut self, session: &Session, folder: &Path) {
+        let Some(sd) = session.sd.as_ref() else { return };
+        let mut parts: Vec<Part> = CSV_PARTS.iter().enumerate().filter(|(place, _)| self.tools.csv_parts[*place]).map(|(_, (part, _, _))| *part).collect();
+        // The icons are among the files of the types.
+        if self.tools.icons && !parts.contains(&Part::Types) {
+            parts.push(Part::Types);
+        }
+        let backup = snapshot(sd, &parts, format!("Import from {}", folder.display()));
+        let mut report = Vec::new();
+        let mut failure = None;
+        for (place, (part, file, label)) in CSV_PARTS.iter().enumerate() {
+            let path = folder.join(file);
+            if !self.tools.csv_parts[place] || !path.is_file() {
+                continue;
+            }
+            let outcome = std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display())).and_then(|text| self.import_one(*part, &text, sd));
+            match outcome {
+                Ok(count) => report.push(format!("{label} {count}")),
+                Err(message) => {
+                    failure = Some(format!("{file}: {message}"));
+                    break;
+                }
+            }
+        }
+        let inside = folder.join(ICON_FOLDER);
+        if failure.is_none() && self.tools.icons && inside.is_dir() {
+            match import_icons(sd, &inside) {
+                Ok(count) => report.push(format!("Icons {count}")),
+                Err(message) => failure = Some(message),
+            }
+        }
+        if let Some(message) = failure {
+            self.finish(backup, session, "Import stopped.");
+            self.status = Some((false, format!("{message} The files that were already written can be undone.")));
+            return;
+        }
+        if report.is_empty() {
+            self.status = Some((false, format!("No file of what is ticked is in {}.", folder.display())));
+            return;
+        }
+        let done = format!("Imported ({}).", report.join(", "));
+        self.finish(backup, session, &done);
+    }
+
+    /// Writes the CSV files of the ticked parts in a folder.
+    fn export_csv_files(&mut self, session: &Session, folder: &Path) {
         let sd = session.sd.as_ref();
         let mut written = Vec::new();
         let mut result: Result<(), String> = Ok(());
@@ -274,41 +408,6 @@ impl Type {
             Ok(()) => (true, format!("Exported {} to {}.", written.join(", "), folder.display())),
             Err(message) => (false, message),
         });
-    }
-
-    /// Reads the CSV files of the ticked parts from a folder that the user chooses, checks them, and writes the changes.
-    fn import_csv_files(&mut self, session: &Session) {
-        let Some(sd) = session.sd.as_ref() else { return };
-        let Some(folder) = rfd::FileDialog::new().set_title("Folder of the CSV files").pick_folder() else { return };
-        let parts: Vec<Part> = CSV_PARTS.iter().enumerate().filter(|(place, _)| self.tools.csv_parts[*place]).map(|(_, (part, _, _))| *part).collect();
-        let backup = snapshot(sd, &parts, format!("Import of CSV files from {}", folder.display()));
-        let mut report = Vec::new();
-        let mut failure = None;
-        for (place, (part, file, label)) in CSV_PARTS.iter().enumerate() {
-            let path = folder.join(file);
-            if !self.tools.csv_parts[place] || !Path::new(&path).is_file() {
-                continue;
-            }
-            let outcome = std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display())).and_then(|text| self.import_one(*part, &text, sd));
-            match outcome {
-                Ok(count) => report.push(format!("{label} {count}")),
-                Err(message) => {
-                    failure = Some(format!("{file}: {message}"));
-                    break;
-                }
-            }
-        }
-        if let Some(message) = failure {
-            self.finish(backup, session, "Import stopped.");
-            self.status = Some((false, format!("{message} The files that were already written can be undone.")));
-            return;
-        }
-        if report.is_empty() {
-            self.status = Some((false, format!("No file of the ticked parts is in {}.", folder.display())));
-            return;
-        }
-        let done = format!("Imported ({}).", report.join(", "));
-        self.finish(backup, session, &done);
     }
 
     /// Checks and applies the text of one CSV file. Gives the number of files that were written.
@@ -381,5 +480,67 @@ mod test {
         assert_eq!(chart::Chart::from_bytes(&sd.read(CHART_PATH).unwrap()).unwrap(), changed);
         assert!(page.tools.history.is_empty());
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// With the dump: the icons go out and come back without a change; another picture changes one icon, and an undo takes it back.
+    #[test]
+    fn the_icons_go_out_and_come_back() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let dump = Dump::open(&root).unwrap();
+        let outer = std::env::temp_dir().join(format!("sango_type_all_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&outer);
+        std::fs::create_dir_all(outer.join("sd")).unwrap();
+        std::fs::create_dir_all(outer.join("out")).unwrap();
+        let sd = SdCard::open(outer.join("sd").to_str().unwrap()).unwrap();
+        let session = Session { dump: Some(Dump::open(&root).unwrap()), sd: Some(SdCard::open(outer.join("sd").to_str().unwrap()).unwrap()), ..Session::default() };
+        let mut page = Type::default();
+        page.open(&dump);
+        page.tools.csv_parts = [false; 3];
+        page.export_all(&session, &outer.join("out"));
+        let icons = outer.join("out").join(ICON_FOLDER);
+        assert!(icons.join("type_0_en.png").is_file() && icons.join("type_17_fr.png").is_file(), "{:?}", page.status);
+        page.import_all(&session, &outer.join("out"));
+        assert!(page.status.as_ref().is_some_and(|(ok, message)| *ok && message.starts_with("Nothing changed")), "{:?}", page.status);
+        image::RgbaImage::from_pixel(50, 20, image::Rgba([255, 0, 0, 255])).save(icons.join("type_9_en.png")).unwrap();
+        page.import_all(&session, &outer.join("out"));
+        assert!(sd.read("type/icon/9.bclim").is_some(), "{:?}", page.status);
+        page.undo(&session);
+        assert!(sd.read("type/icon/9.bclim").is_none());
+        let _ = std::fs::remove_dir_all(&outer);
+    }
+
+    /// The window "Export all" takes the keys: Space changes its check boxes, and Ctrl and an arrow go from one to the next.
+    #[test]
+    fn the_keys_choose_what_goes_out() {
+        let mut page = Type::default();
+        page.tools.export_open = true;
+        page.tools.focus_window = true;
+        let session = Session::default();
+        let ctx = egui::Context::default();
+        let frame = |page: &mut Type, key: Option<(egui::Key, egui::Modifiers)>| {
+            let events = key.map(|(key, modifiers)| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
+            let modifiers = key.map_or_else(Default::default, |(_, modifiers)| modifiers);
+            let screen = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0)));
+            for input in [egui::RawInput { screen_rect: screen, events: events.into_iter().collect(), modifiers, ..Default::default() }, egui::RawInput { screen_rect: screen, ..Default::default() }] {
+                let _ = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        widget::set_page_focus(ctx, true);
+                        widget::update_navigation(ui);
+                        page.csv_windows(ui.ctx(), &session);
+                    });
+                });
+            }
+        };
+        for _ in 0..3 {
+            frame(&mut page, None);
+        }
+        frame(&mut page, Some((egui::Key::Space, egui::Modifiers::NONE)));
+        assert_eq!(page.tools.csv_parts, [false, true, true], "the first box has the keys");
+        // Down to the box of the icons.
+        for _ in 0..3 {
+            frame(&mut page, Some((egui::Key::ArrowDown, egui::Modifiers::CTRL)));
+        }
+        frame(&mut page, Some((egui::Key::Space, egui::Modifiers::NONE)));
+        assert!(!page.tools.icons && page.tools.export_open);
     }
 }

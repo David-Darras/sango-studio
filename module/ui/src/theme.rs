@@ -89,17 +89,17 @@ pub fn apply(ctx: &egui::Context) {
     ctx.set_visuals(v);
 
     let mut style = (*ctx.style()).clone();
-    style.spacing.item_spacing = egui::vec2(10.0, 8.0);
-    style.spacing.button_padding = egui::vec2(16.0, 7.0);
-    style.spacing.interact_size.y = 34.0;
-    style.spacing.window_margin = egui::Margin::same(14.0);
-    style.spacing.menu_margin = egui::Margin::same(8.0);
+    style.spacing.item_spacing = egui::vec2(7.0, 4.0);
+    style.spacing.button_padding = egui::vec2(9.0, 2.0);
+    style.spacing.interact_size.y = 24.0;
+    style.spacing.window_margin = egui::Margin::same(10.0);
+    style.spacing.menu_margin = egui::Margin::same(6.0);
     style.spacing.scroll.bar_width = 8.0;
-    style.text_styles.insert(TextStyle::Heading, FontId::proportional(24.0));
-    style.text_styles.insert(TextStyle::Body, FontId::proportional(15.0));
-    style.text_styles.insert(TextStyle::Button, FontId::proportional(15.0));
-    style.text_styles.insert(TextStyle::Small, FontId::proportional(12.5));
-    style.text_styles.insert(TextStyle::Monospace, FontId::monospace(13.5));
+    style.text_styles.insert(TextStyle::Heading, FontId::proportional(19.0));
+    style.text_styles.insert(TextStyle::Body, FontId::proportional(13.5));
+    style.text_styles.insert(TextStyle::Button, FontId::proportional(13.5));
+    style.text_styles.insert(TextStyle::Small, FontId::proportional(11.5));
+    style.text_styles.insert(TextStyle::Monospace, FontId::monospace(12.5));
     ctx.set_style(style);
     // The fields and the menus have an outline, so the user sees that they can be edited (the window may use the light or the dark theme of
     // egui: both get it).

@@ -132,13 +132,13 @@ impl MoveTexts {
     }
 
     /// The texts of a move of the game: a menu of the language, then one box for each field.
-    pub fn compact_ui(&mut self, ui: &mut egui::Ui, sd: Option<&SdCard>, id: usize) {
+    pub fn compact_ui(&mut self, ui: &mut egui::Ui, sd: Option<&SdCard>, id: usize, width: f32) {
         if self.current != Some(id) {
             self.current = Some(id);
             self.buffers.clear();
             self.errors.clear();
         }
-        egui::Grid::new("move_texts").num_columns(2).spacing(egui::vec2(8.0, 6.0)).show(ui, |ui| {
+        ui.vertical(|ui| {
             for field in &FIELDS {
                 // The name of the field is blue when the text is not as in the game, and ↺ puts back the text of the game.
                 let language = self.language;
@@ -155,8 +155,7 @@ impl MoveTexts {
                 if let (true, Some(text)) = (back, game) {
                     self.put_back(language, field.file, id, text);
                 }
-                ui.vertical(|ui| self.edit(ui, sd, field, id));
-                ui.end_row();
+                self.edit(ui, sd, field, id, width);
             }
         });
     }
@@ -190,7 +189,7 @@ impl MoveTexts {
     }
 
     /// The text box of a field in the chosen language, and what is wrong with the text.
-    fn edit(&mut self, ui: &mut egui::Ui, sd: Option<&SdCard>, field: &Field, id: usize) {
+    fn edit(&mut self, ui: &mut egui::Ui, sd: Option<&SdCard>, field: &Field, id: usize, width: f32) {
         let language = self.language;
         self.load(sd, language, field.file);
         let key = (language, field.file, id);
@@ -203,7 +202,7 @@ impl MoveTexts {
             return;
         };
         let buffer = self.buffers.entry(key).or_insert(original);
-        let response = sango_ui::game_text::edit(ui, key, buffer, field.rows, 520.0);
+        let response = sango_ui::game_text::edit(ui, key, buffer, field.rows, width);
         if response.changed() {
             match file.set_text(id, buffer) {
                 Ok(()) => {

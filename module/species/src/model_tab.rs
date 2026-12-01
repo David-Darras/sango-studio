@@ -9,7 +9,8 @@ use sango_core::model::{first_bone_name, parse_model, parse_textures, Model, Tex
 use sango_core::motion::{Motion, MotionPack};
 use sango_core::posing::posed;
 use sango_core::render::{frame_of, render, render_framed_at, Camera};
-use sango_core::{lz, Bundle, Dump, Garc};
+use sango_core::{lz, Bundle, Dump, Garc, SdCard};
+use sango_ui::task::{Outcome, Progress};
 use sango_ui::theme::color;
 use sango_ui::{egui, widget};
 use std::borrow::Cow;
@@ -362,6 +363,25 @@ fn glb_of(loaded: &Loaded) -> Result<Vec<u8>, String> {
     crate::model_export::glb(&loaded.model, &loaded.by_name, &clips)
 }
 
+/// The .glb file of the model that starts at a file: the model, its pictures and its motions.
+fn glb_of_files(files: &dyn Files, species: usize, slot: u8, first: usize) -> Result<Vec<u8>, String> {
+    let (model, textures) = read_model(files, first, false)?;
+    let by_name = textures.iter().map(|texture| (texture.name.clone(), texture.clone())).collect();
+    let (battle, amie) = (read_motion_file(files, first + BATTLE_MOTION_OFFSET), read_motion_file(files, first + AMIE_MOTION_OFFSET));
+    let endless = read_endless(files, first);
+    glb_of(&Loaded { species, form: slot, shiny: false, model, textures, by_name, battle, amie, endless })
+}
+
+/// The species and the slot of the name of a model file of an export, as in `pm0025_0.glb`.
+fn named(path: &Path) -> Option<(usize, u8)> {
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    if extension != "glb" && extension != "gltf" {
+        return None;
+    }
+    let (species, slot) = path.file_stem()?.to_str()?.strip_prefix("pm")?.split_once('_')?;
+    Some((species.parse().ok()?, slot.parse().ok()?))
+}
+
 impl ModelTab {
     /// Opens the archive of a dump.
     pub fn open(&mut self, dump: &Dump) {
@@ -404,6 +424,116 @@ impl ModelTab {
             self.variants_of = None;
             self.loaded = None;
             self.forget_textures();
+        }
+    }
+
+    /// Reads the model files of the SD card again: they changed.
+    pub fn files_changed(&mut self) {
+        let folder = self.sd_folder.clone();
+        self.set_sd_folder(folder, true);
+    }
+
+    /// A tab that is not drawn, to work on all the models: the files of the dump and of the SD card.
+    fn of_files(dump: &Dump, sd: Option<&SdCard>) -> ModelTab {
+        let mut tab = ModelTab::default();
+        tab.sd_folder = sd.map(|sd| sd.models_folder());
+        tab.sd_root = sd.map(|sd| sd.root().to_string_lossy().to_string());
+        tab.open(dump);
+        tab
+    }
+
+    /// The .glb file of the model of a species in a slot, as "Export" writes it. None when the species has no model there.
+    pub fn glb(&self, species: usize, slot: u8) -> Option<Result<Vec<u8>, String>> {
+        let variant = self.models_of(species).into_iter().find(|v| v.slot == slot)?;
+        let files = self.files_of(variant.sd)?;
+        Some(glb_of_files(files, species, slot, variant.file))
+    }
+
+    /// Writes every model as a .glb file in a folder of the computer.
+    pub fn export_all(dump: &Dump, sd: Option<&SdCard>, folder: &Path, progress: &Progress) -> Outcome {
+        let tab = ModelTab::of_files(dump, sd);
+        let species = crate::extras::species_ids();
+        progress.set_total(species.len());
+        let (mut written, mut problems) = (0, Vec::new());
+        'species: for number in species {
+            // One model at a time is in memory.
+            for variant in tab.models_of(number) {
+                if progress.stopped() {
+                    break 'species;
+                }
+                let Some(files) = tab.files_of(variant.sd) else { continue };
+                let name = format!("pm{number:04}_{}.glb", variant.slot);
+                match glb_of_files(files, number, variant.slot, variant.file) {
+                    Ok(bytes) => {
+                        let path = folder.join(name);
+                        std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+                        written += 1;
+                    }
+                    Err(message) => problems.push(format!("{name}: {message}")),
+                }
+            }
+            if !progress.step() {
+                break;
+            }
+        }
+        match problems.first() {
+            None => Ok(format!("{written} models written.")),
+            Some(first) => Err(format!("{written} models written. {} model(s) failed, the first one: {first}", problems.len())),
+        }
+    }
+
+    /// Imports the model files of a folder that the names give a place to. A file that is the same as an export of now changes
+    /// nothing.
+    pub fn import_all(dump: &Dump, sd: &SdCard, folder: &Path, progress: &Progress) -> Outcome {
+        let mut tab = ModelTab::of_files(dump, Some(sd));
+        let (sd_root, dump_root) = (sd.root().to_string_lossy().to_string(), dump.root().to_string_lossy().to_string());
+        let mut files: Vec<PathBuf> = std::fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?.flatten().map(|entry| entry.path()).filter(|path| named(path).is_some()).collect();
+        files.sort();
+        progress.set_total(files.len());
+        let (mut changed, mut problems) = (0, Vec::new());
+        for path in &files {
+            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let done = (|| -> Result<bool, String> {
+                let (species, slot) = named(path).ok_or("a wrong name")?;
+                let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+                match tab.glb(species, slot) {
+                    Some(Ok(now)) if now == bytes => return Ok(false),
+                    Some(_) => {}
+                    None => return Err("the species has no model in this place".into()),
+                }
+                let variants = tab.models_of(species);
+                let has_female = variants.iter().any(|v| v.slot == 1 && v.label == "Female");
+                let form = if species <= crate::SPECIES.len() && has_female && slot > 0 { slot - 1 } else { slot };
+                (tab.variants, tab.form, tab.shows_own_model, tab.top_form) = (variants, slot, true, usize::from(form));
+                let (target, model_name) = tab.import_target(species).ok_or("this model cannot be replaced")?;
+                let file = path.clone();
+                let request = match target {
+                    Target::Pack(species, form) => crate::model_import::Request::Import { file, species, form, model_name, scale: 1.0 },
+                    Target::Game(species, slot) => crate::model_import::Request::ImportGame { file, species, slot, model_name, scale: 1.0 },
+                };
+                // The model of a species or a form of a pack also changes the table of the species.
+                let table_changes = matches!(request, crate::model_import::Request::Import { .. });
+                crate::model_import::run(&sd_root, &dump_root, &request)?;
+                if table_changes {
+                    crate::extras::invalidate();
+                    crate::extras::refresh(Some(sd));
+                }
+                // The files of the SD card are new.
+                tab.set_sd_folder(Some(sd.models_folder()), true);
+                Ok(true)
+            })();
+            match done {
+                Ok(true) => changed += 1,
+                Ok(false) => {}
+                Err(message) => problems.push(format!("{name}: {message}")),
+            }
+            if !progress.step() {
+                break;
+            }
+        }
+        match problems.first() {
+            None => Ok(format!("{changed} models changed.")),
+            Some(first) => Err(format!("{changed} models changed. {} file(s) were not taken, the first one: {first}", problems.len())),
         }
     }
 
@@ -645,10 +775,6 @@ impl ModelTab {
                 }
             });
             self.actions_row(ui, species);
-            if let Some(loaded) = &self.loaded {
-                let triangles: usize = loaded.model.meshes.iter().map(|mesh| mesh.triangles.len()).sum();
-                ui.label(widget::hint(&format!("{} bones · {} meshes · {triangles} triangles · {} pictures", loaded.model.bones.len(), loaded.model.meshes.len(), loaded.textures.len())));
-            }
         });
         ui.add_space(8.0);
         self.motions(ui);

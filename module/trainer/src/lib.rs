@@ -27,7 +27,7 @@ mod model_view;
 mod gen6;
 mod showdown;
 
-const TABS: [&str; 4] = ["General", "Team", "Class", "Messages"];
+const TABS: [&str; 3] = ["General", "Team", "Class"];
 
 
 /// The name of a line of a grid: blue when the value at `$path` of the open trainer is not the one of the game, with ↺ that puts the
@@ -502,6 +502,7 @@ impl Trainer {
         let (Some(open), Some(sd_item_list)) = (self.open.as_mut(), Some(self.item_list.clone())) else { return };
         let language = self.language;
         widget::card(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.label(widget::title("The trainer"));
             ui.add_space(4.0);
             egui::Grid::new("trainer_general").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
@@ -527,7 +528,7 @@ impl Trainer {
                 name!(ui, "Prize money", open, game, trainer.money);
                 ui.horizontal(|ui| {
                     spin(ui, &mut open.trainer.money, 0.0, 255.0);
-                    ui.label(widget::hint("The game multiplies it by the level of the last Pokémon."));
+                    widget::help(ui, "The game multiplies it by the level of the last Pokémon.");
                 });
                 ui.end_row();
 
@@ -545,8 +546,8 @@ impl Trainer {
         });
         ui.add_space(8.0);
         widget::card(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.label(widget::title("Start of the battle"));
-            ui.label(widget::hint("What is on the field when the battle with this trainer starts. The plugin adds it: restart the game after a change."));
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 name!(ui, "Weather", open, game, extras.weather);
@@ -580,8 +581,8 @@ impl Trainer {
         });
         ui.add_space(8.0);
         widget::card(ui, |ui| {
-            ui.label(widget::title("In the battle"));
-            ui.label(widget::hint("How the trainer chooses its moves: each move starts with 100 points, each way of thinking that is on adds or removes points, and the trainer plays one of the moves with the most points. Several can be on. Point at a name to see what it does. Then the items that the trainer uses."));
+            ui.set_min_width(ui.available_width());
+            ui.label(widget::title("In the battle")).on_hover_text("How the trainer chooses its moves: each move starts with 100 points, each way of thinking that is on adds or removes points, and the trainer plays one of the moves with the most points. Several can be on. Point at a name to see what it does. Then the items that the trainer uses.");
             ui.add_space(4.0);
             ai_chips(ui, &mut open.trainer.ai);
             ui.add_space(8.0);
@@ -602,8 +603,14 @@ impl Trainer {
         self.builder.ui(ui, &mut open.team, &mut open.extras);
     }
 
-    /// The Class tab: the class of the trainer (it changes for all the trainers of this class).
+    /// The Class tab: the class of the trainer (it changes for all the trainers of this class). Its pictures or its 3D model
+    /// are at the left, its settings at the right.
     fn class_tab(&mut self, ui: &mut egui::Ui, users: usize, session: &Session) {
+        two_columns(ui, self, |ui, page| page.look_card(ui, session), |ui, page| page.class_data_card(ui, users));
+    }
+
+    /// What the battle shows for the class: its 2D pictures, or its 3D model.
+    fn look_card(&mut self, ui: &mut egui::Ui, session: &Session) {
         let model = self.open.as_ref().map_or(model_view::NO_MODEL, |open| open.class.model_3d);
         if model == model_view::NO_MODEL {
             self.pictures_card(ui, session);
@@ -612,8 +619,8 @@ impl Trainer {
             let sd = session.sd.as_ref();
             let mut action = None;
             widget::card(ui, |ui| {
+                ui.set_min_width(ui.available_width());
                 ui.label(widget::title("3D model of the class"));
-                ui.label(widget::hint(&format!("The battle shows the 3D model {model} (archive 133) for this class, not a 2D picture.")));
                 ui.add_space(4.0);
                 let store = self.store.as_ref();
                 action = self.model_view.ui(ui, model, Store::model_changed(sd, model), sd.is_some(), || store.and_then(|store| store.model_file(sd, model)));
@@ -630,8 +637,6 @@ impl Trainer {
                 }
             }
         }
-        ui.add_space(8.0);
-        self.class_data_card(ui, users);
     }
 
     /// The data of the class.
@@ -640,8 +645,9 @@ impl Trainer {
         let Some(open) = self.open.as_mut() else { return };
         let language = self.language;
         widget::card(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.label(widget::title(&format!("Class {}", open.trainer.class)));
-            ui.label(widget::hint(&format!("{users} trainer(s) have this class: a change here changes all of them.")));
+            ui.label(widget::hint(&format!("{users} trainer(s) have this class")));
             ui.add_space(6.0);
             egui::Grid::new("trainer_class_grid").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
                 name!(ui, "Name", open, game, class_names[language]);
@@ -694,15 +700,14 @@ impl Trainer {
         });
     }
 
-    /// The Messages tab: what the trainer says. A trainer has only some of the kinds of messages, and the list of the game cannot get
-    /// more here.
-    fn messages_tab(&mut self, ui: &mut egui::Ui) {
+    /// What the trainer says. A trainer has only some of the kinds of messages, and the list of the game cannot get more here.
+    fn messages_card(&mut self, ui: &mut egui::Ui) {
         let game = self.game_view();
         let Some(open) = self.open.as_mut() else { return };
         let language = self.language;
         widget::card(ui, |ui| {
-            ui.label(widget::title("Messages"));
-            ui.label(widget::hint("What the trainer says: before the battle, when it loses, after the battle... Only the messages that the game gives to this trainer are here. A message can be shared with another trainer: it changes for both."));
+            ui.set_min_width(ui.available_width());
+            ui.label(widget::title("Messages")).on_hover_text("What the trainer says: before the battle, when it loses, after the battle... Only the messages that the game gives to this trainer are here. A message can be shared with another trainer: it changes for both.");
             ui.add_space(4.0);
             if open.messages.is_empty() {
                 ui.label(widget::hint("This trainer has no message."));
@@ -715,8 +720,7 @@ impl Trainer {
                 if let (true, Some(text)) = (back, game_text) {
                     message.texts[language] = text;
                 }
-                ui.add(egui::TextEdit::multiline(&mut message.texts[language]).desired_rows(3).desired_width(ui.available_width().min(620.0)));
-                ui.add_space(6.0);
+                ui.add(egui::TextEdit::multiline(&mut message.texts[language]).desired_rows(3).desired_width(ui.available_width()));
             }
         });
     }
@@ -728,8 +732,8 @@ impl Trainer {
         let sd = session.sd.as_ref();
         let mut action: Option<(usize, u8)> = None;
         widget::card(ui, |ui| {
-            ui.label(widget::title("2D pictures of the class"));
-            ui.label(widget::hint("The pictures of the trainer in the battle (the whole body and two upper bodies). Export a picture as a PNG, change it, and import it: it keeps the size of the picture of the game."));
+            ui.set_min_width(ui.available_width());
+            ui.label(widget::title("2D pictures of the class")).on_hover_text("The pictures of the trainer in the battle (the whole body and two upper bodies). Export a picture as a PNG, change it, and import it: it keeps the size of the picture of the game.");
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 for kind in 0..data::PICTURE_KINDS.len() {
@@ -998,10 +1002,10 @@ impl Module for Trainer {
                     sango_ui::language::bar(ui, "trainer_language", &mut self.language);
                 }
                 egui::ScrollArea::vertical().id_salt("trainer_tab").auto_shrink([false, false]).show(ui, |ui| match self.tab {
-                    0 => self.general_tab(ui),
+                    // What the trainer says goes beside its settings.
+                    0 => two_columns(ui, self, |ui, page| page.general_tab(ui), |ui, page| page.messages_card(ui)),
                     1 => self.team_tab(ui),
-                    2 => self.class_tab(ui, users, session),
-                    _ => self.messages_tab(ui),
+                    _ => self.class_tab(ui, users, session),
                 });
             });
         }
@@ -1011,6 +1015,34 @@ impl Module for Trainer {
             self.history.track(ui, open.id as u64, open);
         }
     }
+}
+
+/// The narrowest column of [`two_columns`].
+const COLUMN_MIN: f32 = 440.0;
+/// The widest one.
+const COLUMN_MAX: f32 = 620.0;
+
+/// Two parts of the page side by side when the window has room for them, else the second one under the first.
+fn two_columns<T>(ui: &mut egui::Ui, page: &mut T, left: impl FnOnce(&mut egui::Ui, &mut T), right: impl FnOnce(&mut egui::Ui, &mut T)) {
+    let room = ui.available_width();
+    if room < 2.0 * COLUMN_MIN + 8.0 {
+        left(ui, page);
+        ui.add_space(8.0);
+        right(ui, page);
+        return;
+    }
+    let width = ((room - 8.0) / 2.0).floor().min(COLUMN_MAX);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.vertical(|ui| {
+            ui.set_width(width);
+            left(ui, page);
+        });
+        ui.vertical(|ui| {
+            ui.set_width(width);
+            right(ui, page);
+        });
+    });
 }
 
 #[cfg(test)]

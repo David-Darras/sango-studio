@@ -14,12 +14,14 @@
 //! | Texts | `text` |
 //! | Icons | `species/icon` |
 
+use crate::bulk;
 use crate::pokedex_data::{self, PokedexData};
 use crate::text_csv;
 use crate::text_tab::FIELDS;
 use crate::{csv, icon_tab, Species};
 use sango_core::text::{self, TextFile, LANGUAGES};
 use sango_core::{evolution, learnset, Backup, Garc, SdCard};
+use sango_ui::task::Task;
 use sango_ui::theme::color;
 use sango_ui::{egui, widget, Session};
 use std::collections::BTreeSet;
@@ -257,14 +259,24 @@ pub struct Tools {
     pub parts: [bool; 7],
     /// The parts of the CSV files: Data, Moves, Evolutions, Texts.
     pub csv_parts: [bool; 4],
-    /// The windows of the buttons Export and Import.
+    /// The windows of the buttons Export all and Import all.
     pub export_open: bool,
     pub import_open: bool,
+    /// True when a window just opened: its first check box takes the keys.
+    pub focus_window: bool,
+    /// The icons, the cries and the models of these windows.
+    pub files: bulk::Choice,
+    /// The export or the import of these files, while it runs.
+    pub bulk: Option<Task>,
+    /// True when this work is an import: the files are then read again.
+    bulk_import: bool,
+    /// What the CSV files of the same click did.
+    bulk_before: String,
 }
 
 impl Default for Tools {
     fn default() -> Self {
-        Tools { history: Vec::new(), reset_open: false, scope: Scope::Form, parts: [false; 7], csv_parts: [true; 4], export_open: false, import_open: false }
+        Tools { history: Vec::new(), reset_open: false, scope: Scope::Form, parts: [false; 7], csv_parts: [true; 4], export_open: false, import_open: false, focus_window: false, files: bulk::Choice::default(), bulk: None, bulk_import: false, bulk_before: String::new() }
     }
 }
 
@@ -406,8 +418,9 @@ impl Species {
         }
     }
 
-    /// The windows of the buttons Export and Import: the parts to write or to read, for all the species.
+    /// The windows of the buttons Export all and Import all: what to write or to read, for all the species.
     pub fn csv_windows(&mut self, ctx: &egui::Context, session: &Session) {
+        self.show_bulk(ctx);
         for import in [false, true] {
             let shown = if import { self.tools.import_open } else { self.tools.export_open };
             if !shown {
@@ -416,29 +429,49 @@ impl Species {
             let mut open = true;
             let mut run = false;
             let mut close = false;
-            let title = if import { "Import CSV files" } else { "Export CSV files" };
+            let title = if import { "Import all" } else { "Export all" };
             egui::Window::new(title).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).open(&mut open).show(ctx, |ui| {
-                ui.set_max_width(460.0);
-                ui.label(widget::hint("For all the species and all the forms, not only the one that is open."));
-                ui.add_space(6.0);
+                ui.set_width(300.0);
+                ui.label(widget::title("Tables (CSV)"));
                 for (place, (_, file, label)) in CSV_PARTS.iter().enumerate() {
-                    ui.checkbox(&mut self.tools.csv_parts[place], format!("{label} ({file})"));
+                    let response = widget::checkbox(ui, &mut self.tools.csv_parts[place], label).on_hover_text(*file);
+                    if place == 0 && std::mem::take(&mut self.tools.focus_window) {
+                        widget::set_active_id(ui, response.id);
+                    }
                 }
                 ui.add_space(6.0);
-                ui.label(widget::hint(if import { "Choose the folder of the files: they are checked, then the changes go on the SD card." } else { "Choose a folder: one file for each ticked part." }));
+                ui.label(widget::title("Files"));
+                for (kind, (label, folder)) in bulk::KINDS.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        let note = match kind {
+                            2 => format!("In the folder \"{folder}\". About 1000 models and 2.4 GB: the work takes some minutes."),
+                            _ => format!("In the folder \"{folder}\"."),
+                        };
+                        widget::checkbox(ui, &mut self.tools.files.ticked[kind], label).on_hover_text(note);
+                        if kind == 1 && !import {
+                            let wav = &mut self.tools.files.wav;
+                            let combo = egui::ComboBox::from_id_salt("bulk_cry_format").width(52.0).selected_text(if *wav { "WAV" } else { "MP3" }).show_ui(ui, |ui| {
+                                ui.selectable_value(wav, false, "MP3");
+                                ui.selectable_value(wav, true, "WAV");
+                            });
+                            sango_ui::focus::combo_arrows(ui, &combo.response, wav, &[false, true]);
+                        }
+                    });
+                }
+                ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    let any = self.tools.csv_parts.iter().any(|on| *on);
+                    let any = self.tools.csv_parts.iter().chain(&self.tools.files.ticked).any(|on| *on);
                     ui.add_enabled_ui(any, |ui| {
-                        run = widget::button_styled(ui, egui::RichText::new(if import { "Import" } else { "Export" }).color(color::WHITE), Some(color::ACCENT));
+                        let label = egui::RichText::new(if import { "Choose the folder and import" } else { "Choose the folder and export" }).color(color::WHITE);
+                        run = widget::button_styled(ui, label, Some(color::ACCENT));
                     });
                     close = widget::button(ui, "Cancel");
                 });
             });
             if run {
-                if import {
-                    self.import_csv_files(session);
-                } else {
-                    self.export_csv_files(session);
+                let title = if import { "Folder of the files to import" } else { "Folder for the export" };
+                if let Some(folder) = rfd::FileDialog::new().set_title(title).pick_folder() {
+                    self.run_all(session, &folder, import);
                 }
             }
             if run || close || !open {
@@ -451,6 +484,59 @@ impl Species {
         }
     }
 
+    /// Writes or reads what is ticked: the tables at once, then the other files in a work that shows how far it is.
+    pub fn run_all(&mut self, session: &Session, folder: &Path, import: bool) {
+        let tables = self.tools.csv_parts.iter().any(|on| *on);
+        let files = self.tools.files;
+        let any_file = files.ticked.iter().any(|on| *on);
+        self.status = None;
+        if tables {
+            if import {
+                self.import_csv_files(session, folder, any_file);
+            } else {
+                self.export_csv_files(session, folder);
+            }
+        }
+        // The tables that failed stop the whole work.
+        if !any_file || self.status.as_ref().is_some_and(|(ok, _)| !ok) {
+            return;
+        }
+        let Some(dump) = session.dump.clone() else {
+            self.status = Some((false, "Choose the dump of the game on the Home page.".into()));
+            return;
+        };
+        if import && session.sd.is_none() {
+            self.status = Some((false, "Choose the SD card on the Home page.".into()));
+            return;
+        }
+        let source = bulk::Source { dump, sd: session.sd.clone() };
+        let folder = folder.to_path_buf();
+        self.tools.bulk_before = self.status.take().map_or_else(String::new, |(_, message)| message);
+        self.tools.bulk_import = import;
+        self.tools.bulk = Some(Task::start(if import { "Import all" } else { "Export all" }, move |progress| {
+            if import {
+                bulk::import(&source, &folder, files, progress)
+            } else {
+                bulk::export(&source, &folder, files, progress)
+            }
+        }));
+    }
+
+    /// Shows how far the work on the files is, and takes its result.
+    fn show_bulk(&mut self, ctx: &egui::Context) {
+        let Some((ok, message)) = self.tools.bulk.as_mut().and_then(|task| task.show(ctx)) else { return };
+        self.tools.bulk = None;
+        if self.tools.bulk_import {
+            crate::extras::invalidate();
+            self.files_changed();
+            self.cry_tab.forget();
+            self.model_tab.files_changed();
+        }
+        let before = std::mem::take(&mut self.tools.bulk_before);
+        self.status = Some((ok, format!("{before} {message}").trim().to_string()));
+        ctx.request_repaint();
+    }
+
     /// The texts library for the CSV functions.
     fn with_text_library<R>(&self, sd: Option<&SdCard>, call: impl FnOnce(&text_csv::Library) -> R) -> Option<R> {
         let garc = self.garc.as_ref()?;
@@ -459,10 +545,9 @@ impl Species {
         Some(call(&library))
     }
 
-    /// Writes the CSV files of the ticked parts in a folder that the user chooses.
-    fn export_csv_files(&mut self, session: &Session) {
+    /// Writes the CSV files of the ticked parts in a folder.
+    fn export_csv_files(&mut self, session: &Session, folder: &Path) {
         let Some(garc) = &self.garc else { return };
-        let Some(folder) = rfd::FileDialog::new().set_title("Folder for the CSV files").pick_folder() else { return };
         let sd = session.sd.as_ref();
         let mut written = Vec::new();
         let mut result: Result<(), String> = Ok(());
@@ -493,10 +578,10 @@ impl Species {
         });
     }
 
-    /// Reads the CSV files of the ticked parts from a folder that the user chooses, checks them, and writes the changes.
-    fn import_csv_files(&mut self, session: &Session) {
+    /// Reads the CSV files of the ticked parts from a folder, checks them, and writes the changes. With `more`, other files are read
+    /// after the tables: a folder without a table is then not a failure.
+    fn import_csv_files(&mut self, session: &Session, folder: &Path, more: bool) {
         let Some(sd) = session.sd.as_ref() else { return };
-        let Some(folder) = rfd::FileDialog::new().set_title("Folder of the CSV files").pick_folder() else { return };
         let parts: Vec<Part> = CSV_PARTS.iter().enumerate().filter(|(place, _)| self.tools.csv_parts[*place]).map(|(_, (part, _, _))| *part).collect();
         let backup = snapshot(sd, &parts, format!("Import of CSV files from {}", folder.display()));
         let mut report = Vec::new();
@@ -521,6 +606,9 @@ impl Species {
             return;
         }
         if report.is_empty() {
+            if more {
+                return;
+            }
             self.status = Some((false, format!("No file of the ticked parts is in {}.", folder.display())));
             return;
         }
@@ -598,5 +686,46 @@ mod test {
         // The last change goes back: the file is the romfs file again, so it is removed.
         reset(&sd, Scope::Species, &[Part::Texts], 2, 0, &library).unwrap();
         assert!(sd.read(&text::sd_path(2, 98)).is_none());
+    }
+}
+
+#[cfg(test)]
+mod test_all {
+    use super::*;
+
+    /// The window "Export all" takes the keys: Space changes its check boxes, and Ctrl and an arrow go from one to the next.
+    #[test]
+    fn the_keys_choose_what_goes_out() {
+        let mut page = Species::default();
+        page.tools.export_open = true;
+        page.tools.focus_window = true;
+        let session = Session::default();
+        let ctx = egui::Context::default();
+        let frame = |page: &mut Species, key: Option<(egui::Key, egui::Modifiers)>| {
+            let events = key.map(|(key, modifiers)| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
+            let modifiers = key.map_or_else(Default::default, |(_, modifiers)| modifiers);
+            let screen = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0)));
+            for input in [egui::RawInput { screen_rect: screen, events: events.into_iter().collect(), modifiers, ..Default::default() }, egui::RawInput { screen_rect: screen, ..Default::default() }] {
+                let _ = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        widget::set_page_focus(ctx, true);
+                        widget::update_navigation(ui);
+                        page.csv_windows(ui.ctx(), &session);
+                    });
+                });
+            }
+        };
+        for _ in 0..3 {
+            frame(&mut page, None);
+        }
+        frame(&mut page, Some((egui::Key::Space, egui::Modifiers::NONE)));
+        assert_eq!(page.tools.csv_parts, [false, true, true, true], "the first box has the keys");
+        // Down to the last box of the files: the models.
+        for _ in 0..6 {
+            frame(&mut page, Some((egui::Key::ArrowDown, egui::Modifiers::CTRL)));
+        }
+        frame(&mut page, Some((egui::Key::Space, egui::Modifiers::NONE)));
+        assert_eq!(page.tools.files.ticked, [true, true, true], "the models are ticked");
+        assert!(page.tools.export_open);
     }
 }

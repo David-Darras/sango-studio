@@ -333,7 +333,7 @@ impl Choreography {
         widget::card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(widget::title("Timeline"));
-                ui.label(widget::hint(&format!("{} steps, {} frames ({:.1} s). Click a step to edit it.", choreography.steps.len(), length, length as f32 / 30.0)));
+                ui.label(widget::hint(&format!("{} steps, {} frames ({:.1} s)", choreography.steps.len(), length, length as f32 / 30.0)));
                 widget::decimal(ui, &mut self.zoom, 0.5, 2.0..=16.0).on_hover_text("The width of a frame on the timeline.");
                 ui.label(widget::hint("Zoom"));
             });
@@ -424,7 +424,7 @@ impl Choreography {
         let viewer = self.viewer.is_some();
         widget::card(ui, |ui| {
             let Some(place) = self.selected.filter(|&p| p < choreography.steps.len()) else {
-                ui.label(widget::hint("Choose a step on the timeline to edit it, or add a new one."));
+                ui.label(widget::hint("No step is chosen."));
                 return;
             };
             let kind = move_choreography::kind_of(choreography.steps[place].kind);
@@ -464,7 +464,7 @@ impl Choreography {
                 ui.label("Object");
                 ui.horizontal(|ui| {
                     widget::spin(ui, &mut step.group, 0.0, 65_535.0);
-                    ui.label(widget::hint("The steps with the same number act on the same effect, model or sound."));
+                    widget::help(ui, "The steps with the same number act on the same effect, model or sound.");
                 });
                 ui.end_row();
                 ui.label("Plays when");
@@ -586,7 +586,6 @@ impl Choreography {
                     self.selected = Some(choreography.put_in_order(choreography.steps.len() - 1));
                 }
             }
-            ui.label(widget::hint("The new step starts at the first frame of the selected step, after the other steps of that frame."));
         });
     }
 }

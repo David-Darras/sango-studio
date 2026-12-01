@@ -15,7 +15,7 @@ use std::path::PathBuf;
 /// The size of the picture of a model, in points.
 const VIEW: usize = 400;
 /// The width of the list on the left.
-const LIST_WIDTH: f32 = 270.0;
+const LIST_WIDTH: f32 = 220.0;
 /// The place in the list of the line "All the PSS icons", after the things of the character.
 const ALL_ICONS: usize = ENTRY_COUNT;
 
@@ -280,7 +280,7 @@ impl PlayerPage {
                 let (rect, _) = ui.allocate_exact_size(size * zoom + egui::vec2(16.0, 16.0), egui::Sense::hover());
                 ui.painter().rect_filled(rect, egui::Rounding::same(10.0), color::SURFACE_STRONG);
                 paint_picture(ui, rect.shrink(8.0), &texture);
-                ui.label(widget::hint(&format!("{} × {} pixels. An imported PNG must have this size.", size.x, size.y)));
+                ui.label(widget::hint(&format!("{} × {} pixels", size.x, size.y)));
             }
             None => {
                 ui.label(egui::RichText::new("This picture cannot be read.").color(color::ROSE));
@@ -341,9 +341,8 @@ impl PlayerPage {
         ui.painter().rect_filled(rect, egui::Rounding::same(10.0), color::SURFACE);
         ui.painter().rect_stroke(rect, egui::Rounding::same(10.0), egui::Stroke::new(1.0_f32, color::BORDER));
         match (&shown.model, &shown.picture) {
-            (Ok((model, textures)), Some(texture)) => {
+            (Ok(_), Some(texture)) => {
                 ui.painter().image(texture.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
-                ui.label(widget::hint(&format!("{} joints, {} parts, {} pictures. Drag to turn the model.", model.bones.len(), model.meshes.len(), textures.len())));
             }
             (Err(message), _) => {
                 ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, message, egui::FontId::proportional(14.0), color::ROSE);
@@ -386,9 +385,7 @@ impl PlayerPage {
             self.joints = Some((key, store.shared_joints(entry.kind, chosen)));
         }
         match self.joints.as_ref().map(|(_, joints)| joints) {
-            Some(Ok((shared, all))) => {
-                ui.label(widget::hint(&format!("{shared} of its {all} joints move with the motions of the player.")));
-            }
+            Some(Ok(_)) => {}
             Some(Err(message)) => {
                 ui.label(egui::RichText::new(message).color(color::AMBER));
             }
@@ -401,6 +398,8 @@ impl PlayerPage {
 
     /// The right side: the name of the thing, the buttons, then the thing.
     fn detail(&mut self, ui: &mut egui::Ui, sd: Option<&SdCard>) {
+        // The texts and the rows wrap at the edge of the window.
+        ui.set_max_width((ui.available_width() - 4.0).max(200.0));
         widget::card(ui, |ui| {
             if self.line == ALL_ICONS {
                 ui.horizontal(|ui| {

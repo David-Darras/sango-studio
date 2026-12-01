@@ -187,9 +187,11 @@ impl Type {
                         import: Some(has_card),
                         reset: Some(has_card),
                         save: has_card.then(|| self.unsaved()),
+                        all: true,
                         notes: widget::ActionNotes {
                             new: "Adds a type with the effects ×1 against every type. Then you change it like the other types.",
-                            import: "Reads the CSV files of the types.",
+                            export: "Writes the tables and the icons of the types: choose in the window.",
+                            import: "Reads the tables and the icons of the types: choose in the window.",
                             reset: "Reset the chart, the new types or the names, for the parts that you choose.",
                             ..Default::default()
                         },
@@ -218,6 +220,7 @@ impl Type {
         if reset_more {
             self.tools.reset_open = true;
         }
+        self.tools.focus_window |= export || import;
         if export {
             self.tools.export_open = true;
         }
@@ -327,8 +330,7 @@ impl Type {
             let language = self.texts.language();
             widget::card(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(widget::hint("Row: the type of the move. Column: the type of the target. Click a cell: ×1, ×2, ×½, ×0."))
-                        .on_hover_text("A right click goes back. With the keyboard: the arrows move, Space changes the cell, and 0, 5, 1 and 2 give ×0, ×½, ×1 and ×2.");
+                    widget::help(ui, "Row: the type of the move. Column: the type of the target. Click a cell: ×1, ×2, ×½, ×0. A right click goes back. With the keyboard: the arrows move, Space changes the cell, and 0, 5, 1 and 2 give ×0, ×½, ×1 and ×2.");
                 });
                 ui.add_space(8.0);
                 ui.horizontal_top(|ui| {

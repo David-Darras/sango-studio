@@ -1,7 +1,7 @@
 //! The start page: the user gives the folders that Sango Studio needs, and runs the game.
 //!
 //! The two folders of the studio and the save file are in one card, and the card "Run" under it has the two folders of the build. A
-//! path is used when the user presses Enter in its field, or picks it with Browse. The card "Start from zero" is at the top.
+//! path is used when the user presses Enter in its field, or picks it with Browse. The button "Start from zero" is at the top, under the name of the game.
 
 mod run;
 
@@ -36,7 +36,7 @@ pub struct Home {
     run: run::Run,
     /// True once the fields took the folders of the session.
     filled: bool,
-    /// The card "Start from zero": the user asked and did not answer yet, the box of the answer, and what happened.
+    /// "Start from zero": the user asked and did not answer yet, the box of the answer, and what happened.
     asking: bool,
     understood: bool,
     erased: Option<(bool, String)>,
@@ -114,7 +114,7 @@ impl Module for Home {
 }
 
 impl Home {
-    /// The page: the reset at the top, then the folders.
+    /// The page: the button "Start from zero", the folders, then the card "Run".
     fn content(&mut self, ui: &mut egui::Ui, session: &mut Session) {
         if !self.filled {
             self.filled = true;
@@ -128,14 +128,13 @@ impl Home {
                 self.save.text = save.to_string_lossy().to_string();
             }
         }
-        ui.add_space(8.0);
-        if let Some(sd) = session.sd.clone() {
-            self.zero_card(ui, &sd);
-            ui.add_space(12.0);
-        }
         ui.heading(sango_core::NAME);
         ui.label(widget::hint(&format!("{}, version {}", sango_core::GAME, sango_core::GAME_VERSION)));
         ui.add_space(8.0);
+        if let Some(sd) = session.sd.clone() {
+            self.zero(ui, &sd);
+            ui.add_space(8.0);
+        }
 
         widget::card(ui, |ui| {
             ui.set_width(680.0_f32.min(ui.available_width()));
@@ -167,20 +166,19 @@ impl Home {
 }
 
 impl Home {
-    /// The card that removes all the files of the studio, to start again from zero.
-    fn zero_card(&mut self, ui: &mut egui::Ui, sd: &sango_core::SdCard) {
-        widget::card(ui, |ui| {
-            ui.set_width(680.0_f32.min(ui.available_width()));
-            ui.label(widget::title("Start from zero"));
-            ui.label(widget::hint("Removes all the files of the studio: the changes that you made, the maps, the installed packs, the 3D models, the cries, the texts, the music files and the sound effects. The game goes back to its own data. The dump of the game, the settings of the program and the files of the plugin outside the folder of the studio (the names, the scripts) stay."));
-            ui.add_space(6.0);
-            if !self.asking {
-                if widget::button(ui, "Start from zero") {
-                    self.asking = true;
-                    self.understood = false;
-                    self.erased = None;
-                }
-            } else {
+    /// The button that removes all the files of the studio, to start again from zero. A click asks first, in a card.
+    fn zero(&mut self, ui: &mut egui::Ui, sd: &sango_core::SdCard) {
+        if !self.asking {
+            let (response, clicked) = widget::button_response(ui, egui::RichText::new("Start from zero").color(color::WHITE), Some(color::ACCENT));
+            response.on_hover_text("Removes all the files of the studio: the changes that you made, the maps, the installed packs, the 3D models, the cries, the texts, the music files and the sound effects. The game goes back to its own data. The dump of the game, the settings of the program and the files of the plugin outside the folder of the studio (the names, the scripts) stay.");
+            if clicked {
+                self.asking = true;
+                self.understood = false;
+                self.erased = None;
+            }
+        } else {
+            widget::card(ui, |ui| {
+                ui.set_width(680.0_f32.min(ui.available_width()));
                 let count = sd.count_everything();
                 let line = |what: &str, (files, bytes): (usize, u64)| format!("{what}: {files} files, {:.1} MB", bytes as f64 / 1_048_576.0);
                 if sd.is_split() {
@@ -208,12 +206,12 @@ impl Home {
                         self.asking = false;
                     }
                 });
-            }
-            if let Some((ok, message)) = &self.erased {
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(message).color(if *ok { color::GREEN } else { color::ROSE }));
-            }
-        });
+            });
+        }
+        if let Some((ok, message)) = &self.erased {
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new(message).color(if *ok { color::GREEN } else { color::ROSE }));
+        }
     }
 }
 

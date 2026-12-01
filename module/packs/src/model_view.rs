@@ -157,7 +157,6 @@ impl ModelPair {
         if let Some(message) = &self.before_error {
             ui.label(egui::RichText::new(format!("The old model is not shown: {message}")).color(color::AMBER));
         }
-        ui.label(widget::hint("Drag to turn the models, scroll to zoom. Both models turn together."));
     }
 }
 

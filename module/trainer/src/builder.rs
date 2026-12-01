@@ -240,7 +240,6 @@ impl Builder {
             }
             if self.show_text {
                 ui.add_space(4.0);
-                ui.label(widget::hint("Paste a team in the format of Pokémon Showdown. The Pokémon replace the team."));
                 ui.add(egui::TextEdit::multiline(&mut self.text).desired_rows(8).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));
                 ui.horizontal(|ui| {
                     if widget::confirm_button(ui, "Import", "Click again: the team is replaced") {
@@ -524,7 +523,6 @@ impl Builder {
                     more.ivs = set.ivs;
                 }
             });
-            ui.label(widget::hint("A set sets the item, the ability, the nature, the moves, the EVs and the IVs. Turn on \"Choose the items\" and \"Choose the moves\" to use them."));
         }
     }
 
@@ -601,7 +599,7 @@ impl Builder {
                 more.ivs = [255; 6];
             }
         });
-        ui.label(widget::hint(&format!("Base total {}. A Pokémon without IVs of its own has the IVs of the team ({}).", base.iter().map(|&v| u32::from(v)).sum::<u32>(), pokemon.iv)));
+        ui.label(widget::hint(&format!("Base total {}", base.iter().map(|&v| u32::from(v)).sum::<u32>())));
     }
 
     }

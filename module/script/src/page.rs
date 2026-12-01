@@ -134,7 +134,7 @@ fn values_list(ui: &mut egui::Ui, what: &str, list: &natives::ValueList, id: (&s
 fn native_card(ui: &mut egui::Ui, native: &natives::Native, calls: Option<usize>) {
     ui.label(egui::RichText::new(signature(native)).monospace().strong());
     if native.alias != native.name {
-        ui.label(widget::hint(&format!("Name in the game: {}. Both names work in the assembler.", native.name)));
+        ui.label(widget::hint(&format!("Name in the game: {}", native.name)));
     }
     ui.label(widget::hint(if native.help.is_empty() { "No description yet." } else { native.help }));
     if !native.known {
@@ -397,7 +397,7 @@ impl ScriptPage {
         ui.columns(2, |columns| {
             // The assembly.
             let ui = &mut columns[0];
-            ui.label(widget::hint("Assembly: one instruction on each line. \"name:\" is an address that the jumps use; \".native Name\" adds a native, \"sysreq.c Name\" calls it."));
+            ui.label(widget::hint("Assembly")).on_hover_text("Assembly: one instruction on each line. \"name:\" is an address that the jumps use; \".native Name\" adds a native, \"sysreq.c Name\" calls it.");
             egui::ScrollArea::both().id_salt("script_text").auto_shrink([false, false]).show(ui, |ui| {
                 let dark = ui.visuals().dark_mode;
                 let plain = ui.visuals().text_color();
@@ -451,7 +451,7 @@ impl ScriptPage {
                 ui.label(egui::RichText::new(format!("The assembly has a mistake, so the Pawn text cannot be made: {message}")).color(color::ROSE));
                 return;
             }
-            ui.label(widget::hint("Pawn (read only): the code as text, to read. A click on a line shows its instructions on the left."));
+            ui.label(widget::hint("Pawn (read only)"));
             let height = ui.text_style_height(&egui::TextStyle::Monospace) + 2.0;
             let dark = ui.visuals().dark_mode;
             let plain = ui.visuals().text_color();
@@ -501,7 +501,6 @@ impl ScriptPage {
         let Some(amx) = self.built.as_ref() else { return };
         widget::card(ui, |ui| {
             ui.label(widget::title("Scripts of the file"));
-            ui.label(widget::hint("The public functions: the entries that the game starts. The game gives each one a number made from its name."));
             ui.add_space(4.0);
             if amx.publics.is_empty() {
                 ui.label(widget::hint("This file has no public function."));
@@ -516,7 +515,6 @@ impl ScriptPage {
         let Some(amx) = self.built.as_ref() else { return };
         widget::card(ui, |ui| {
             ui.label(widget::title("Natives used by the file"));
-            ui.label(widget::hint("The native functions of the table of the file. A function that the game does not know by this name shows its number."));
             ui.add_space(4.0);
             for entry in &amx.natives {
                 match self.names.get(&entry.name).and_then(|name| natives::find(name)) {

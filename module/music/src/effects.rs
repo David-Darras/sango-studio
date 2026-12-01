@@ -318,7 +318,7 @@ impl Effects {
                 ui.label(widget::hint("This sound plays no wave."));
                 return;
             }
-            ui.label(widget::hint(&format!("{} wave(s). A wave can be used by other sounds: a change shows for all of them.", self.slots.len())));
+            ui.label(widget::hint(&format!("{} wave(s), which other sounds can share", self.slots.len())));
             ui.add_space(4.0);
             for i in 0..self.slots.len() {
                 ui.horizontal(|ui| {
@@ -368,7 +368,7 @@ impl Effects {
                 }
             });
             let room = waves::room_samples(self.slots[selected].size) as f32 / self.waves.get(selected).and_then(|w| w.as_ref().ok()).map_or(32000.0, |w| w.rate as f32);
-            ui.label(widget::hint(&format!("An imported sound is made mono and cut at {room:.2} s.")));
+            ui.label(widget::hint(&format!("Mono, {room:.2} s at most")));
             let ctx = ui.ctx().clone();
             if self.export_open {
                 let (mut open, mut wav, mut mp3, mut close) = (true, false, false, false);

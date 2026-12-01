@@ -15,8 +15,9 @@ pub struct Progress {
 }
 
 impl Progress {
-    /// The number of steps of the work.
+    /// The number of steps of the work, or of its next part: the count of the steps starts again.
     pub fn set_total(&self, total: usize) {
+        self.done.store(0, Ordering::Relaxed);
         self.total.store(total, Ordering::Relaxed);
     }
 

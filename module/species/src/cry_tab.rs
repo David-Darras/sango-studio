@@ -54,8 +54,6 @@ pub struct CryTab {
     wav: bool,
     /// Asks the user for a sound file: None is the file window of the system (the tests give a file without it).
     pick: Option<fn() -> Option<std::path::PathBuf>>,
-    /// The export or the import of all the cries, while it runs.
-    all: Option<sango_ui::task::Task>,
 }
 
 /// Plays a sound in a thread of its own (the audio stream cannot move between threads). The flag stops it.
@@ -134,15 +132,14 @@ impl CryTab {
         found
     }
 
+    /// Forgets what was read from the SD card: the files changed.
+    pub fn forget(&mut self) {
+        self.shown = None;
+        self.from_card.clear();
+    }
+
     /// Draws the card.
     pub fn ui(&mut self, ui: &mut egui::Ui, session: &Session, species: usize, form: usize) {
-        if let Some(result) = self.all.as_mut().and_then(|task| task.show(ui.ctx())) {
-            self.status = Some(result);
-            self.all = None;
-            // The files of the SD card are read again.
-            self.shown = None;
-            self.from_card.clear();
-        }
         let sd = session.sd.as_ref();
         let kinds = Self::kinds(species, form);
         widget::card(ui, |ui| {
@@ -188,11 +185,10 @@ impl CryTab {
                 };
             }
             if own.is_some() {
-                ui.label(widget::hint(&format!("One cry for the species and its forms, {} seconds at most.", sango_cry::MAX_SECONDS)));
             }
             ui.add_space(6.0);
             let busy = self.playing.as_ref().is_some_and(|flag| !flag.load(Ordering::Relaxed));
-            ui.vertical(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 // The big button: Play, or Stop while the sound plays.
                 let seconds = self.shown.as_ref().map_or(0.0, |(_, _, sound)| sound.seconds());
                 let label = if busy { "Stop".to_string() } else { format!("Play {seconds:.2} s") };
@@ -206,17 +202,6 @@ impl CryTab {
                         self.playing = Some(play(sound));
                     }
                 }
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    if widget::button(ui, "Export") {
-                        self.status = Some(self.export(species, form));
-                    }
-                    let combo = egui::ComboBox::from_id_salt("cry_export_format").width(96.0).selected_text(if !self.wav { "MP3" } else { "WAV" }).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.wav, true, "WAV");
-                        ui.selectable_value(&mut self.wav, false, "MP3");
-                    });
-                    sango_ui::focus::combo_arrows(ui, &combo.response, &mut self.wav, &[true, false]);
-                });
                 if widget::button(ui, "Import") {
                     let path = match self.pick {
                         Some(pick) => pick(),
@@ -239,16 +224,16 @@ impl CryTab {
                     }
                 });
             });
-            ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if widget::button_styled(ui, egui::RichText::new("Export all"), None) {
-                    self.export_all(session);
+                if widget::button(ui, "Export") {
+                    self.status = Some(self.export(species, form));
                 }
-                if widget::button_styled(ui, egui::RichText::new("Import all"), None) {
-                    self.import_all(session);
-                }
+                let combo = egui::ComboBox::from_id_salt("cry_export_format").width(52.0).selected_text(if !self.wav { "MP3" } else { "WAV" }).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.wav, true, "WAV");
+                    ui.selectable_value(&mut self.wav, false, "MP3");
+                });
+                sango_ui::focus::combo_arrows(ui, &combo.response, &mut self.wav, &[true, false]);
             });
-            ui.label(widget::hint("All the cries at once, in a folder: files like cry_0025_0.wav. Import all saves at once."));
             if let Some((ok, message)) = &self.status {
                 ui.label(egui::RichText::new(message).color(if *ok { color::GREEN } else { color::ROSE }));
             }
@@ -256,24 +241,6 @@ impl CryTab {
         if self.playing.as_ref().is_some_and(|flag| !flag.load(Ordering::Relaxed)) {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
-    }
-
-    /// Writes every cry in a folder that the user chooses.
-    fn export_all(&mut self, session: &Session) {
-        let Some(dump) = session.dump.clone() else { return };
-        let Some(folder) = rfd::FileDialog::new().set_title("Folder for all the cries").pick_folder() else { return };
-        let (sd, wav) = (session.sd.clone(), self.wav);
-        self.all = Some(sango_ui::task::Task::start("Export all the cries", move |progress| crate::cry_bulk::export_all(&dump, sd.as_ref(), &folder, wav, progress)));
-    }
-
-    /// Takes the cries of the sound files of a folder that the user chooses.
-    fn import_all(&mut self, session: &Session) {
-        let (Some(dump), Some(sd)) = (session.dump.clone(), session.sd.clone()) else {
-            self.status = Some((false, "Choose the SD card on the Home page.".to_string()));
-            return;
-        };
-        let Some(folder) = rfd::FileDialog::new().set_title("Folder with the cries").pick_folder() else { return };
-        self.all = Some(sango_ui::task::Task::start("Import all the cries", move |progress| crate::cry_bulk::import_all(&dump, &sd, &folder, progress)));
     }
 
     /// Writes the cry that is shown as a WAV or an MP3 file that the user chooses.
@@ -407,15 +374,15 @@ mod test {
         let session = Session { sd: Some(SdCard::open(test_folder().join("sd").to_str().unwrap()).unwrap()), ..Session::default() };
         let tone = |seconds: f32| sound::write_wav(&Sound { rate: RATE, samples: (0..(seconds * RATE as f32) as usize).map(|i| ((i as f64 / RATE as f64 * 500.0 * std::f64::consts::TAU).sin() * 8000.0) as i16).collect() });
 
-        use egui::Key::{ArrowDown, Enter};
+        use egui::Key::{ArrowRight, Enter};
         let mut tab = CryTab { pick: Some(pick_tone), ..CryTab::default() };
         // A sound that the game cannot hold is refused.
         std::fs::write(pick_tone().unwrap(), tone(2.5)).unwrap();
-        press(&[ArrowDown, ArrowDown, Enter], |ui| tab.ui(ui, &session, 724, 0));
+        press(&[ArrowRight, Enter], |ui| tab.ui(ui, &session, 724, 0));
         assert!(!tab.changed() && tab.status.as_ref().is_some_and(|(ok, message)| !ok && message.contains("seconds")), "{:?}", tab.status);
         // The longest sound that the card accepts fits in the memory of the game.
         std::fs::write(pick_tone().unwrap(), tone(sango_cry::MAX_SECONDS)).unwrap();
-        press(&[ArrowDown, ArrowDown, Enter], |ui| tab.ui(ui, &session, 724, 0));
+        press(&[ArrowRight, Enter], |ui| tab.ui(ui, &session, 724, 0));
         assert!(tab.changed(), "{:?}", tab.status);
         tab.save(&sd).unwrap();
         let written = sd.read(&cry_path(5000)).unwrap();
@@ -427,8 +394,8 @@ mod test {
         let words: Vec<u32> = list.chunks_exact(4).map(|word| u32::from_le_bytes(word.try_into().unwrap())).collect();
         assert_eq!(words, [1, 5000, written.len() as u32]);
 
-        // Reset: the button under Import.
-        press(&[ArrowDown, ArrowDown, ArrowDown, Enter], |ui| tab.ui(ui, &session, 724, 0));
+        // Reset: the button after Import.
+        press(&[ArrowRight, ArrowRight, Enter], |ui| tab.ui(ui, &session, 724, 0));
         assert!(sd.read(&cry_path(5000)).is_none(), "{:?}", tab.status);
         let _ = std::fs::remove_dir_all(test_folder());
     }

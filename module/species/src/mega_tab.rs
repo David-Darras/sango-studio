@@ -192,7 +192,7 @@ impl Species {
                     })
                     .response;
                     widget::zone_hint(ui, &zone, "Choose the form that the Pokémon becomes. A Mega Evolution stays in the species: the forms of the other species are greyed out. To make a new form, use \"+ New species\".");
-                    ui.label(widget::hint(&format!("{total_active} of {MAX_ENTRIES} Mega forms with a condition. Restart the game after a change.")));
+                    ui.label(widget::hint(&format!("{total_active} of {MAX_ENTRIES} Mega forms with a condition")));
                 });
                 ui.add_space(8.0);
 

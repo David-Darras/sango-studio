@@ -6,9 +6,12 @@
 use crate::{form_icon, list_header, paint_named_row, read_list_entries, sort_entries, ListEntry, SortColumn, ARCHIVE, LIST_ROW_HEIGHT, LIST_WIDTH};
 use sango_core::{Garc, SdCard};
 use sango_ui::theme::color;
-use sango_ui::{egui, Session};
+use sango_ui::{egui, focus, widget, Session};
 use std::collections::HashMap;
 use std::path::PathBuf;
+
+/// The room of one icon in a compact list.
+const ICON_CELL: egui::Vec2 = egui::vec2(40.0, 31.0);
 
 /// A sortable list of species and forms with icons, types and base stats.
 pub struct SpeciesTable {
@@ -47,6 +50,100 @@ impl SpeciesTable {
     pub const WIDTH: f32 = LIST_WIDTH;
     /// The height of one row, in points: `show` with `rows * ROW_HEIGHT` shows that many rows, and the others scroll.
     pub const ROW_HEIGHT: f32 = LIST_ROW_HEIGHT;
+
+    /// The number of icons on a line of [`SpeciesTable::icons`].
+    pub const ICONS_PER_ROW: usize = 8;
+    /// The width of a list of icons, in points.
+    pub const ICONS_WIDTH: f32 = Self::ICONS_PER_ROW as f32 * ICON_CELL.x;
+    /// The height of one line of icons, in points.
+    pub const ICON_ROW_HEIGHT: f32 = ICON_CELL.y;
+
+    /// Draws these species and forms as a compact list: their icons, eight on a line, in the order given. The name shows while the
+    /// pointer is on an icon, and under the list for the chosen one. A click gives the list the focus: the arrows then change the
+    /// chosen icon and Enter takes it (Ctrl and an arrow leaves the list). Returns the species and the form that the user took.
+    ///
+    /// `id_salt` must differ for two lists in the same parent. `height` is the most that the lines take.
+    pub fn icons(&mut self, ui: &mut egui::Ui, id_salt: &str, pokemon: &[(usize, usize)], height: f32) -> Option<(usize, usize)> {
+        if pokemon.is_empty() {
+            return None;
+        }
+        let id = ui.make_persistent_id((id_salt, "icons"));
+        let before: usize = ui.data(|d| d.get_temp(id)).unwrap_or(0).min(pokemon.len() - 1);
+        let mut chosen = before;
+        let mut clicked = None;
+        let per_row = Self::ICONS_PER_ROW;
+        let rows = pokemon.len().div_ceil(per_row);
+        // The keys of the last frame go first: the line of the chosen icon then scrolls into view in this one.
+        let active = widget::is_active(ui, id) && widget::page_has_focus(ui);
+        if active {
+            widget::claim_arrows(ui.ctx());
+            let step = focus::steps(ui, true) + focus::steps(ui, false) * per_row as isize;
+            if let Some(to) = focus::stepped(chosen, step, pokemon.len()) {
+                chosen = to;
+            }
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+                clicked = Some(pokemon[chosen]);
+            }
+        }
+        let wanted = (rows as f32 * ICON_CELL.y).min(height);
+        ui.allocate_ui(egui::vec2(Self::ICONS_WIDTH, wanted), |ui| {
+            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+            egui::ScrollArea::vertical().id_salt(id_salt).max_height(wanted).min_scrolled_height(ICON_CELL.y).auto_shrink([false, true]).show(ui, |ui| {
+                let (area, response) = ui.allocate_exact_size(egui::vec2(Self::ICONS_WIDTH, rows as f32 * ICON_CELL.y), egui::Sense::click());
+                let cell_of = |place: usize| egui::Rect::from_min_size(area.min + egui::vec2((place % per_row) as f32 * ICON_CELL.x, (place / per_row) as f32 * ICON_CELL.y), ICON_CELL);
+                let under = |pointer: egui::Pos2| {
+                    let at = pointer - area.min;
+                    let (column, row) = ((at.x / ICON_CELL.x) as usize, (at.y / ICON_CELL.y) as usize);
+                    let place = row * per_row + column;
+                    (at.x >= 0.0 && at.y >= 0.0 && column < per_row && place < pokemon.len()).then_some(place)
+                };
+                let hovered = response.hover_pos().and_then(under);
+                if response.clicked() {
+                    if let Some(place) = response.interact_pointer_pos().and_then(under) {
+                        chosen = place;
+                        clicked = Some(pokemon[place]);
+                    }
+                }
+                let shown = area.intersect(ui.clip_rect());
+                let focused = focus::focus(ui, id, shown, response.clicked(), false, None);
+                if focused && chosen != before {
+                    ui.scroll_to_rect(cell_of(chosen), None);
+                }
+                for (place, &(species, form)) in pokemon.iter().enumerate() {
+                    let cell = cell_of(place);
+                    if !ui.is_rect_visible(cell) {
+                        continue;
+                    }
+                    if focused && place == chosen {
+                        ui.painter().rect_filled(cell, egui::Rounding::same(6.0), color::ACCENT_SOFT);
+                        ui.painter().rect_stroke(cell.shrink(1.0), egui::Rounding::same(6.0), egui::Stroke::new(2.0_f32, color::ACCENT));
+                    } else if hovered == Some(place) {
+                        ui.painter().rect_filled(cell, egui::Rounding::same(6.0), color::SURFACE_STRONG);
+                    }
+                    let icon = egui::Rect::from_center_size(cell.center(), egui::vec2(40.0, 30.0));
+                    match form_icon(&mut self.icon_textures, self.icon_garc.as_ref(), self.sd.as_ref(), ui.ctx(), species, form) {
+                        Some(texture) => {
+                            ui.painter().image(texture.id(), icon, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+                        }
+                        None => {
+                            ui.painter().text(cell.center(), egui::Align2::CENTER_CENTER, format!("#{species}"), egui::FontId::proportional(11.0), color::MUTED);
+                        }
+                    }
+                }
+                if let Some(place) = hovered {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    let (species, form) = pokemon[place];
+                    response.on_hover_text_at_pointer(crate::entry_name(species, form));
+                }
+            });
+        });
+        ui.data_mut(|d| d.insert_temp(id, chosen));
+        if widget::is_active(ui, id) {
+            let (species, form) = pokemon[chosen];
+            ui.label(widget::hint(&format!("#{species:04} {}  (Enter opens it)", crate::entry_name(species, form))));
+        }
+        clicked
+    }
 
     /// Reads the types and the base stats again (the SD card first, then the romfs). The icons are opened once for each dump.
     pub fn load(&mut self, session: &Session) {
@@ -162,6 +259,35 @@ mod test {
         assert!(height >= 10.0 * LIST_ROW_HEIGHT, "the list is only {height} points high in a small parent");
         // The rows alone are more than 10 times the height of a row.
         assert!(first_frame_height(300, 560.0) >= 10.0 * LIST_ROW_HEIGHT + 20.0, "{}", first_frame_height(300, 560.0));
+    }
+
+    #[test]
+    fn the_keys_choose_an_icon_and_enter_takes_it() {
+        let mut table = SpeciesTable::default();
+        let list: Vec<(usize, usize)> = (1..=30).map(|n| (n, 0)).collect();
+        let ctx = egui::Context::default();
+        let mut taken = None;
+        let mut frame = |key: Option<egui::Key>, first: bool, table: &mut SpeciesTable| {
+            let events = key.map(|key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }).into_iter().collect();
+            let input = egui::RawInput { events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0))), ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    widget::set_page_focus(ctx, true);
+                    if first {
+                        widget::set_active_id(ui, ui.make_persistent_id(("grid", "icons")));
+                    }
+                    if let Some(found) = table.icons(ui, "grid", &list, 200.0) {
+                        taken = Some(found);
+                    }
+                });
+            });
+        };
+        frame(None, true, &mut table);
+        // Right once, then Down once: the second icon of the second line.
+        frame(Some(egui::Key::ArrowRight), false, &mut table);
+        frame(Some(egui::Key::ArrowDown), false, &mut table);
+        frame(Some(egui::Key::Enter), false, &mut table);
+        assert_eq!(taken, Some((10, 0)));
     }
 
     #[test]

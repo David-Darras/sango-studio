@@ -24,8 +24,13 @@ pub fn text_field(ui: &mut egui::Ui, id_salt: &str, value: &mut String, length: 
 
 /// A menu of names for a number from 0. Gives true when the value changed.
 pub fn menu(ui: &mut egui::Ui, id_salt: &str, value: &mut usize, names: &[String], width: f32) -> bool {
-    let before = *value;
     let shown = names.get(*value).cloned().unwrap_or_else(|| format!("Value {value}"));
+    menu_showing(ui, id_salt, value, names, &shown, width)
+}
+
+/// [`menu`] whose button shows `shown`, a shorter text than the line of the list.
+pub fn menu_showing(ui: &mut egui::Ui, id_salt: &str, value: &mut usize, names: &[String], shown: &str, width: f32) -> bool {
+    let before = *value;
     let combo = egui::ComboBox::from_id_salt(("save_menu", id_salt)).selected_text(shown).width(width).height(360.0).show_ui(ui, |ui| {
         for (at, name) in names.iter().enumerate() {
             ui.selectable_value(value, at, name);

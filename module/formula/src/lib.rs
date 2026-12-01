@@ -152,12 +152,11 @@ impl Formula {
 
     fn statistics_tab(&mut self, ui: &mut egui::Ui) {
         widget::card(ui, |ui| {
-            ui.label(widget::hint(
+            ui.label(widget::hint("Variables")).on_hover_text(
                 "Write the formula that gives the statistic before the nature (the Nature page then multiplies it). The variables are base, iv, ev, level \
                  and species. You can use + - * / %, brackets, the comparisons == < >, and the functions min(a, b), max(a, b) and if(condition, then, else). \
                  The numbers are whole numbers: 7 / 2 is 3.",
-            ));
-            ui.add_space(4.0);
+            );
             for (name, help) in expr::VARIABLES {
                 ui.label(egui::RichText::new(format!("{name} — {help}")).monospace().size(12.5));
             }
@@ -177,7 +176,7 @@ impl Formula {
                 ui.add(egui::TextEdit::singleline(&mut self.formulas.texts[stat]).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY).id_salt(("formula", stat)));
                 match expr::compile(&self.formulas.texts[stat]) {
                     Ok(program) => {
-                        ui.label(widget::hint(&format!("The formula is correct ({} of {} bytes).", program.len(), expr::MAX_SIZE)));
+                        ui.label(widget::hint(&format!("Correct ({} of {} bytes)", program.len(), expr::MAX_SIZE)));
                     }
                     Err(message) => {
                         ui.label(egui::RichText::new(message).color(color::ROSE));
@@ -224,9 +223,6 @@ impl Formula {
                 }
             });
             ui.add_space(6.0);
-            ui.label(widget::hint(
-                "The chance has a step of 1 out of 65536 (about 0.0015 %): the page rounds the number that you give.",
-            ));
         });
     }
 }

@@ -661,7 +661,6 @@ impl TitlePage {
             });
             ui.add_space(10.0);
         }
-        ui.label(widget::hint("The camera was made for the Pokémon of the game: use Size and Place for another one. The cry at the start is set on the Features page."));
     }
 
     fn add_bar(&mut self, ui: &mut egui::Ui, screen: usize) {
@@ -676,7 +675,6 @@ impl TitlePage {
                     self.selected[screen] = Some(sequence.insert(step));
                 }
             }
-            ui.label(widget::hint("The new step takes the first frame and the object of the chosen step."));
         });
     }
 
@@ -687,7 +685,7 @@ impl TitlePage {
         widget::card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(widget::title("Timeline"));
-                ui.label(widget::hint(&format!("{} steps, {length} frames ({:.0} s). Drag a bar or its ends.", sequence.steps.len(), length as f32 / 30.0)));
+                ui.label(widget::hint(&format!("{} steps, {length} frames ({:.0} s)", sequence.steps.len(), length as f32 / 30.0)));
                 ui.add(egui::Slider::new(&mut self.zoom, 0.08..=6.0).logarithmic(true).text("Zoom"));
             });
             ui.add_space(4.0);
@@ -784,7 +782,7 @@ impl TitlePage {
         let (mut remove, mut duplicate) = (None, None);
         widget::card(ui, |ui| {
             let Some(place) = self.selected[screen].filter(|&p| p < sequence.steps.len()) else {
-                ui.label(widget::hint("Choose a step on the timeline to change it, or add a new one."));
+                ui.label(widget::hint("No step is chosen."));
                 return;
             };
             let step = &mut sequence.steps[place];
