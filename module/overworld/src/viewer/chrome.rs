@@ -222,7 +222,7 @@ impl Viewer {
             cmd.action = Some(Action::LoadProject);
         }
         if ctrl && pressed(egui::Key::E) {
-            cmd.action = Some(Action::SaveProject);
+            cmd.action = Some(if shift { Action::ExportModels } else { Action::SaveProject });
         }
         // Undo and redo work whatever is selected (an object or an event).
         if ctrl && pressed(egui::Key::Z) {
@@ -296,6 +296,10 @@ impl Viewer {
                     }
                     if menu_item(ui, "Import a project", "Ctrl+O", true) {
                         cmd.action = Some(Action::LoadProject);
+                    }
+                    ui.separator();
+                    if menu_item(ui, "Export the map as glTF", "Ctrl+Shift+E", true) {
+                        cmd.action = Some(Action::ExportModels);
                     }
                     ui.separator();
                     if menu_item(ui, "Save the block", "Ctrl+S", true) {
@@ -541,7 +545,7 @@ impl Viewer {
                     ],
                 ),
                 ("When an event is selected", &[("Click", "select an event (a character, a warp, a sign...)"), ("G then click", "move it to a tile"), ("Arrows", "move one tile"), ("Delete", "remove it")]),
-                ("Project", &[("Ctrl+E / Ctrl+O", "export / import the project of the block"), ("Ctrl+S / F5", "save / save and play"), ("Ctrl+Z / Ctrl+Y", "undo / redo")]),
+                ("Project", &[("Ctrl+E / Ctrl+O", "export / import the project of the block"), ("Ctrl+Shift+E", "export the blocks that are drawn as a 3D model (glTF)"), ("Ctrl+S / F5", "save / save and play"), ("Ctrl+Z / Ctrl+Y", "undo / redo")]),
             ];
             for (title, list) in rows {
                 ui.label(section_title(title));

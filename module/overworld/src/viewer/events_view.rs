@@ -500,19 +500,7 @@ impl Viewer {
         if !self.npcs.ready {
             self.npcs.ready = true;
             self.npcs.templates = events::character_templates(&self.arc_dir).unwrap_or_default();
-            let mut ids = Vec::new();
-            for id in 0..600u16 {
-                if self.models.has(id) {
-                    ids.push(id);
-                }
-            }
-            for id in self.models.override_ids() {
-                if !ids.contains(&id) {
-                    ids.push(id);
-                }
-            }
-            ids.sort_unstable();
-            self.npcs.ids = ids;
+            self.npcs.ids = self.models.ids();
         }
         ui.horizontal(|ui| {
             ui.label("Search (name or number):");
@@ -1949,11 +1937,20 @@ fn number<T: egui::emath::Numeric>(ui: &mut egui::Ui, label: &str, value: &mut T
 
 /// The name of a model of a character.
 pub fn model_name(model: u16) -> String {
-    match crate::names::MODEL_NAMES.get(model as usize) {
-        Some(name) => name.to_string(),
-        None => format!("Model {model}"),
+    if let Some(name) = crate::names::MODEL_NAMES.get(model as usize) {
+        return name.to_string();
     }
+    if let Some(&(_, species)) = OVERWORLD_POKEMON.iter().find(|(number, _)| *number == model) {
+        return sango_species_base::species_name(usize::from(species));
+    }
+    OVERWORLD_OBJECTS.iter().find(|(number, _)| *number == model).map_or_else(|| format!("Model {model}"), |(_, name)| name.to_string())
 }
+
+/// The models of the overworld that are Pokemon: the number of the model, then the species. Read from the names of their pictures.
+const OVERWORLD_POKEMON: [(u16, u16); 36] = [(4102, 111), (4105, 448), (4111, 111), (4115, 183), (4116, 111), (4123, 383), (4125, 382), (4127, 384), (4129, 380), (4130, 381), (4131, 380), (4132, 381), (4133, 67), (4134, 278), (4137, 352), (4138, 377), (4139, 378), (4140, 379), (4141, 261), (4142, 300), (4143, 263), (4144, 320), (4145, 311), (4146, 312), (4147, 307), (4148, 285), (4149, 287), (4150, 315), (4151, 276), (4153, 293), (4154, 309), (4155, 334), (4156, 261), (4157, 383), (4158, 382), (4159, 67)];
+
+/// The models of the overworld that are objects with a clear name.
+const OVERWORLD_OBJECTS: [(u16, &str); 10] = [(8192, "Item ball"), (8193, "Item ball (second look)"), (8203, "Small tree (Cut)"), (8204, "Breakable rock (Rock Smash)"), (8244, "Breakable wall"), (8266, "Azurill doll"), (8267, "Skitty doll"), (8268, "Swablu doll"), (8269, "Lapras doll"), (8270, "Snorlax doll")];
 
 /// The name of a map.
 pub fn map_name(map: u16) -> String {

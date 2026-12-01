@@ -611,6 +611,63 @@ fn make_gpu_meshes(
     gpu_meshes
 }
 
+/// A place of a picture as a .glb file gives it, from its top left corner. `direct_v` is the choice of the view.
+fn picture_place(uv: [f32; 2], direct_v: bool) -> [f32; 2] {
+    [uv[0], if direct_v { uv[1] } else { 1.0 - uv[1] }]
+}
+
+/// The objects of a block for a .glb file: each object that the editor can move is one, and the rest of the block is its ground.
+/// `shift` is the place of the block seen from the open block.
+fn block_objects(editor: &Editor, name: &str, shift: [f32; 2], direct_v: bool) -> Vec<crate::gltf_export::Object> {
+    // For each object (None: the ground), the triangles of each mesh.
+    let mut found: std::collections::BTreeMap<Option<usize>, std::collections::BTreeMap<usize, Vec<u32>>> = Default::default();
+    for (number, (_, mesh)) in editor.meshes().iter().enumerate() {
+        for triangle in mesh.indices.chunks_exact(3) {
+            if triangle.iter().any(|&i| i as usize >= mesh.positions.len()) {
+                continue;
+            }
+            let owner = editor.owner(number, triangle[0] as usize).filter(|&o| editor.instances.get(o).is_some_and(|instance| instance.replaces.is_none()));
+            found.entry(owner).or_default().entry(number).or_default().extend_from_slice(triangle);
+        }
+    }
+    found
+        .into_iter()
+        .map(|(owner, meshes)| {
+            let parts = meshes
+                .into_iter()
+                .map(|(number, triangles)| {
+                    let mesh = &editor.meshes()[number].1;
+                    // The vertices that these triangles use, each one once.
+                    let mut places: HashMap<u32, u32> = HashMap::new();
+                    let mut used: Vec<usize> = Vec::new();
+                    let indices = triangles
+                        .iter()
+                        .map(|&i| {
+                            *places.entry(i).or_insert_with(|| {
+                                used.push(i as usize);
+                                used.len() as u32 - 1
+                            })
+                        })
+                        .collect();
+                    crate::gltf_export::Part {
+                        picture: picture_of(mesh).to_string(),
+                        colour: name_colour(&mesh.material),
+                        positions: used.iter().map(|&v| [mesh.positions[v][0] + shift[0], mesh.positions[v][1], mesh.positions[v][2] + shift[1]]).collect(),
+                        uvs: used.iter().map(|&v| picture_place(mesh.uvs.get(v).copied().unwrap_or_default(), direct_v)).collect(),
+                        colours: used.iter().map(|&v| mesh.colors.get(v).copied().unwrap_or([255; 4])).collect(),
+                        indices,
+                    }
+                })
+                .collect();
+            let name = match owner {
+                Some(object) => format!("{name}_object_{object}"),
+                None => format!("{name}_ground"),
+            };
+            crate::gltf_export::Object { name, parts }
+        })
+        .collect()
+}
+
 /// The distance along a ray to a triangle, if the ray hits it.
 fn ray_triangle(origin: Vec3, direction: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
     let e1 = b - a;
@@ -758,6 +815,8 @@ enum Action {
     Export,
     /// Export the block, then start the game in the emulator.
     Launch,
+    /// Write the blocks that are drawn as a .glb file.
+    ExportModels,
 }
 
 pub struct Viewer {
@@ -2224,6 +2283,68 @@ impl Viewer {
         (id < 857).then(|| (id, Vec3::new(dx as f32 * 720.0, 0.0, dz as f32 * 720.0), (column as usize, row as usize)))
     }
 
+    /// The .glb file of the blocks that are drawn: the open block and the blocks around it, with the build models that they
+    /// place. Gives the number of objects too.
+    fn map_models(&mut self) -> Result<(usize, Vec<u8>), String> {
+        let mut blocks: Vec<(usize, i32, i32)> = vec![(self.editor.block_id(), 0, 0)];
+        blocks.extend(self.world_cells());
+        let at = self.ev.at().cloned();
+        let tileset = at.as_ref().and_then(|at| crate::events::map_tileset(&self.arc_dir, at.map));
+        // The pictures of the tileset of the map, then the ones of the open block (an import can bring more).
+        let mut textures = tileset.and_then(|tileset| crate::data::tileset_textures(&self.arc_dir, tileset).ok()).unwrap_or_default();
+        for (name, texture) in &self.textures {
+            textures.insert(name.clone(), texture.clone());
+        }
+        let mut objects = Vec::new();
+        for (place, &(id, dx, dz)) in blocks.iter().enumerate() {
+            let opened;
+            let editor = if place == 0 {
+                &self.editor
+            } else if let Some(editor) = self.world.get(&id) {
+                editor
+            } else {
+                opened = crate::editor::Editor::new(&self.arc_dir, id)?;
+                &opened
+            };
+            let shift = [dx as f32 * BLOCK_HALF * 2.0, dz as f32 * BLOCK_HALF * 2.0];
+            // The same block can be in two places of a world: the names say the place.
+            let name = if place == 0 { format!("block_{id}") } else { format!("block_{id}_at_{dx}_{dz}") };
+            objects.extend(block_objects(editor, &name, shift, self.direct_v));
+            if let (Some(at), Some(tileset)) = (&at, tileset) {
+                for (number, prop) in editor.props.iter().enumerate() {
+                    let Some(model) = self.models.load_prop(prop.kind, tileset) else { continue };
+                    let centre = [crate::events::tile_to_local(prop.x / crate::events::TILE, at.column), crate::events::tile_to_local(prop.z / crate::events::TILE, at.row)];
+                    let (sin, cos) = prop.turn[1].sin_cos();
+                    let parts = model
+                        .meshes
+                        .iter()
+                        .map(|mesh| {
+                            let picture = format!("model {} {}", prop.kind, mesh.picture);
+                            if let Some(texture) = model.textures.get(&mesh.picture) {
+                                textures.entry(picture.clone()).or_insert_with(|| texture.clone());
+                            }
+                            let positions: Vec<[f32; 3]> = mesh
+                                .positions
+                                .iter()
+                                .map(|p| {
+                                    let [x, y, z] = [p[0] * prop.scale[0], p[1] * prop.scale[1], p[2] * prop.scale[2]];
+                                    [centre[0] + x * cos + z * sin, prop.y + y, centre[1] - x * sin + z * cos]
+                                })
+                                .collect();
+                            let count = positions.len();
+                            let uvs = (0..count).map(|v| picture_place(mesh.uvs.get(v).copied().unwrap_or_default(), self.direct_v)).collect();
+                            let indices = mesh.indices.chunks_exact(3).filter(|t| t.iter().all(|&i| (i as usize) < count)).flatten().copied().collect();
+                            crate::gltf_export::Part { picture, colour: name_colour(&mesh.picture), positions, uvs, colours: vec![[255; 4]; count], indices }
+                        })
+                        .collect();
+                    objects.push(crate::gltf_export::Object { name: format!("{name}_model_{}_{number}", prop.kind), parts });
+                }
+            }
+        }
+        let count = objects.len();
+        crate::gltf_export::glb(&objects, &textures).map(|file| (count, file))
+    }
+
     /// Opens a world: its first block.
     fn switch_world(&mut self, matrix: usize, frame: &Frame) {
         match crate::events::read_matrix(&self.arc_dir, &self.export_dir, matrix) {
@@ -2554,6 +2675,15 @@ impl Viewer {
                     self.report(r, "Redone.");
                 }
                 self.selected.clear();
+            }
+            Action::ExportModels => {
+                let name = format!("block_{}.glb", self.editor.block_id());
+                let Some(path) = rfd::FileDialog::new().set_title("Export the map as glTF").set_file_name(name).add_filter("3D model", &["glb"]).save_file() else { return };
+                self.status = match self.map_models().and_then(|(count, file)| std::fs::write(&path, file).map(|_| count).map_err(|e| e.to_string())) {
+                    Ok(count) => format!("{count} objects written in {}.", path.display()),
+                    Err(e) => format!("Cannot export the map: {e}"),
+                };
+                return;
             }
             Action::SaveProject => {
                 self.status = match self.editor.project_text().and_then(|text| std::fs::write(&self.project_path, text).map_err(|e| e.to_string())) {
@@ -3916,5 +4046,34 @@ impl Viewer {
             }
         }
         clicked
+    }
+}
+
+#[cfg(test)]
+mod test_models {
+    use super::*;
+
+    /// With the dump: a block goes in a .glb file with its ground, its objects and their pictures, and no triangle is lost. With
+    /// `SANGO_GLB_OUT` (a folder), the file is written there.
+    #[test]
+    fn a_block_becomes_a_glb_file_with_all_its_triangles() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let arc = crate::config::archives(Some(&root)).unwrap();
+        let editor = Editor::new(&arc, 1).unwrap();
+        let tileset = crate::events::maps_of_block(&arc, 1).ok().and_then(|maps| maps.iter().find_map(|at| crate::events::map_tileset(&arc, at.map)));
+        let textures = crate::data::tileset_textures(&arc, tileset.expect("a map uses the block")).unwrap();
+        let objects = block_objects(&editor, "block_1", [720.0, 0.0], true);
+        assert!(objects.len() > 10 && objects.iter().any(|o| o.name == "block_1_ground"), "{}", objects.len());
+        let written: usize = objects.iter().flat_map(|o| &o.parts).map(|p| p.indices.len()).sum();
+        let whole: usize = editor.meshes().iter().map(|(_, m)| m.indices.chunks_exact(3).filter(|t| t.iter().all(|&i| (i as usize) < m.positions.len())).count() * 3).sum();
+        assert_eq!(written, whole);
+        let with_pictures = objects.iter().flat_map(|o| &o.parts).filter(|p| textures.contains_key(&p.picture)).count();
+        let parts = objects.iter().map(|o| o.parts.len()).sum::<usize>();
+        assert!(with_pictures * 10 >= parts * 9, "{with_pictures} of {parts} parts have their picture");
+        let file = crate::gltf_export::glb(&objects, &textures).unwrap();
+        eprintln!("{} objects, {parts} parts, {} bytes", objects.len(), file.len());
+        if let Ok(folder) = std::env::var("SANGO_GLB_OUT") {
+            std::fs::write(format!("{folder}/block_1.glb"), file).unwrap();
+        }
     }
 }

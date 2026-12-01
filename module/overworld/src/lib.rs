@@ -11,6 +11,7 @@ mod edit;
 mod editor;
 mod events;
 mod garc;
+mod gltf_export;
 mod icon;
 mod models;
 pub mod names;

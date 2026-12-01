@@ -1,9 +1,11 @@
 //! The 3D models of the characters of the map (the overworld models).
 //!
 //! The archive of the character models has one pack for each model: the first part is a
-//! model file (BCH) with its pictures. The archive of the parameters says, for the number of
-//! model that an event uses, which pack to read. The tool draws the models as
-//! they are in the file, without the pose of the skeleton.
+//! model file (BCH) with its pictures. The archive of the parameters has one record for each
+//! model number that an event can use: the record starts with this number, and says which
+//! pack to read. The numbers have gaps (the Pokemon of the overworld start at 4096), so the
+//! place of a record is not its number. The tool draws the models as they are in the file,
+//! without the pose of the skeleton.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -30,7 +32,8 @@ pub struct LoadedModel {
 pub struct ModelBank {
     arc_dir: String,
     files: Option<Vec<Vec<Vec<u8>>>>,
-    params: Option<Vec<Vec<Vec<u8>>>>,
+    /// The pack of each model number that the parameters have.
+    packs: Option<HashMap<u16, usize>>,
     cache: HashMap<u16, Option<Rc<LoadedModel>>>,
     /// Folders of the SD card with models that replace or add models
     /// (`<number>.bin`, the models of X and Y that the plugin gives to ORAS).
@@ -40,13 +43,18 @@ pub struct ModelBank {
     props: HashMap<u32, Option<Rc<LoadedModel>>>,
 }
 
-/// The models that have a flag in the high bits are the characters that the
-/// game dresses (the player, the trainers of the dress-up): no file.
-const DRESSED_FLAG: u16 = 0x2000;
+/// The size of a record of the parameters of the models.
+const RECORD_SIZE: usize = 24;
+
+/// The model number of each record of the parameters, with the pack of its model.
+fn packs_of(records: &[Vec<Vec<u8>>]) -> HashMap<u16, usize> {
+    let word = |record: &[u8], at: usize| u16::from_le_bytes([record[at], record[at + 1]]);
+    records.iter().filter_map(|file| file.first()).filter(|record| record.len() == RECORD_SIZE).map(|record| (word(record, 0), usize::from(word(record, 20)))).collect()
+}
 
 impl ModelBank {
     pub fn new(arc_dir: &str) -> Self {
-        ModelBank { arc_dir: arc_dir.to_string(), files: None, params: None, cache: HashMap::new(), overrides: Vec::new(), build: None, props: HashMap::new() }
+        ModelBank { arc_dir: arc_dir.to_string(), files: None, packs: None, cache: HashMap::new(), overrides: Vec::new(), build: None, props: HashMap::new() }
     }
 
     /// The 3D model of a build model (a door, a monument...) that a block
@@ -102,22 +110,31 @@ impl ModelBank {
     fn read(&mut self) -> bool {
         if self.files.is_none() {
             self.files = garc::read(&garc::locate(&self.arc_dir, crate::garc::Archive::CharacterModels)).ok();
-            self.params = garc::read(&garc::locate(&self.arc_dir, crate::garc::Archive::CharacterModelParams)).ok();
+            self.packs = garc::read(&garc::locate(&self.arc_dir, crate::garc::Archive::CharacterModelParams)).ok().map(|records| packs_of(&records));
         }
-        self.files.is_some() && self.params.is_some()
+        self.files.is_some() && self.packs.is_some()
     }
 
     /// The number of the pack of a model number, if the model has a file.
     pub fn pack_of(&mut self, model: u16) -> Option<usize> {
-        if model & DRESSED_FLAG != 0 || !self.read() {
+        if !self.read() {
             return None;
         }
-        let record = self.params.as_ref()?.get(model as usize)?.first()?;
-        if record.len() != 24 {
-            return None;
-        }
-        let at = u16::from_le_bytes([record[20], record[21]]) as usize;
+        let at = *self.packs.as_ref()?.get(&model)?;
         (at < self.files.as_ref()?.len()).then_some(at)
+    }
+
+    /// All the model numbers that have a model, in order: the ones of the game and the ones of the SD card.
+    pub fn ids(&mut self) -> Vec<u16> {
+        let mut ids: Vec<u16> = Vec::new();
+        if self.read() {
+            let files = self.files.as_ref().map_or(0, |files| files.len());
+            ids.extend(self.packs.iter().flatten().filter(|(_, &pack)| pack < files).map(|(&model, _)| model));
+        }
+        ids.extend(self.override_ids());
+        ids.sort_unstable();
+        ids.dedup();
+        ids
     }
 
     /// The numbers of the models that the SD card has.
@@ -226,4 +243,39 @@ pub fn bone_worlds(model: &[u8]) -> Vec<glam::Mat4> {
             m.inverse()
         })
         .collect()
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn a_record_says_its_model_number_and_its_pack() {
+        let record = |model: u16, pack: u16| {
+            let mut bytes = vec![0u8; RECORD_SIZE];
+            bytes[..2].copy_from_slice(&model.to_le_bytes());
+            bytes[20..22].copy_from_slice(&pack.to_le_bytes());
+            vec![bytes]
+        };
+        let packs = packs_of(&[record(0, 0), record(4096, 446), vec![vec![1; 7]]]);
+        assert_eq!((packs.get(&0), packs.get(&4096), packs.get(&1), packs.len()), (Some(&0), Some(&446), None, 2));
+    }
+
+    /// With the dump: the characters of the maps have a model to draw, the Pokemon of the overworld among them.
+    #[test]
+    fn the_characters_of_the_maps_have_their_models() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let arc = crate::config::archives(Some(&root)).unwrap();
+        let maps = garc::read(&garc::locate(&arc, garc::Archive::Maps)).unwrap();
+        let mut used = std::collections::BTreeSet::new();
+        for map in 0..maps.len() {
+            if let Ok(events) = crate::events::read_map_events(&arc, map) {
+                used.extend(events.characters.iter().map(|c| c.model));
+            }
+        }
+        let mut bank = ModelBank::new(&arc);
+        let missing: Vec<u16> = used.iter().copied().filter(|&model| bank.load(model).map_or(true, |m| m.meshes.iter().all(|m| m.indices.is_empty()))).collect();
+        eprintln!("{} model numbers, without a model: {missing:?}", used.len());
+        assert!(missing.len() * 10 < used.len(), "{missing:?}");
+    }
 }
