@@ -130,7 +130,12 @@ impl TypeIcons {
     /// Gives a type an icon in a language: a PNG file of 50 x 20 pixels. The change is kept until it is saved.
     pub fn import(&mut self, id: usize, language: usize, path: &std::path::Path) -> Result<(), String> {
         let pixels = read_png(path)?;
-        let clim = Clim::from_rgba4(WIDTH, HEIGHT, &pixels)?;
+        self.import_rgba(id, language, &pixels)
+    }
+
+    /// Gives a type an icon in a language from its pixels (RGBA, 50 × 20). The change is kept until it is saved.
+    pub fn import_rgba(&mut self, id: usize, language: usize, pixels: &[u8]) -> Result<(), String> {
+        let clim = Clim::from_rgba4(WIDTH, HEIGHT, pixels)?;
         self.overrides.insert((id, language), clim.to_bytes());
         self.pending.insert((id, language));
         self.removed.remove(&(id, language));

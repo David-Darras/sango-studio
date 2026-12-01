@@ -8,6 +8,7 @@
 //! Alpha Sapphire, and the file of the SD card holds the whole chart as the user edited it.
 
 pub mod chart;
+mod draw;
 mod icons;
 mod texts;
 mod tools;
@@ -51,6 +52,8 @@ pub struct Type {
     selected: (usize, usize),
     /// The English names of the types of the game, as the user has them.
     names: Vec<String>,
+    /// The small window that draws an icon, when it is open.
+    drawer: Option<Drawer>,
 }
 
 impl Default for Type {
@@ -69,6 +72,7 @@ impl Default for Type {
             tools: tools::Tools::default(),
             selected: (9, 11),
             names: Vec::new(),
+            drawer: None,
         }
     }
 }
@@ -264,6 +268,10 @@ impl Type {
                 *asked = Some(RowAction::Icon(IconAction::Import, id, language));
                 ui.close_menu();
             }
+            if ui.button("Draw an icon").on_hover_text("Choose a colour that goes from the left to the right, and the name: the page draws the icon in the style of the game.").clicked() {
+                *asked = Some(RowAction::Icon(IconAction::Draw, id, language));
+                ui.close_menu();
+            }
             if ui.add_enabled(has_override, egui::Button::new("Put the icon of the game back")).clicked() {
                 *asked = Some(RowAction::Icon(IconAction::Reset, id, language));
                 ui.close_menu();
@@ -355,6 +363,10 @@ impl Type {
             ui.add_space(10.0);
         });
         match asked {
+            Some(RowAction::Icon(IconAction::Draw, id, language)) => {
+                let name = self.name_in_language(sd, id);
+                self.drawer = Some(Drawer::new(&self.icons, id, language, &name));
+            }
             Some(RowAction::Icon(action, id, language)) => self.icon_action(action, id, language),
             Some(RowAction::Remove(id)) => {
                 self.list.remove(id);
@@ -473,10 +485,69 @@ impl Type {
         }
     }
 
+    /// The small window that draws an icon: the name, the colour at the left and at the right, and a preview.
+    fn draw_window(&mut self, ctx: &egui::Context) {
+        let Some(mut drawer) = self.drawer.take() else { return };
+        let mut open = true;
+        let mut done = false;
+        egui::Window::new("Draw an icon").open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)).show(ctx, |ui| {
+            let pixels = draw::make_icon(&drawer.text, drawer.left.map(|c| c as u8), drawer.right.map(|c| c as u8), drawer.stars);
+            let texture = sango_ui::textures::load(ctx, "type_icon_draw".to_string(), egui::ColorImage::from_rgba_unmultiplied([draw::WIDTH, draw::HEIGHT], &pixels), egui::TextureOptions::NEAREST);
+            ui.image((texture.id(), egui::vec2(draw::WIDTH as f32 * 6.0, draw::HEIGHT as f32 * 6.0)));
+            ui.add_space(6.0);
+            egui::Grid::new("type_draw_grid").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
+                ui.label("Name").on_hover_text("The letters A to Z, at most 8. The icon shows them in capitals.");
+                sango_ui::game_text::edit_line(ui, "type_draw_name", &mut drawer.text, 180.0);
+                ui.end_row();
+                ui.label("Colours from a type").on_hover_text("Takes the colours of the icon of a type of the game: then change them as you want.");
+                let before = drawer.from_type;
+                sango_species_base::game_type_menu(ui, "type_draw_from", &mut drawer.from_type);
+                if drawer.from_type != before {
+                    if let Some((left, right)) = Drawer::colours_of(&battle_icons::type_rgba(drawer.from_type).map(|(_, _, rgba)| rgba)) {
+                        (drawer.left, drawer.right) = (left, right);
+                    }
+                }
+                ui.end_row();
+                for (name, colour) in [("Colour at the left", &mut drawer.left), ("Colour at the right", &mut drawer.right)] {
+                    ui.label(name);
+                    ui.horizontal(|ui| {
+                        for (letter, channel) in ["R", "G", "B"].into_iter().zip(colour.iter_mut()) {
+                            ui.label(letter);
+                            widget::value_bar_sized(ui, channel, 0, 255, 86.0);
+                        }
+                    });
+                    ui.end_row();
+                }
+                ui.label("Stars");
+                widget::checkbox(ui, &mut drawer.stars, "Small stars in the corners");
+                ui.end_row();
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if widget::button(ui, "Use this icon") {
+                    let pixels = draw::make_icon(&drawer.text, drawer.left.map(|c| c as u8), drawer.right.map(|c| c as u8), drawer.stars);
+                    self.status = Some(match self.icons.import_rgba(drawer.id, drawer.language, &pixels) {
+                        Ok(()) => (true, "Icon drawn. Save writes it on the SD card.".to_string()),
+                        Err(message) => (false, message),
+                    });
+                    done = true;
+                }
+                if widget::button(ui, "Cancel") {
+                    done = true;
+                }
+            });
+        });
+        if open && !done {
+            self.drawer = Some(drawer);
+        }
+    }
+
     /// Does what a click on a button of an icon asked: a PNG file goes in or out, or the icon of the game comes back.
     fn icon_action(&mut self, action: IconAction, id: usize, language: usize) {
         match action {
             IconAction::Reset => self.icons.reset(id, language),
+            // The page opens the window before this call.
+            IconAction::Draw => {}
             IconAction::Import => {
                 if let Some(path) = rfd::FileDialog::new().add_filter("PNG image", &["png"]).pick_file() {
                     self.status = Some(match self.icons.import(id, language, &path) {
@@ -497,6 +568,36 @@ impl Type {
     }
 }
 
+/// The small window that draws an icon.
+struct Drawer {
+    id: usize,
+    language: usize,
+    text: String,
+    left: [i32; 3],
+    right: [i32; 3],
+    stars: bool,
+    /// The type that the last "Colours from a type" choice used.
+    from_type: u8,
+}
+
+impl Drawer {
+    /// A window for a type: the colours of its icon when it has one, and its name in capitals.
+    fn new(icons: &icons::TypeIcons, id: usize, language: usize, name: &str) -> Drawer {
+        let (left, right) = Self::colours_of(&icons.rgba(id, language)).unwrap_or(([60, 90, 160], [110, 160, 230]));
+        Drawer { id, language, text: draw::letters(name), left, right, stars: false, from_type: 0 }
+    }
+
+    /// The colour near the left end and near the right end of an icon of 50 × 20 pixels, on its middle row.
+    fn colours_of(rgba: &Option<Vec<u8>>) -> Option<([i32; 3], [i32; 3])> {
+        let rgba = rgba.as_ref().filter(|rgba| rgba.len() == draw::WIDTH * draw::HEIGHT * 4)?;
+        let at = |x: usize| {
+            let start = (10 * draw::WIDTH + x) * 4;
+            [i32::from(rgba[start]), i32::from(rgba[start + 1]), i32::from(rgba[start + 2])]
+        };
+        Some((at(8), at(draw::WIDTH - 9)))
+    }
+}
+
 /// What the menu or the reset button of a row asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RowAction {
@@ -513,6 +614,7 @@ enum RowAction {
 enum IconAction {
     Export,
     Import,
+    Draw,
     Reset,
 }
 
@@ -555,6 +657,7 @@ impl Module for Type {
         self.top_bar(ui, session);
         self.reset_window(ui.ctx(), session);
         self.csv_windows(ui.ctx(), session);
+        self.draw_window(ui.ctx());
         ui.add_space(8.0);
         self.page_view(ui, session);
         // Ctrl+Z and Ctrl+Y on the chart and the new types.
