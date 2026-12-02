@@ -83,6 +83,9 @@ pub struct Material {
     /// The steps that mix the pictures, the colour of the vertices and the light into the colour of a pixel.
     /// Empty when the file gives none.
     pub stages: Vec<Stage>,
+    /// The steps without the glow that an attack adds (see `crate::glow`): when it is set, the viewer adds to a lit material the
+    /// difference between the steps and these ones, so the glow shows on a surface that the light touches.
+    pub glow_base: Option<Vec<Stage>>,
     /// How the game draws the material: blending, depth, alpha test and culling.
     pub state: RenderState,
     /// The colour that the steps can use as a value of their own, from the file (red, green, blue, alpha).
@@ -750,7 +753,7 @@ pub fn parse_model(data: &[u8]) -> Result<Model, String> {
         // Four bits for each step at 0xc0: the colour of the material that the step takes.
         let assigned = file.u32(params + 0xc0).unwrap_or(0);
         let colour_slots = std::array::from_fn(|step| (assigned >> (4 * step) & 0xf) as u8);
-        materials.push(Material { name, texture, texture_scale: scale, texture_translation: translation, texture_wrap: wrap, transparent, unlit: flags & 0x0010_0000 == 0, units, stages, buffer_color, colour_slots, state });
+        materials.push(Material { name, texture, texture_scale: scale, texture_translation: translation, texture_wrap: wrap, transparent, unlit: flags & 0x0010_0000 == 0, units, stages, glow_base: None, buffer_color, colour_slots, state });
     }
 
     // The skeleton.

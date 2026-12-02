@@ -266,6 +266,10 @@ pub struct ModelTab {
     idle_time: f32,
     idle_tick: Option<std::time::Instant>,
     idle_status: Option<(bool, String)>,
+    /// The glow card: the species and the model, the attack that lights a part (none: no card), and whether the glow stays on.
+    glow: Option<(usize, u8, Option<usize>, bool)>,
+    /// The glow of the model that is shown, to draw it on the waiting motions when it stays on.
+    glow_plan: Option<sango_core::glow::Plan>,
     /// The species that the tab shows.
     shown_species: usize,
 }
@@ -303,7 +307,7 @@ fn pick_model_file() -> Option<PathBuf> {
 
 impl Default for ModelTab {
     fn default() -> Self {
-        ModelTab { archive: None, sd_folder: None, sd_models: None, form: 0, shiny: false, camera: Camera::default(), loaded: None, error: None, picture: None, dirty: true, thumbnails: HashMap::new(), retired: Default::default(), status: None, playing: None, running: false, frame: 0.0, clock: 0.0, last_tick: None, focus: None, slow: false, female: false, shows_own_model: true, top_form: 0, variants: Vec::new(), variants_of: None, job: None, sd_root: None, dump_root: None, import_scale: 1.0, import_for: None, imported: None, pick_model_file, idle_list: None, idle_played: None, idle_time: 0.0, idle_tick: None, idle_status: None, shown_species: 0 }
+        ModelTab { archive: None, sd_folder: None, sd_models: None, form: 0, shiny: false, camera: Camera::default(), loaded: None, error: None, picture: None, dirty: true, thumbnails: HashMap::new(), retired: Default::default(), status: None, playing: None, running: false, frame: 0.0, clock: 0.0, last_tick: None, focus: None, slow: false, female: false, shows_own_model: true, top_form: 0, variants: Vec::new(), variants_of: None, job: None, sd_root: None, dump_root: None, import_scale: 1.0, import_for: None, imported: None, pick_model_file, idle_list: None, idle_played: None, idle_time: 0.0, idle_tick: None, idle_status: None, glow: None, glow_plan: None, shown_species: 0 }
     }
 }
 
@@ -777,7 +781,21 @@ impl ModelTab {
         let idle = self.advance_idle(ui, now);
         if self.dirty || self.picture.is_none() {
             if let Some(loaded) = &self.loaded {
-                let moved = self.playing.as_ref().and_then(|playing| loaded.at(playing, self.frame, self.clock));
+                let mut moved = self.playing.as_ref().and_then(|playing| loaded.at(playing, self.frame, self.clock));
+                // The glow that stays on is shown when the Pokémon waits: on the waiting motions and when no motion plays.
+                if let (Some(plan), Some((species, slot, _, true))) = (&self.glow_plan, self.glow) {
+                    let waits = self.playing.as_ref().map_or(true, |playing| playing.battle && playing.index < 3);
+                    if waits && loaded.species == species && loaded.form == slot {
+                        match moved.as_mut() {
+                            Some(model) => plan.show(model),
+                            None => {
+                                let mut model = loaded.model.clone();
+                                plan.show(&mut model);
+                                moved = Some(model);
+                            }
+                        }
+                    }
+                }
                 let (pixels, frame, height) = match moved {
                     Some(moved) => {
                         let start = std::time::Instant::now();
@@ -841,9 +859,61 @@ impl ModelTab {
         ui.add_space(8.0);
         self.idle_card(ui, species);
         ui.add_space(8.0);
+        self.glow_card(ui, species);
         self.motions(ui);
         ui.add_space(8.0);
         self.pictures(ui);
+    }
+
+    /// The attack of a model of the game that lights a part (a tail, a flame) which the waiting motions leave dark.
+    fn glow_plan_of(&self, species: usize, slot: u8) -> Option<sango_core::glow::Plan> {
+        let archive = self.archive.as_ref()?;
+        let variant = variants(archive, species).into_iter().find(|v| v.slot == slot)?;
+        sango_core::glow::plan(&parts(archive, variant.file + BATTLE_MOTION_OFFSET).ok()?)
+    }
+
+    /// True when the registry of the packs keeps the glow of a model on.
+    fn glow_is_on(&self, species: u16, slot: u8) -> bool {
+        let Some(sd) = self.sd_root.as_deref().and_then(|root| SdCard::open(root).ok()) else { return false };
+        sango_pack::Library::open(&sd).map_or(false, |library| library.glow_on(species, slot))
+    }
+
+    /// The card of the glow: some Pokémon light a part of their body only when they attack (the tail of Reshiram, the sparks of
+    /// Zekrom). The user can keep that glow on while the Pokémon waits.
+    fn glow_card(&mut self, ui: &mut egui::Ui, species: usize) {
+        let Ok(number) = u16::try_from(species) else { return };
+        if species > crate::SPECIES.len() || self.job.is_some() || self.sd_root.is_none() || self.dump_root.is_none() {
+            return;
+        }
+        let slot = self.form;
+        if self.glow.map(|g| (g.0, g.1)) != Some((species, slot)) {
+            self.glow_plan = self.glow_plan_of(species, slot);
+            self.glow = Some((species, slot, self.glow_plan.as_ref().map(|plan| plan.motion), self.glow_is_on(number, slot)));
+            self.dirty = true;
+        }
+        let Some((_, _, Some(motion), on)) = self.glow else { return };
+        let mut now = on;
+        widget::card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(widget::title("Glow"));
+                widget::help(ui, "This Pokémon lights a part of its body when it attacks, and not when it waits. With this setting the part stays lit while the Pokémon waits. Studio changes the waiting motions of the model on the SD card. Restart the game to see it.");
+            });
+            widget::checkbox(ui, &mut now, "Keep the glow on while the Pokémon waits");
+            ui.label(widget::hint(&format!("The attack that lights it: {}.", motion_name(true, motion))));
+        });
+        if now != on {
+            self.glow = Some((species, slot, Some(motion), now));
+            self.dirty = true;
+            let (Some(sd_root), Some(dump_root)) = (self.sd_root.clone(), self.dump_root.clone()) else { return };
+            let request = crate::model_import::Request::Glow { species: number, slot, on: now };
+            let (sender, receiver) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = sender.send(crate::model_import::run(&sd_root, &dump_root, &request));
+            });
+            self.job = Some(receiver);
+            self.status = None;
+        }
+        ui.add_space(8.0);
     }
 
     /// Reads the list of the idle effects from the SD card, one time.
@@ -1568,5 +1638,136 @@ mod test {
         let _guard = crate::extras::set_for_test(table());
         assert_eq!(table().species[0].model_form, 0x8000 | 52, "the model of the game is back");
         let _ = std::fs::remove_dir_all(&outer);
+    }
+
+    /// With the dump of the game: the glow that stays on changes the picture of Reshiram and Zekrom while they wait. `GLOW_PNG` set
+    /// writes the pictures (before and after) in that folder.
+    #[test]
+    fn the_glow_that_stays_on_changes_the_picture() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let garc = Garc::open(&sango_core::archive_path(Path::new(&root), 8)).unwrap();
+        for species in [643usize, 644] {
+            let (model, textures) = read_game_model(&garc, species, 0).unwrap();
+            let by_name: HashMap<String, Texture> = textures.iter().map(|t| (t.name.clone(), t.clone())).collect();
+            let variant = variants(&garc, species).into_iter().next().unwrap();
+            let plan = sango_core::glow::plan(&parts(&garc, variant.file + BATTLE_MOTION_OFFSET).unwrap()).unwrap();
+            let mut lit = model.clone();
+            plan.show(&mut lit);
+            let mut different = 0;
+            // The tail is behind the Pokémon on the default view: the picture is seen from all around.
+            for turn in 0..4 {
+                let camera = Camera { yaw: Camera::default().yaw + turn as f32 * std::f32::consts::FRAC_PI_2, ..Camera::default() };
+                let before = render(&model, &by_name, &camera, 300, 300);
+                let after = render(&lit, &by_name, &camera, 300, 300);
+                different += before.iter().zip(&after).filter(|(a, b)| a != b).count();
+                if let Ok(folder) = std::env::var("GLOW_PNG") {
+                    image::RgbaImage::from_raw(300, 300, before).unwrap().save(format!("{folder}/{species}_{turn}_before.png")).unwrap();
+                    image::RgbaImage::from_raw(300, 300, after).unwrap().save(format!("{folder}/{species}_{turn}_after.png")).unwrap();
+                }
+            }
+            assert!(different > 200, "species {species}: only {different} values changed");
+        }
+    }
+
+    /// With the dump of the game, `SCAN_OUT` set: lists the species that have a part that only some motions show (a lit tail, a flame)
+    /// or colours that only some motions change. Writes one line for each motion that shows more than the idle motions.
+    #[test]
+    fn scan_the_parts_that_only_some_motions_show() {
+        let (Ok(root), Ok(out)) = (std::env::var("SANGO_DUMP"), std::env::var("SCAN_OUT")) else { return };
+        let garc = Garc::open(&sango_core::archive_path(Path::new(&root), 8)).unwrap();
+        let mut text = String::new();
+        for species in 1..=900usize {
+            for variant in variants(&garc, species) {
+                let Ok((model, _)) = read_model(&garc, variant.file, false) else { continue };
+                let Some(file) = read_motion_file(&garc, variant.file + BATTLE_MOTION_OFFSET) else { continue };
+                let endless = read_endless(&garc, variant.file);
+                // The nodes that a motion shows at some frame.
+                let shown = |look: &Look| -> std::collections::BTreeSet<String> {
+                    let mut set = std::collections::BTreeSet::new();
+                    let length = look.length.max(1.0) as usize;
+                    for frame in (0..=length).step_by(3) {
+                        let mut copy = model.clone();
+                        endless.apply(&mut copy, 0.0);
+                        look.apply(&mut copy, frame as f32);
+                        endless.apply(&mut copy, frame as f32);
+                        set.extend(copy.meshes.iter().filter(|mesh| !mesh.hidden).map(|mesh| mesh.node.clone()));
+                    }
+                    set
+                };
+                let idle: std::collections::BTreeSet<String> = (0..3).filter_map(|i| file.looks.get(i)).flat_map(|look| shown(look)).collect();
+                // The range of the values of each number that a look changes.
+                let ranges = |look: &Look| -> std::collections::BTreeMap<String, (f32, f32)> {
+                    let mut map = std::collections::BTreeMap::new();
+                    for track in &look.tracks {
+                        let (mut low, mut high) = (f32::MAX, f32::MIN);
+                        for frame in 0..=(look.length.max(1.0) as usize) {
+                            let value = track.curve.at(frame as f32);
+                            low = low.min(value);
+                            high = high.max(value);
+                        }
+                        let entry = map.entry(format!("{}:{:?}:{}", track.material, track.property, track.axis)).or_insert((low, high));
+                        entry.0 = entry.0.min(low);
+                        entry.1 = entry.1.max(high);
+                    }
+                    map
+                };
+                let mut idle_ranges: std::collections::BTreeMap<String, (f32, f32)> = Default::default();
+                for look in (0..2).filter_map(|i| file.looks.get(i)) {
+                    for (key, (low, high)) in ranges(look) {
+                        let entry = idle_ranges.entry(key).or_insert((low, high));
+                        entry.0 = entry.0.min(low);
+                        entry.1 = entry.1.max(high);
+                    }
+                }
+                for index in 3..file.looks.len() {
+                    let look = &file.looks[index];
+                    if look.shown.is_empty() && look.tracks.is_empty() {
+                        continue;
+                    }
+                    let extra: Vec<String> = shown(look).difference(&idle).cloned().collect();
+                    let colours: Vec<String> = ranges(look)
+                        .into_iter()
+                        .filter(|(key, (low, high))| match idle_ranges.get(key) {
+                            None => (high - low).abs() > 0.02 || *high > 0.02,
+                            Some((idle_low, idle_high)) => (*high - idle_high).abs() > 0.05 || (*low - idle_low).abs() > 0.05,
+                        })
+                        .map(|(key, (low, high))| format!("{key} {low:.2}..{high:.2}"))
+                        .collect();
+                    if !extra.is_empty() || !colours.is_empty() {
+                        text.push_str(&format!("{species} slot {} motion {index} ({}): shows {:?}; colours {:?}
+", variant.slot, motion_name(true, index), extra, colours));
+                    }
+                }
+            }
+        }
+        std::fs::write(out, text).unwrap();
+    }
+
+    /// With the dump of the game, `SCAN_OUT` set, `SCAN_SPECIES` set: describes the looks of the motions of one species.
+    #[test]
+    fn describe_the_looks_of_a_species() {
+        let (Ok(root), Ok(out), Ok(species)) = (std::env::var("SANGO_DUMP"), std::env::var("SCAN_OUT"), std::env::var("SCAN_SPECIES")) else { return };
+        let species: usize = species.parse().unwrap();
+        let garc = Garc::open(&sango_core::archive_path(Path::new(&root), 8)).unwrap();
+        let mut text = String::new();
+        for variant in variants(&garc, species) {
+            let (model, _) = read_model(&garc, variant.file, false).unwrap();
+            text.push_str(&format!("slot {} {}
+", variant.slot, variant.label));
+            for mesh in &model.meshes {
+                text.push_str(&format!("  mesh {} hidden {} material {}
+", mesh.node, mesh.hidden, mesh.material));
+            }
+            let endless = read_endless(&garc, variant.file);
+            text.push_str(&format!("  endless: shown {:?} tracks {:?}
+", endless.shown.iter().map(|s| (&s.node, s.frames.len())).collect::<Vec<_>>(), endless.tracks.iter().map(|t| (&t.material, t.axis)).collect::<Vec<_>>()));
+            if let Some(file) = read_motion_file(&garc, variant.file + BATTLE_MOTION_OFFSET) {
+                for (index, look) in file.looks.iter().enumerate() {
+                    text.push_str(&format!("  motion {index} {}: length {} shown {:?} tracks {:?}
+", motion_name(true, index), look.length, look.shown.iter().map(|s| (&s.node, s.frames.iter().filter(|f| **f).count(), s.frames.len())).collect::<Vec<_>>(), look.tracks.iter().map(|t| (&t.material, t.axis)).collect::<Vec<_>>()));
+                }
+            }
+        }
+        std::fs::write(out, text).unwrap();
     }
 }

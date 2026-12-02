@@ -349,6 +349,96 @@ fn read_curve(file: &File, at: usize) -> Result<Option<Curve>, String> {
     Ok((!keys.is_empty()).then_some(Curve::Keys(way, keys)))
 }
 
+/// The name of a number of a colour in a file of animations: `<material>.Constant<colour>.<x, y, z or w>`.
+pub fn colour_name(material: &str, colour: usize, axis: usize) -> String {
+    format!("{material}.Constant{colour}.{}", ["x", "y", "z", "w"][axis.min(3)])
+}
+
+/// Makes the numbers of colours of a file of animations hold a value for all the frames. `targets` gives the value of each
+/// number by its name (see [`colour_name`]). A number that the file does not have is skipped. Gives how many numbers it
+/// changed. The size of the file does not change.
+pub fn hold_colours(data: &mut [u8], targets: &std::collections::BTreeMap<String, f32>) -> Result<usize, String> {
+    // The place of each number to change: the element, and its curve when it has one.
+    let mut found: Vec<(usize, Option<usize>, f32)> = Vec::new();
+    let content = {
+        let file = File::new(data)?;
+        let content = file.content;
+        let (list, count) = (file.u32(content + 12 * MATERIAL_TABLE)? as usize, file.u32(content + 12 * MATERIAL_TABLE + 4)? as usize);
+        for number in 0..count.min(64) {
+            let animation = content + file.u32(content + list + 4 * number)? as usize;
+            let (elements, length) = (file.u32(animation + 0x0c)? as usize, file.u32(animation + 0x10)? as usize);
+            for element in 0..length.min(512) {
+                let at = content + file.u32(content + elements + 4 * element)? as usize;
+                if file.u16(at + 6)? != ONE_NUMBER {
+                    continue;
+                }
+                let Some(&value) = targets.get(&file.name(file.u32(at)?)) else { continue };
+                let flags = file.u32(at + 8)?;
+                if flags >> 8 & 1 != 0 {
+                    continue;
+                }
+                let curve = if flags & 1 != 0 { None } else { Some(content + file.u32(at + 0x0c)? as usize) };
+                found.push((at, curve, value));
+            }
+        }
+        content
+    };
+    let mut changed = 0;
+    for (at, curve, value) in found {
+        match curve {
+            None => put(data, at + 0x0c, &value.to_le_bytes())?,
+            Some(curve) => {
+                if !hold_curve(data, content, curve, value)? {
+                    continue;
+                }
+            }
+        }
+        changed += 1;
+    }
+    Ok(changed)
+}
+
+fn put(data: &mut [u8], at: usize, bytes: &[u8]) -> Result<(), String> {
+    data.get_mut(at..at + bytes.len()).ok_or_else(|| "A curve is outside the file.".to_string())?.copy_from_slice(bytes);
+    Ok(())
+}
+
+/// Gives all the keys of a curve the same value and no slope. False for a form of keys that this reader does not know.
+fn hold_curve(data: &mut [u8], content: usize, at: usize, value: f32) -> Result<bool, String> {
+    let word = |data: &[u8], place: usize| data.get(place..place + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).ok_or_else(|| "A curve is outside the file.".to_string());
+    let head = word(data, at + 0x0c)?;
+    let (form, count) = ((head >> 8) & 0xff, (head >> 16) as usize);
+    let keys_at = content + word(data, at + 0x20)? as usize;
+    match form {
+        0 | 3 => {
+            let size = if form == 0 { 16 } else { 12 };
+            for k in 0..count.min(0x4000) {
+                let p = keys_at + size * k;
+                put(data, p + 4, &value.to_le_bytes())?;
+                put(data, p + 8, &vec![0u8; size - 8])?;
+            }
+        }
+        1 | 2 | 5 => {
+            // The value is `raw * scale + start`: no scale gives the start for every key.
+            put(data, at + 0x10, &0.0f32.to_le_bytes())?;
+            put(data, at + 0x14, &value.to_le_bytes())?;
+            for k in 0..count.min(0x4000) {
+                match form {
+                    1 => put(data, keys_at + 8 * k + 4, &[0; 4])?,
+                    2 => put(data, keys_at + 6 * k + 3, &[0; 3])?,
+                    _ => {
+                        let p = keys_at + 4 * k;
+                        let low = data.get(p + 2).copied().ok_or_else(|| "A curve is outside the file.".to_string())? & 0x0f;
+                        put(data, p + 2, &[low, 0])?;
+                    }
+                }
+            }
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
 #[cfg(test)]
 mod test {
     use super::*;

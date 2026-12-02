@@ -23,6 +23,8 @@ pub enum Request {
     ImportGame { file: PathBuf, species: u16, slot: u8, model_name: String, scale: f64 },
     /// Puts the model of the game back.
     ResetGame { species: u16, slot: u8 },
+    /// Keeps the glow of the attacks on (or off) while a model of a species of the game waits.
+    Glow { species: u16, slot: u8, on: bool },
 }
 
 /// A file of the model archive, decompressed.
@@ -224,6 +226,10 @@ pub fn run(sd_root: &str, dump_root: &str, request: &Request) -> Result<String, 
                 other => other?,
             }
             "The model of the game is back. Restart the game to see it.".to_string()
+        }
+        Request::Glow { species, slot, on } => {
+            library.set_glow(*species, i16::from(*slot), *on);
+            if *on { "The glow stays on while the Pokémon waits. Restart the game to see it.".to_string() } else { "The glow is only in the attacks again. Restart the game to see it.".to_string() }
         }
     };
     library.apply(&sd, &dump)?;

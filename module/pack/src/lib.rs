@@ -429,6 +429,32 @@ mod test {
         let _ = std::fs::remove_dir_all(&outer);
     }
 
+    /// With the dump of the game: a glow that stays on writes the motion file of the species, with the same size, and an index that lists it.
+    #[test]
+    fn the_glow_of_a_species_is_written_in_its_motion_file() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let dump = sango_core::Dump::open(&root).unwrap();
+        let folder = std::env::temp_dir().join(format!("sango_pack_glow_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let archive = sango_core::Garc::open(&dump.archive(8)).unwrap();
+        let list = archive.first_file(0).unwrap();
+        let first = usize::from(u16::from_le_bytes([list[642 * 4], list[642 * 4 + 1]]));
+        let id = first * 8 + 3 + 5;
+        let mut library = Library::default();
+        library.set_glow(643, -1, true);
+        assert!(library.glow_on(643, 0) && !library.glow_on(644, 0));
+        library.write_models(&folder, &dump).unwrap();
+        let written = std::fs::read(folder.join(format!("{id}.pc"))).unwrap();
+        let original = archive.first_file_decompressed(id).unwrap();
+        assert_eq!(written.len(), original.len() + 4);
+        assert_ne!(&written[4..], original.as_slice());
+        let index = std::fs::read(folder.join("index.bin")).unwrap();
+        assert!(index.chunks(4).any(|c| c == (id as u32).to_le_bytes()), "the index lists the file");
+        library.set_glow(643, -1, false);
+        library.write_models(&folder, &dump).unwrap();
+        assert!(!folder.exists(), "nothing is left to write");
+    }
+
     #[test]
     fn a_species_of_its_own_gets_the_next_free_number() {
         let folder = std::env::temp_dir().join(format!("sango_pack_new_species_{}", std::process::id()));

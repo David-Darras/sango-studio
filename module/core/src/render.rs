@@ -302,7 +302,16 @@ fn draw(model: &Model, textures: &HashMap<String, Texture>, camera: &Camera, fra
                     if state.depth_write {
                         depth[place] = z;
                     }
-                    pixels[place * 4..place * 4 + 4].copy_from_slice(&[(color[0] as f32 * light) as u8, (color[1] as f32 * light) as u8, (color[2] as f32 * light) as u8, 255]);
+                    // The glow of an attack that stays on (see `crate::glow`) is added to the lit colour.
+                    let glow = match material {
+                        Some(material) if material.glow_base.is_some() => {
+                            let primary: [f32; 4] = std::array::from_fn(|k| (w0 * mesh.vertices[corners[0]].color[k] as f32 + w1 * mesh.vertices[corners[1]].color[k] as f32 + w2 * mesh.vertices[corners[2]].color[k] as f32) / 255.0);
+                            glow_added(material, &pictures, [uv(0), uv(1)], primary)
+                        }
+                        _ => [0.0; 3],
+                    };
+                    let lit = |k: usize| ((color[k] as f32 * light + glow[k] * 255.0).min(255.0)) as u8;
+                    pixels[place * 4..place * 4 + 4].copy_from_slice(&[lit(0), lit(1), lit(2), 255]);
                 }
             }
             }
@@ -490,7 +499,9 @@ impl<'a> Surface<'a> {
         if hidden() || is_cut(Some(self.material), color) {
             return None;
         }
-        Some([f32::from(color[0]) / 255.0 * light, f32::from(color[1]) / 255.0 * light, f32::from(color[2]) / 255.0 * light, 1.0])
+        let glow = glow_added(self.material, &self.pictures, uv, primary);
+        let lit = |k: usize| (f32::from(color[k]) / 255.0 * light + glow[k]).min(1.0);
+        Some([lit(0), lit(1), lit(2), 1.0])
     }
 
     /// The name of the picture of the eye that cuts this mesh (an iris), when it has one.
@@ -517,7 +528,8 @@ impl<'a> Surface<'a> {
                 color[3] = 0;
             }
             let opacity = if hidden || is_cut(Some(self.material), color) { 0.0 } else { 1.0 };
-            return [f32::from(color[0]) / 255.0, f32::from(color[1]) / 255.0, f32::from(color[2]) / 255.0, opacity];
+            let glow = glow_added(self.material, &self.pictures, uv, primary);
+            return [(f32::from(color[0]) / 255.0 + glow[0]).min(1.0), (f32::from(color[1]) / 255.0 + glow[1]).min(1.0), (f32::from(color[2]) / 255.0 + glow[2]).min(1.0), opacity];
         }
         let mut color = combine(self.material, &self.pictures, uv, 1.0, primary);
         if hidden {
@@ -593,6 +605,11 @@ pub fn blend(state: &crate::model::RenderState, source: [f32; 3], source_alpha: 
 /// The colour and the opacity of a pixel (from 0 to 1) that a material gives at a texture position, with the steps of
 /// the mix that the file gives. `light` is the light of the surface, from 0 to 1.
 pub fn combine(material: &crate::model::Material, textures: &[Option<&Texture>; 3], uv: [f32; 2], light: f32, primary: [f32; 4]) -> [f32; 4] {
+    combine_stages(material, &material.stages, textures, uv, light, primary)
+}
+
+/// The same with other steps than the ones of the material.
+fn combine_stages(material: &crate::model::Material, stages: &[crate::model::Stage], textures: &[Option<&Texture>; 3], uv: [f32; 2], light: f32, primary: [f32; 4]) -> [f32; 4] {
     // The three pictures, at this place. A unit with no picture gives white.
     let mut pictures = [[1.0f32; 4]; 3];
     for ((unit, picture), texture) in material.units.iter().zip(pictures.iter_mut()).zip(textures) {
@@ -602,7 +619,16 @@ pub fn combine(material: &crate::model::Material, textures: &[Option<&Texture>; 
         }
     }
     // The materials that the light does not touch keep an opacity that a step would set to one (see `combine_values`).
-    combine_values(&material.stages, material.buffer_color, &pictures, light, primary, material.unlit)
+    combine_values(stages, material.buffer_color, &pictures, light, primary, material.unlit)
+}
+
+/// What the glow of a lit material adds to a colour: the difference between the steps with the glow and without it. Zero for a
+/// material that has no glow.
+fn glow_added(material: &crate::model::Material, textures: &[Option<&Texture>; 3], uv: [f32; 2], primary: [f32; 4]) -> [f32; 3] {
+    let Some(base) = &material.glow_base else { return [0.0; 3] };
+    let on = combine_stages(material, &material.stages, textures, uv, 1.0, primary);
+    let off = combine_stages(material, base, textures, uv, 1.0, primary);
+    std::array::from_fn(|k| (on[k] - off[k]).max(0.0))
 }
 
 /// The steps of a mix on the values of a pixel: the colours of the three pictures at that place, the light of the surface

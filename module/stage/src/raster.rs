@@ -287,7 +287,7 @@ mod test {
 
     fn square(size: f32, depth: f32, cull: u8) -> Model {
         let corner = |x: f32, y: f32| Vertex { position: [x * size, y * size, depth], normal: [0.0, 0.0, -1.0], uv: [0.0; 2], color: [255; 4], bones: [0; 4], weights: [0.0; 4] };
-        let material = Material { name: "plain".into(), texture: String::new(), texture_scale: [1.0; 2], texture_translation: [0.0; 2], texture_wrap: [2; 2], transparent: false, unlit: false, units: <[Unit; 3]>::default(), stages: Vec::new(), state: RenderState { cull, ..Default::default() }, buffer_color: [0; 4], colour_slots: [0; 6] };
+        let material = Material { name: "plain".into(), texture: String::new(), texture_scale: [1.0; 2], texture_translation: [0.0; 2], texture_wrap: [2; 2], transparent: false, unlit: false, units: <[Unit; 3]>::default(), stages: Vec::new(), glow_base: None, state: RenderState { cull, ..Default::default() }, buffer_color: [0; 4], colour_slots: [0; 6] };
         let mesh = Mesh { material: 0, vertices: vec![corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)], triangles: vec![[0, 1, 2], [0, 2, 3]], node: String::new(), hidden: false };
         Model { bones: Vec::new(), materials: vec![material], meshes: vec![mesh] }
     }

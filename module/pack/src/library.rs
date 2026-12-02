@@ -40,6 +40,8 @@ pub const MODELS_PER_CARRIER: usize = 254;
 pub const MAX_MODELS: usize = MODELS_PER_CARRIER * CARRIERS.len();
 /// The archive of the models of the Pokémon.
 pub const MODEL_ARCHIVE: usize = 8;
+/// The place of the battle motions among the 8 files of a model.
+const BATTLE_MOTION_FILE: usize = 5;
 /// The list of the models (the file 0 of the archive) has 722 entries of 4 bytes for the species (first slot u16, number of
 /// slots u8, flags u8), then 2 bytes for each slot (flags u8, `sub_from` u8). A slot that has no entry reads what follows
 /// the list in memory, so every new slot needs its entry.
@@ -198,6 +200,14 @@ pub struct RegisteredModel {
     pub pack: String,
 }
 
+/// A model of a species of the game whose waiting motions keep the glow of the attacks on (see `sango_core::glow`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GlowChoice {
+    pub species: u16,
+    /// The model of the species (0 is the normal one), or -1 for all its models.
+    pub slot: i16,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Registry {
     pub packs: Vec<InstalledPack>,
@@ -205,6 +215,8 @@ pub struct Registry {
     pub forms: Vec<RegisteredForm>,
     #[serde(default)]
     pub models: Vec<RegisteredModel>,
+    #[serde(default)]
+    pub idle_glow: Vec<GlowChoice>,
 }
 
 /// The registry and the packs that it names.
@@ -771,7 +783,7 @@ impl Library {
     pub fn write_models(&self, folder: &Path, dump: &Dump) -> Result<usize, String> {
         let folder = folder.to_path_buf();
         let replacements: Vec<(&Pack, &ModelReplacement)> = self.packs.iter().filter(|p| self.is_active(&p.id)).flat_map(|p| p.replacements.iter().map(move |r| (p, r))).collect();
-        if self.registry.models.is_empty() && self.registry.forms.iter().all(|f| f.slots == 0) && replacements.is_empty() {
+        if self.registry.models.is_empty() && self.registry.forms.iter().all(|f| f.slots == 0) && replacements.is_empty() && self.registry.idle_glow.is_empty() {
             // Nothing is left to write: the files of an earlier write must not stay (the plugin would still load the old models).
             if folder.exists() {
                 std::fs::remove_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
@@ -915,6 +927,29 @@ impl Library {
                 write((block_start[carrier] + form) * 8 + 3 + file, &engine_ready(file, bytes))?;
             }
             written += 1;
+        }
+
+        // The waiting motions that keep the glow of the attacks on: the motion file of the model, changed.
+        for choice in &self.registry.idle_glow {
+            let Some((first, count, _)) = entry(&list, choice.species as usize) else { continue };
+            let slots: Vec<usize> = match usize::try_from(choice.slot) {
+                Ok(slot) if slot < count => vec![slot],
+                Ok(_) => continue,
+                Err(_) => (0..count).collect(),
+            };
+            for slot in slots {
+                let id = (first + slot) * 8 + 3 + BATTLE_MOTION_FILE;
+                let current = match std::fs::read(folder.join(format!("{id}.pc"))) {
+                    Ok(raw) if raw.len() > 4 => raw[4..].to_vec(),
+                    _ => match game_file(&archive, id) {
+                        Some(bytes) => bytes,
+                        None => continue,
+                    },
+                };
+                if let Some(changed) = sango_core::glow::keep_on(current).map_err(|e| format!("The motions of the species {}: {e}", choice.species))? {
+                    write(id, &changed)?;
+                }
+            }
         }
 
         index.sort_unstable();
@@ -1128,6 +1163,27 @@ impl Library {
             sd.write(state_path, &serde_json::to_vec(&list).map_err(|e| e.to_string())?)?;
         }
         Ok(files.len())
+    }
+
+    /// True when the waiting motions of a model keep the glow of the attacks on (see [`GlowChoice`]).
+    pub fn glow_on(&self, species: u16, slot: u8) -> bool {
+        self.registry.idle_glow.iter().any(|c| c.species == species && (c.slot < 0 || c.slot == i16::from(slot)))
+    }
+
+    /// Turns the glow of a model on or off. Call [`Library::apply_models`] to write the change on the SD card.
+    pub fn set_glow(&mut self, species: u16, slot: i16, on: bool) {
+        self.registry.idle_glow.retain(|c| !(c.species == species && c.slot == slot));
+        if on {
+            self.registry.idle_glow.push(GlowChoice { species, slot });
+        }
+    }
+
+    /// Writes the registry and the models, and tells the plugin: what a change of the glow needs.
+    pub fn apply_models(&mut self, sd: &SdCard, dump: &Dump) -> Result<usize, String> {
+        self.save(sd)?;
+        let models = self.write_models(&sd.models_folder(), dump)?;
+        sd.bump_reload("species")?;
+        Ok(models)
     }
 
     /// Writes everything: the registry, the packs and the table (see [`Library::save`]), the models (see
