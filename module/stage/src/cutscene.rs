@@ -8,13 +8,15 @@
 
 use crate::assets::{Choice, EffectFile, Library, ModelFile};
 use crate::clip::CameraClip;
+use crate::layout::Layout;
 use crate::math::{self, V3};
 use crate::raster::{draw, Canvas, Item, Shade};
 use crate::sim::CAMERA_NEAR;
 use sango_choreography::{MoveChoreography, Shown, Viewer};
 use sango_core::animation::Look;
 use sango_core::model::{parse_model, parse_textures};
-use sango_core::posing::posed;
+use sango_core::motion::MotionPack;
+use sango_core::posing::{posed, posed_worlds, rest_worlds, Affine};
 use sango_core::Session;
 use sango_effect::{Effect, Placed, View};
 use sango_ui::theme::color;
@@ -29,6 +31,7 @@ pub const BOTTOM: (usize, usize) = (320, 240);
 /// The types of steps that the preview reads.
 const MODEL_SHOW: u16 = 1;
 const MODEL_MATERIAL: u16 = 7;
+const MODEL_JOINT: u16 = 8;
 const MODEL_PLACE: u16 = 10;
 const MODEL_TURN: u16 = 13;
 const MODEL_SIZE: u16 = 14;
@@ -45,6 +48,7 @@ const PARTICLES_SIZE: u16 = 76;
 const PARTICLES_STOP: u16 = 79;
 const CAMERA_ANIMATION: u16 = 81;
 const LOGO_SHOW: u16 = 89;
+const LOGO_ANIMATION: u16 = 95;
 const FADE_OUT: u16 = 101;
 const FADE_IN: u16 = 102;
 const FADE_IN_FROM: u16 = 103;
@@ -80,9 +84,6 @@ impl Step {
     }
 }
 
-/// The picture of the logo of the title screen for a layout file, when the page has one: the width, the height and the RGBA pixels.
-pub type Logo<'a> = &'a dyn Fn(usize) -> Option<(usize, usize, Vec<u8>)>;
-
 /// The files that a cutscene read, each one once.
 #[derive(Default)]
 pub struct Cutscene {
@@ -91,7 +92,8 @@ pub struct Cutscene {
     looks: HashMap<usize, Option<Rc<Look>>>,
     effects: HashMap<usize, Option<Rc<EffectFile>>>,
     cameras: HashMap<usize, Option<Rc<CameraClip>>>,
-    logos: HashMap<usize, Option<Rc<(usize, usize, Vec<u8>)>>>,
+    packs: HashMap<usize, Option<Rc<MotionPack>>>,
+    layouts: HashMap<usize, Option<Rc<Layout>>>,
 }
 
 impl Cutscene {
@@ -111,7 +113,8 @@ impl Cutscene {
         self.looks.clear();
         self.effects.clear();
         self.cameras.clear();
-        self.logos.clear();
+        self.packs.clear();
+        self.layouts.clear();
     }
 
     /// The last frame of the cutscene.
@@ -165,6 +168,16 @@ impl Cutscene {
         loaded
     }
 
+    /// The animation of the bones of a model: the file, read once.
+    fn pack(&mut self, library: &mut Library, session: &Session, number: usize) -> Option<Rc<MotionPack>> {
+        if let Some(found) = self.packs.get(&number) {
+            return found.clone();
+        }
+        let loaded = Self::file(library, session, number).and_then(|bytes| MotionPack::parse(&bytes).ok()).map(Rc::new);
+        self.packs.insert(number, loaded.clone());
+        loaded
+    }
+
     fn camera(&mut self, library: &mut Library, session: &Session, number: usize) -> Option<Rc<CameraClip>> {
         if let Some(found) = self.cameras.get(&number) {
             return found.clone();
@@ -199,7 +212,7 @@ impl Cutscene {
     }
 
     /// The picture of the cutscene at a frame on a screen (1 the top screen, 2 the bottom screen).
-    pub fn picture(&mut self, library: &mut Library, session: &Session, frame: i32, screen: i32, logo: Option<Logo<'_>>) -> Canvas {
+    pub fn picture(&mut self, library: &mut Library, session: &Session, frame: i32, screen: i32) -> Canvas {
         let (width, height) = if screen == 2 { BOTTOM } else { TOP };
         let mut canvas = Canvas::new(width, height);
         let view = self.view(library, session, frame, width as f32 / height as f32);
@@ -211,6 +224,12 @@ impl Cutscene {
         for step in &shows {
             let Some(file) = self.model(library, session, step.int(0).max(0) as usize) else { continue };
             let mut model = file.model.clone();
+            // The mixing steps of these materials start from a buffer that is empty: a white buffer would turn every colour white.
+            for material in &mut model.materials {
+                if material.buffer_color == [255; 4] {
+                    material.buffer_color = [0; 4];
+                }
+            }
             for animation in self.steps.iter().filter(|s| s.kind == MODEL_MATERIAL && s.group == step.group && s.start <= frame).cloned().collect::<Vec<_>>() {
                 if let Some(look) = self.look(library, session, animation.int(0).max(0) as usize) {
                     let mut at = (frame - animation.start) as f32;
@@ -220,6 +239,19 @@ impl Cutscene {
                     look.apply(&mut model, at);
                 }
             }
+            // The meshes of these models follow one bone each, and their vertices are in the space of that bone.
+            let joint_step = self.steps.iter().filter(|s| s.kind == MODEL_JOINT && s.group == step.group && s.start <= frame).max_by_key(|s| s.start).cloned();
+            let moved = joint_step.and_then(|joint| {
+                let pack = self.pack(library, session, joint.int(0).max(0) as usize)?;
+                let motion = pack.motion(0).ok()?;
+                let mut at = (frame - joint.start) as f32;
+                if motion.frames > 0 && joint.int(2) != 0 {
+                    at %= f32::from(motion.frames);
+                }
+                Some(posed_worlds(&model, &pack, &motion.pose(pack.joints.len(), at)))
+            });
+            let worlds = moved.unwrap_or_else(|| rest_worlds(&model.bones));
+            follow_bones(&mut model, &worlds);
             let place = self.latest(MODEL_PLACE, step.group, frame).map_or([0.0; 3], |s| s.vector(0));
             let turn = self.latest(MODEL_TURN, step.group, frame).map_or([0.0; 3], |s| math::radians(s.vector(0)));
             let size = self.latest(MODEL_SIZE, step.group, frame).map_or([1.0; 3], |s| s.vector(0));
@@ -246,7 +278,8 @@ impl Cutscene {
             let place = self.latest(POKEMON_PLACE, step.group, frame).map_or([0.0; 3], |s| s.vector(0));
             let turn = self.latest(POKEMON_TURN, step.group, frame).map_or([0.0; 3], |s| math::radians(s.vector(0)));
             let size = self.latest(POKEMON_SIZE, step.group, frame).map_or([1.0; 3], |s| s.vector(0));
-            let matrix = math::matrix(place, turn, math::scaled(size, asset.model_scale()));
+            // The cutscenes show the Pokémon at the size of its model.
+            let matrix = math::matrix(place, turn, math::scaled(size, 1.0));
             // The colour that covers the Pokémon, with its strength from 0 to 255.
             let (tint, strength) = match self.latest(POKEMON_COLOUR, step.group, frame) {
                 Some(change) => {
@@ -277,17 +310,17 @@ impl Cutscene {
             sango_effect::mix(&seen, &view, &mut canvas.color, Some(&canvas.depth), width, height);
         }
 
-        // The logo: the picture of the layout that plays for the English game.
-        if let Some(logo) = logo {
-            let step = self.steps.iter().filter(|s| s.kind == LOGO_SHOW && s.start <= frame && frame <= s.end.max(s.start)).find(|s| s.condition == ENGLISH).cloned();
-            if let Some(step) = step {
-                let number = step.int(0).max(0) as usize;
-                if !self.logos.contains_key(&number) {
-                    self.logos.insert(number, logo(number).map(Rc::new));
-                }
-                if let Some(Some(picture)) = self.logos.get(&number) {
-                    blend_logo(&mut canvas, picture);
-                }
+        // The layout of the logo and of the menus, for the English game, with its animation.
+        let shown = self.steps.iter().filter(|s| s.kind == LOGO_SHOW && s.start <= frame && frame <= s.end.max(s.start) && s.condition == ENGLISH).max_by_key(|s| s.start).cloned();
+        if let Some(step) = shown.filter(|_| screen == 1) {
+            let number = step.int(0).max(0) as usize;
+            if !self.layouts.contains_key(&number) {
+                let loaded = library.layout_file(session.sd.as_ref(), number).and_then(|bytes| Layout::parse(&bytes)).map(Rc::new);
+                self.layouts.insert(number, loaded);
+            }
+            let playing = self.steps.iter().filter(|s| s.kind == LOGO_ANIMATION && s.group == step.group && s.start <= frame).max_by_key(|s| s.start).map(|s| (s.int(1).max(0) as usize, (frame - s.start) as f32));
+            if let Some(Some(layout)) = self.layouts.get(&number) {
+                layout.draw(&mut canvas, playing);
             }
         }
 
@@ -314,27 +347,13 @@ impl Cutscene {
     }
 }
 
-/// Puts a picture with a transparent background in the middle of the picture of a screen, as wide as 4/5 of it.
-fn blend_logo(canvas: &mut Canvas, picture: &(usize, usize, Vec<u8>)) {
-    let (width, height, pixels) = (picture.0, picture.1, &picture.2);
-    if width == 0 || height == 0 {
-        return;
-    }
-    let scale = (canvas.width as f32 * 0.8 / width as f32).min(canvas.height as f32 * 0.6 / height as f32);
-    let (shown_width, shown_height) = ((width as f32 * scale) as usize, (height as f32 * scale) as usize);
-    let (left, top) = ((canvas.width.saturating_sub(shown_width)) / 2, canvas.height / 6);
-    for y in 0..shown_height {
-        for x in 0..shown_width {
-            let (sx, sy) = (((x as f32 / scale) as usize).min(width - 1), ((y as f32 / scale) as usize).min(height - 1));
-            let pixel = &pixels[(sy * width + sx) * 4..][..4];
-            let (px, py) = (left + x, top + y);
-            if px >= canvas.width || py >= canvas.height {
-                continue;
-            }
-            let alpha = f32::from(pixel[3]) / 255.0;
-            let at = py * canvas.width + px;
-            for k in 0..3 {
-                canvas.color[at][k] = math::lerp(canvas.color[at][k], f32::from(pixel[k]), alpha);
+/// Moves the vertices of a model to the space of the model: each one is in the space of its first bone.
+fn follow_bones(model: &mut sango_core::model::Model, worlds: &[Affine]) {
+    for mesh in &mut model.meshes {
+        for vertex in &mut mesh.vertices {
+            if let Some(world) = worlds.get(vertex.bones[0] as usize) {
+                vertex.position = world.point(vertex.position);
+                vertex.normal = world.direction(vertex.normal);
             }
         }
     }
@@ -364,7 +383,7 @@ impl Default for CutsceneViewer {
 }
 
 /// The frames of a cutscene in a second.
-const FRAMES_PER_SECOND: f32 = 30.0;
+const FRAMES_PER_SECOND: f32 = 60.0;
 
 impl Viewer for CutsceneViewer {
     fn ui(&mut self, ui: &mut egui::Ui, session: &Session, shown: Shown<'_>) {
@@ -425,7 +444,7 @@ impl Viewer for CutsceneViewer {
             self.last_tick = Some(now);
             let key = (self.frame, self.screen, shown.file, stamp);
             if self.drawn != Some(key) || self.texture.is_none() {
-                let canvas = self.cutscene.picture(&mut self.library, session, self.frame, self.screen, None);
+                let canvas = self.cutscene.picture(&mut self.library, session, self.frame, self.screen);
                 let image = egui::ColorImage::from_rgba_unmultiplied([canvas.width, canvas.height], &canvas.rgba());
                 self.texture = Some(sango_ui::textures::load(ui.ctx(), "cutscene_preview", image, egui::TextureOptions::LINEAR));
                 self.drawn = Some(key);
@@ -436,7 +455,7 @@ impl Viewer for CutsceneViewer {
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(width as f32 * scale, height as f32 * scale), egui::Sense::hover());
                 ui.painter().image(texture.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
             }
-            ui.label(widget::hint(&format!("{steps_in_view} steps. A preview, not the game: it draws the camera, the models, the Pokémon, the particles, the fades and the logo. The animations of the bones, the lights and the menus are not played.")));
+            ui.label(widget::hint(&format!("{steps_in_view} steps. A preview, not the game: it draws the camera, the models with the animation of their bones and materials, the Pokémon, the particles, the fades, and the pictures of the logo and the menus with their animations. The text of the menus and the lights are not drawn.")));
             let _ = color::MUTED;
         });
     }
@@ -452,6 +471,14 @@ impl Viewer for CutsceneViewer {
 }
 
 impl Library {
+    /// A layout that the cutscenes use (a bundle of the archive 152): the file of the SD card that the user changed, else the one of the game.
+    pub fn layout_file(&mut self, sd: Option<&sango_core::SdCard>, number: usize) -> Option<Vec<u8>> {
+        if let Some(bytes) = sd.and_then(|sd| sd.read(&format!("layout/{DATA_ARCHIVE}/{number}.bin"))) {
+            return Some(bytes);
+        }
+        self.archive(DATA_ARCHIVE)?.first_file(number).map(<[u8]>::to_vec)
+    }
+
     /// A file that the cutscenes use (the archive 152): the file of the SD card that the user changed, else the one of the game.
     pub fn cutscene_file(&mut self, sd: Option<&sango_core::SdCard>, number: usize) -> Option<Vec<u8>> {
         if let Some(bytes) = sd.and_then(|sd| sd.read(&format!("{DATA_FOLDER}/{number}.bin"))) {
@@ -480,8 +507,8 @@ mod test {
             let sequence = sango_choreography::parse_cutscene(&garc.first_file_decompressed(file).unwrap()).unwrap();
             let mut cutscene = Cutscene::default();
             cutscene.read(&sequence);
-            for frame in [0, 100, 220, 600, 1500] {
-                let canvas = cutscene.picture(&mut library, &session, frame, screen, None);
+            for frame in [0, 100, 220, 300, 600, 1500, 2400] {
+                let canvas = cutscene.picture(&mut library, &session, frame, screen);
                 let lit = canvas.color.iter().filter(|c| c.iter().any(|v| *v > 8.0)).count();
                 if let Ok(folder) = std::env::var("CUTSCENE_OUT") {
                     let rgba = canvas.rgba();

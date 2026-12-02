@@ -114,11 +114,20 @@ pub const GRASSES: [&str; 4] = ["All", "Green", "Ferns", "Ash"];
 /// The frames each second.
 pub const FRAME_RATES: [&str; 3] = ["The game chooses", "30", "60"];
 
+/// How the randomizer chooses a value.
+pub const RANDOM_MODES: [&str; 3] = ["Off", "Fixed seed", "New at each start"];
+
+/// How the randomizer changes the six base stats.
+pub const STATS_METHODS: [&str; 3] = ["Same stats in another order", "New stats, same total", "New stats, new total"];
+
+/// How the randomizer replaces the wild Pokémon.
+pub const WILD_STYLES: [&str; 2] = ["Each place has its own species", "A species always has the same new species"];
+
 /// The tabs of the page.
-pub const TABS: [&str; 8] = ["Graphics", "Start", "Battle", "Overworld", "Weather and time", "Maps", "Pokémon", "System"];
+pub const TABS: [&str; 9] = ["Graphics", "Start", "Battle", "Overworld", "Weather and time", "Maps", "Pokémon", "System", "Randomizer"];
 
 /// Every setting, in the order of the page.
-pub const SETTINGS: [Setting; 115] = [
+pub const SETTINGS: [Setting; 132] = [
     setting(0, "Outlines", "graphics.outlines", "Outlines", "The dark line around the 3D models. The game has it.", Kind::Switch(true)),
     setting(0, "Outlines", "graphics.outline_width", "Width of the outlines", "0: the width of the game.", Kind::Decimal { default: 0.0, min: 0.0, max: 10.0, step: 0.1 }),
     setting(0, "Outlines", "graphics.use_outline_color", "Another colour for the outlines", "", Kind::Switch(false)),
@@ -234,6 +243,23 @@ pub const SETTINGS: [Setting; 115] = [
     setting(7, "System", "system.free_keyboard", "Free keyboard", "L and R turn the pages of all the characters; the keyboard takes every word.", Kind::Switch(false)),
     setting(7, "System", "system.performance", "Speed and memory on the screen", "", Kind::Switch(false)),
     setting(7, "System", "system.change_message", "Message after a change", "The game shows what it read again from Sango Studio.", Kind::Switch(false)),
+    setting(8, "Seed", "random.seed", "Seed of the fixed values", "The same seed gives the same game. Used by every setting set to Fixed seed.", Kind::Whole { default: 1, min: 0, max: 999999999 }),
+    setting(8, "Species", "random.stats", "Base stats", "The six base stats of every species. The values with a fixed seed are the same every time; with new values, they change at each start of the game. The total of the stats keeps the limits 5 to 255 for each stat; Shedinja keeps its HP.", Kind::Choice { default: 0, names: &RANDOM_MODES }),
+    setting(8, "Species", "random.stats_method", "How the stats change", "With Base stats.", Kind::Choice { default: 1, names: &STATS_METHODS }),
+    setting(8, "Species", "random.types", "Types", "A species with one type keeps one type; a species with two types gets two different types. The values with a fixed seed are the same every time; with new values, they change at each start of the game.", Kind::Choice { default: 0, names: &RANDOM_MODES }),
+    setting(8, "Species", "random.abilities", "Abilities", "Every ability is one that works for any species. A hidden ability stays a hidden ability. The values with a fixed seed are the same every time; with new values, they change at each start of the game.", Kind::Choice { default: 0, names: &RANDOM_MODES }),
+    setting(8, "Species", "random.growth", "Leveling rate", "The experience that a species needs for each level. The values with a fixed seed are the same every time; with new values, they change at each start of the game.", Kind::Choice { default: 0, names: &RANDOM_MODES }),
+    setting(8, "Species", "random.catch_rate", "Catch rate", "A rate that the games use, from 3 to 255. The values with a fixed seed are the same every time; with new values, they change at each start of the game.", Kind::Choice { default: 0, names: &RANDOM_MODES }),
+    setting(8, "Moves", "random.moves", "Moves", "The data of every move of the game. The moves that compute their type or power keep them. The values with a fixed seed are the same every time; with new values, they change at each start of the game.", Kind::Choice { default: 0, names: &RANDOM_MODES }),
+    setting(8, "Moves", "random.move_types", "Type of the moves", "With Moves.", Kind::Switch(true)),
+    setting(8, "Moves", "random.move_power", "Power of the moves", "With Moves. A move without power keeps it.", Kind::Switch(true)),
+    setting(8, "Moves", "random.move_accuracy", "Accuracy of the moves", "With Moves. A move that never misses keeps it.", Kind::Switch(true)),
+    setting(8, "Moves", "random.move_pp", "PP of the moves", "With Moves.", Kind::Switch(true)),
+    setting(8, "Moves", "random.learnsets", "Moves that a species learns", "The levels stay the same; the moves are new. The values with a fixed seed are the same every time; with new values, they change at each start of the game.", Kind::Choice { default: 0, names: &RANDOM_MODES }),
+    setting(8, "Wild Pokémon", "random.wild", "Wild Pokémon of a zone", "Every species of the grass, the water and the caves. The levels stay the same. With new values, the species change each time the player enters a zone.", Kind::Choice { default: 0, names: &RANDOM_MODES }),
+    setting(8, "Wild Pokémon", "random.wild_style", "How the species change", "With Wild Pokémon of a zone.", Kind::Choice { default: 0, names: &WILD_STYLES }),
+    setting(8, "Wild Pokémon", "random.wild_legendaries", "Legendary Pokémon in the wild", "With Wild Pokémon of a zone.", Kind::Switch(false)),
+    setting(8, "Weather", "random.weather", "Weather of a zone", "Each zone gets a new weather, but a building keeps no weather. With new values, the weather changes each time the player enters a zone. Omega Ruby and Alpha Sapphire only.", Kind::Choice { default: 0, names: &RANDOM_MODES }),
 ];
 
 /// The file on the SD card.

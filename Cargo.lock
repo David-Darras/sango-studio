@@ -3068,6 +3068,7 @@ dependencies = [
  "sango-choreography",
  "sango-core",
  "sango-effect",
+ "sango-layout",
  "sango-species-base",
  "sango-ui",
 ]

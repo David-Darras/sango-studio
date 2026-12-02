@@ -2,14 +2,12 @@
 //! changes that are not saved yet).
 
 use crate::sequence::Sequence;
-use crate::store::{Holder, Store};
+use crate::store::Store;
 use sango_core::{SdCard, Session};
 use sango_stage::{Cutscene, Library, BOTTOM, TOP};
 use sango_ui::theme::color;
 use sango_ui::{egui, widget};
 
-/// The condition of the steps that play for the English game: the logo that the preview shows.
-const ENGLISH: u16 = 5;
 const FRAMES_PER_SECOND: f32 = 30.0;
 
 pub struct Preview {
@@ -33,7 +31,7 @@ impl Default for Preview {
 
 impl Preview {
     /// Draws the card of the preview for the title screen `version`.
-    pub fn ui(&mut self, ui: &mut egui::Ui, session: &Session, sd: Option<&SdCard>, store: &Store, version: usize, sequences: &[Sequence; 2]) {
+    pub fn ui(&mut self, ui: &mut egui::Ui, session: &Session, _sd: Option<&SdCard>, _store: &Store, _version: usize, sequences: &[Sequence; 2]) {
         if self.library.use_session(session) {
             self.cutscenes.iter_mut().for_each(Cutscene::forget);
             self.drawn = None;
@@ -83,23 +81,8 @@ impl Preview {
             self.last_tick = Some(now);
             let key = (self.frame, bytes.clone(), stamp);
             if self.drawn.as_ref() != Some(&key) || self.textures.iter().any(Option::is_none) {
-                // The logo of the sequence: the picture of the layout, as the Pictures tab has it.
-                // A layout has many pictures (the background, the lines, the effects, the name of the game): the one that shows the name of the
-                // game, else the largest one.
-                let name_of_the_game = ["sapphire", "ruby"][version];
-                let logo = |file: usize| {
-                    let mut found: Option<(bool, usize, (usize, usize, Vec<u8>))> = None;
-                    for picture in store.pictures.iter().filter(|p| p.version == version && p.file == file && matches!(p.holder, Holder::Logo(condition) if condition == ENGLISH)) {
-                        let Ok(pixels) = store.picture(sd, picture) else { continue };
-                        let key = (picture.name.contains(name_of_the_game), pixels.0 * pixels.1);
-                        if found.as_ref().is_none_or(|(named, area, _)| key > (*named, *area)) {
-                            found = Some((key.0, key.1, pixels));
-                        }
-                    }
-                    found.map(|(_, _, pixels)| pixels)
-                };
                 for screen in 0..2 {
-                    let canvas = self.cutscenes[screen].picture(&mut self.library, session, self.frame, screen as i32 + 1, Some(&logo));
+                    let canvas = self.cutscenes[screen].picture(&mut self.library, session, self.frame, screen as i32 + 1);
                     let image = egui::ColorImage::from_rgba_unmultiplied([canvas.width, canvas.height], &canvas.rgba());
                     self.textures[screen] = Some(sango_ui::textures::load(ui.ctx(), format!("title_preview_{screen}"), image, egui::TextureOptions::LINEAR));
                 }
@@ -117,7 +100,7 @@ impl Preview {
                     }
                 }
             });
-            ui.label(widget::hint("A preview, not the game: it draws the camera, the models, the Pokémon, the particles, the fades and the logo. The animations of the bones, the lights and the menus are not played."));
+            ui.label(widget::hint("A preview, not the game: it draws the camera, the models with the animation of their bones and materials, the Pokémon, the particles, the fades, and the pictures of the logo and the menus with their animations. The text of the menus and the lights are not drawn."));
         });
     }
 }

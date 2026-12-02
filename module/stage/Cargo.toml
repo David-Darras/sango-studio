@@ -8,6 +8,7 @@ description = "The viewer of the choreographies of Sango Studio: a battle with i
 sango-core.workspace = true
 sango-choreography.workspace = true
 sango-effect.workspace = true
+sango-layout.workspace = true
 sango-species-base.workspace = true
 sango-ui.workspace = true
 
