@@ -12,6 +12,7 @@ mod scene;
 mod sim;
 mod viewer;
 
+pub use clip::{CameraClip, Shot};
 pub use assets::{place_from_bytes, Choice, Library, Place};
 pub use cutscene::{Cutscene, CutsceneViewer, BOTTOM, TOP};
 pub use raster::Canvas;

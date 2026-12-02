@@ -7,6 +7,7 @@ mod sd;
 pub mod setting;
 
 pub mod animation;
+pub mod camera_file;
 pub mod glow;
 pub mod backup;
 pub mod bundle;

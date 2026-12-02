@@ -46,6 +46,8 @@ pub fn folders() -> Vec<(String, usize)> {
         ("font".to_string(), 167),
         ("item/icon".to_string(), 92),
         ("battle/background".to_string(), 136),
+        // The camera animations of the battles.
+        ("battle/camera".to_string(), 3),
         // The pieces of the battle backgrounds of X and Y: new files of the archive 136 (the pack of X and Y writes them).
         ("battle/xy_background".to_string(), 136),
     ];

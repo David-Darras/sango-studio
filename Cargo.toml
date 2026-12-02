@@ -37,6 +37,7 @@ sango-encounter = { path = "module/encounter" }
 sango-formula = { path = "module/formula" }
 sango-character = { path = "module/character" }
 sango-nature = { path = "module/nature" }
+sango-camera = { path = "module/camera" }
 sango-font = { path = "module/font" }
 sango-player = { path = "module/player" }
 sango-zone = { path = "module/zone" }

@@ -2765,6 +2765,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sango-camera"
+version = "0.1.0"
+dependencies = [
+ "rfd",
+ "sango-core",
+ "sango-stage",
+ "sango-ui",
+]
+
+[[package]]
 name = "sango-character"
 version = "0.1.0"
 dependencies = [
@@ -3084,6 +3094,7 @@ dependencies = [
  "sango-ability",
  "sango-archive",
  "sango-battle",
+ "sango-camera",
  "sango-character",
  "sango-choreography",
  "sango-core",
