@@ -32,6 +32,11 @@ pub struct EffectPage {
     error: Option<String>,
     /// The name of each file (the menu counts from 1: the name at the place n is the one of the file n).
     names: Vec<String>,
+    /// The new effects of the studio (the files after the ones of the game): the number of the file and its name.
+    extra: Vec<(usize, String)>,
+    extra_for: Option<u64>,
+    /// The window of the button New, when it is open: the effect that the new one starts from (0 is not chosen).
+    new_window: Option<usize>,
     file: usize,
     effect: Option<Effect>,
     baseline: Vec<u8>,
@@ -50,7 +55,7 @@ pub struct EffectPage {
 
 impl Default for EffectPage {
     fn default() -> Self {
-        EffectPage { reset_open: false, garc: None, root: None, error: None, names: Vec::new(), file: 723, effect: None, baseline: Vec::new(), layer: 0, status: None, textures: Vec::new(), retired: Default::default(), view: PreviewState::default(), places: Default::default(), pending_file: None, history: Default::default() }
+        EffectPage { reset_open: false, garc: None, root: None, error: None, names: Vec::new(), extra: Vec::new(), extra_for: None, new_window: None, file: 723, effect: None, baseline: Vec::new(), layer: 0, status: None, textures: Vec::new(), retired: Default::default(), view: PreviewState::default(), places: Default::default(), pending_file: None, history: Default::default() }
     }
 }
 
@@ -247,6 +252,67 @@ impl EffectPage {
         }
     }
 
+    /// Reads the new effects again when the files of the studio changed.
+    fn read_new_files(&mut self, session: &Session) {
+        let (Some(sd), Some(garc)) = (session.sd.as_ref(), self.garc.as_ref()) else { return };
+        let stamp = sango_core::change_count();
+        if self.extra_for == Some(stamp) {
+            return;
+        }
+        self.extra_for = Some(stamp);
+        let count = garc.file_count();
+        let mut files: Vec<usize> = sd.files_in(FOLDER).iter().filter_map(|file| file.strip_prefix("effect/")?.strip_suffix(".bin")?.parse::<usize>().ok()).filter(|&number| number >= count).collect();
+        files.sort_unstable();
+        self.extra = files.into_iter().map(|number| (number, format!("New effect {number}"))).collect();
+    }
+
+    /// The number of the next new effect: after the effects of the game and after the new ones.
+    fn next_new_effect(&self) -> usize {
+        let count = self.garc.as_ref().map_or(0, |garc| garc.file_count());
+        self.extra.last().map_or(count, |(number, _)| number + 1).max(count)
+    }
+
+    /// The window of the button New: the effect that the new one is copied from.
+    fn new_window(&mut self, ctx: &egui::Context, session: &Session) {
+        let Some(mut from) = self.new_window.take() else { return };
+        let Some(sd) = session.sd.as_ref() else { return };
+        let (mut open, mut make, mut cancel) = (true, false, false);
+        let number = self.next_new_effect();
+        egui::Window::new("New effect").open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)).show(ctx, |ui| {
+            ui.label(widget::hint(&format!("The new effect is the number {number}. It starts as a copy of the effect that you choose: change its layers, then use it in a choreography.")));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label("Starts from");
+                let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+                sango_species_base::searchable_picker(ui, "effect_new_from", &mut from, &names, 280.0);
+            });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                make = widget::button_styled(ui, egui::RichText::new("Make it").color(color::WHITE), Some(color::ACCENT));
+                cancel = widget::button(ui, "Cancel");
+            });
+        });
+        if make {
+            // The bytes of the effect that it starts from: the SD card first, then the game.
+            let bytes = sd.read(&path(from)).map(|b| if sango_core::lz::is_compressed(&b) { sango_core::lz::decompress(&b).unwrap_or_default() } else { b }).or_else(|| self.garc.as_ref().and_then(|garc| garc.first_file_decompressed(from)));
+            match bytes {
+                Some(bytes) => match sd.write(&path(number), &sango_core::lz::compress_lz11(&bytes)) {
+                    Ok(_) => {
+                        self.file = number;
+                        self.extra_for = None;
+                        self.load(Some(sd));
+                        self.history.clear();
+                        self.status = Some((true, format!("The new effect {number} is made. Change it, then use it in a choreography.")));
+                    }
+                    Err(message) => self.status = Some((false, message)),
+                },
+                None => self.status = Some((false, "This effect is not in the archive.".to_string())),
+            }
+        } else if open && !cancel {
+            self.new_window = Some(from);
+        }
+    }
+
     /// The preview of the open effect: the particles at a frame, with the buttons of the time.
     fn preview_card(&mut self, ui: &mut egui::Ui) {
         let Some(effect) = &self.effect else { return };
@@ -371,12 +437,17 @@ impl EffectPage {
         }
         let dirty = self.dirty();
         let from_card = session.sd.as_ref().is_some_and(|sd| sd.read(&path(self.file)).is_some());
+        self.read_new_files(session);
         widget::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                let mut file = self.file;
-                let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
-                sango_species_base::searchable_picker(ui, "effect_file", &mut file, &names, 320.0);
-                if file != self.file && file >= 1 && file <= names.len() {
+                // The effects of the archive, then the new effects.
+                let count = self.names.len();
+                let mut names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+                names.extend(self.extra.iter().map(|(_, label)| label.as_str()));
+                let mut place = if self.file <= count { self.file } else { self.extra.iter().position(|(file, _)| *file == self.file).map_or(self.file, |at| count + 1 + at) };
+                sango_species_base::searchable_picker(ui, "effect_file", &mut place, &names, 320.0);
+                let file = if place <= count { place } else { self.extra.get(place - count - 1).map_or(place, |(file, _)| *file) };
+                if file != self.file && place >= 1 && place <= names.len() {
                     if dirty {
                         // The changes of the open file would be lost: the window asks first.
                         self.pending_file = Some(file);
@@ -386,7 +457,11 @@ impl EffectPage {
                     }
                 }
                 let has_card = session.sd.is_some();
-                let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(self.effect.is_some()), import: Some(true), reset: Some(has_card && from_card), save: Some(has_card && dirty), ..Default::default() });
+                let notes = widget::ActionNotes { new: "Makes a new effect: a copy of an effect that you change. A choreography can use it.", ..Default::default() };
+                let clicks = widget::action_bar(ui, widget::ActionBar { new: Some(("+ New", has_card)), export: Some(self.effect.is_some()), import: Some(true), reset: Some(has_card && from_card), save: Some(has_card && dirty), notes, ..Default::default() });
+                if clicks.new {
+                    self.new_window = Some(self.file);
+                }
                 self.history.buttons(ui, self.effect.is_some());
                 if clicks.export {
                     if let Some(effect) = self.effect.as_ref() {
@@ -427,6 +502,7 @@ impl EffectPage {
                 ui.label(egui::RichText::new(message).color(if *good { color::GREEN } else { color::ROSE }));
             }
         });
+        self.new_window(ui.ctx(), session);
         if widget::reset_window(ui.ctx(), &mut self.reset_open, &format!("The effect {}", self.file), &mut []) {
             if let Some(sd) = session.sd.as_ref() {
                 self.reset(sd);
@@ -913,6 +989,31 @@ impl Module for EffectPage {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    /// With the dump: a new effect is a file after the ones of the archive. The page lists it, and the next one comes after it.
+    #[test]
+    fn a_new_effect_is_a_file_after_the_ones_of_the_game() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let folder = std::env::temp_dir().join(format!("sango_effect_new_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let sd = SdCard::open_with(&folder.to_string_lossy(), Some(folder.join("work"))).unwrap();
+        let session = Session { dump: Some(Dump::open(&root).unwrap()), sd: Some(sd.clone()), focus_page: true, ..Session::default() };
+        let mut page = EffectPage::default();
+        page.open(session.dump.as_ref().unwrap());
+        let count = page.garc.as_ref().unwrap().file_count();
+        assert_eq!(page.next_new_effect(), count);
+        let source = page.garc.as_ref().unwrap().first_file_decompressed(1).unwrap();
+        sd.write(&path(count), &sango_core::lz::compress_lz11(&source)).unwrap();
+        page.read_new_files(&session);
+        assert_eq!(page.extra, vec![(count, format!("New effect {count}"))]);
+        assert_eq!(page.next_new_effect(), count + 1);
+        // The file is an effect like the others.
+        page.file = count;
+        page.load(Some(&sd));
+        assert!(page.effect.is_some(), "{:?}", page.status);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 
     /// With the dump: the page opens an effect, a change is saved on the SD card, read back, and reset.
     #[test]

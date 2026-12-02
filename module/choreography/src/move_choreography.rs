@@ -57,6 +57,14 @@ fn int_at(bytes: &[u8], at: usize) -> i32 {
 }
 
 impl MoveChoreography {
+    /// A choreography with no step, as the plugin starts a new one: the text `SESD`, the version 2, and no length.
+    pub fn empty() -> MoveChoreography {
+        let mut header = [0u8; FILE_HEADER];
+        header[..4].copy_from_slice(&0x4453_4553u32.to_le_bytes());
+        header[4..8].copy_from_slice(&2i32.to_le_bytes());
+        MoveChoreography { header, steps: Vec::new(), tail: (-1i32).to_le_bytes().to_vec() }
+    }
+
     /// Reads a file.
     pub fn parse(bytes: &[u8]) -> Result<MoveChoreography, String> {
         if bytes.len() < FILE_HEADER + 4 {

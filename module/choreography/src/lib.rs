@@ -5,10 +5,12 @@
 //! menu of names. A file that the user changes goes on the SD card (`choreography/<number>.bin`, not compressed, as in the archive: the game freezes on a compressed one) and the plugin
 //! reads it instead of the file of the game. See `move_choreography.rs` for the format and `schema.rs` for the meaning of the bytes.
 
+mod link;
 mod move_choreography;
 mod placement;
 mod schema;
 
+pub use link::{animations, create as create_for_move, Start, Template, TEMPLATES, file_of_move, has_file as has_move_file, path_of_file, read as read_move_choreography, remove as remove_for_move, request_file, write as write_move_choreography};
 pub use placement::{screen_placements, ScreenPlacement};
 
 /// The names of the effects (the particle files): the number of the file and its name.
@@ -45,8 +47,13 @@ pub trait Viewer {
     fn go_to(&mut self, frame: i32);
 }
 
+/// The key of the memory of the window where the Effect page leaves the new effects, for the menus of the steps.
+pub const NEW_EFFECTS: &str = "choreography_new_effects";
+
 /// The archive of the choreographies of the moves.
 const ARCHIVE: usize = 34;
+/// The archive of the particle effects.
+const EFFECT_ARCHIVE: usize = 31;
 /// The folder of the SD card.
 const FOLDER: &str = "choreography";
 /// The width of the names of the steps, at the left of the timeline.
@@ -89,11 +96,30 @@ pub struct Choreography {
     shown_step: Option<usize>,
     /// The first and the last frame of the cut.
     cut_frames: (i32, i32),
+    /// The files of the choreographies of the new moves: the number of the file and its name. Read again when the files change.
+    extra: Vec<(usize, String)>,
+    extra_for: Option<u64>,
+    /// The number of effects that the archive of the game has: a file after them is a new effect of the studio.
+    effect_count: usize,
+    /// The new effects: the number and the name, for the menus of the steps.
+    new_effects: Vec<(i32, String)>,
+    /// The window of the button New, when it is open.
+    new_window: Option<NewChoreography>,
+    /// The window of the button "Start from a template", when it is open.
+    template_window: Option<link::Start>,
+}
+
+/// The choices of the window that makes a choreography for a new move.
+struct NewChoreography {
+    /// The new move that the choreography is for.
+    id: usize,
+    /// What the choreography starts from.
+    start: link::Start,
 }
 
 impl Default for Choreography {
     fn default() -> Self {
-        Choreography { reset_open: false, garc: None, root: None, error: None, names: Vec::new(), sounds: Vec::new(), names_generation: 0, file: FILE_OF_NO_MOVE + 1, choreography: None, baseline: Vec::new(), selected: None, zoom: 6.0, status: None, new_kind: 1, pending_file: None, history: Default::default(), viewer: None, shown_step: None, cut_frames: (0, 0) }
+        Choreography { reset_open: false, garc: None, root: None, error: None, names: Vec::new(), sounds: Vec::new(), names_generation: 0, file: FILE_OF_NO_MOVE + 1, choreography: None, baseline: Vec::new(), selected: None, zoom: 6.0, status: None, new_kind: 1, pending_file: None, history: Default::default(), viewer: None, shown_step: None, cut_frames: (0, 0), extra: Vec::new(), extra_for: None, effect_count: 0, new_effects: Vec::new(), new_window: None, template_window: None }
     }
 }
 
@@ -257,6 +283,8 @@ impl Choreography {
             }
             Err(message) => self.error = Some(message),
         }
+        self.effect_count = Garc::open(&dump.archive(EFFECT_ARCHIVE)).map_or(0, |garc| garc.file_count());
+        self.extra_for = None;
         self.choreography = None;
         self.history.clear();
     }
@@ -346,12 +374,18 @@ impl Choreography {
         }
         let dirty = self.dirty();
         let from_card = session.sd.as_ref().is_some_and(|sd| sd.read(&path(self.file)).is_some());
+        self.read_new_files(session);
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(NEW_EFFECTS), self.new_effects.clone()));
         widget::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                let mut file = self.file;
-                let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
-                sango_species_base::searchable_picker(ui, "choreography_file", &mut file, &names, 320.0);
-                if file != self.file && file >= 1 && file <= names.len() {
+                // The files of the archive, then the files of the new moves.
+                let count = self.names.len();
+                let mut names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+                names.extend(self.extra.iter().map(|(_, label)| label.as_str()));
+                let mut place = if self.file <= count { self.file } else { self.extra.iter().position(|(file, _)| *file == self.file).map_or(self.file, |at| count + 1 + at) };
+                sango_species_base::searchable_picker(ui, "choreography_file", &mut place, &names, 320.0);
+                let file = if place <= count { place } else { self.extra.get(place - count - 1).map_or(place, |(file, _)| *file) };
+                if file != self.file && place >= 1 && place <= names.len() {
                     if dirty {
                         // The changes of the open file would be lost: the window asks first.
                         self.pending_file = Some(file);
@@ -361,7 +395,11 @@ impl Choreography {
                     }
                 }
                 let has_card = session.sd.is_some();
-                let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(self.choreography.is_some()), import: Some(true), reset: Some(has_card && from_card), save: Some(has_card && dirty), ..Default::default() });
+                let notes = widget::ActionNotes { new: "Makes the choreography of a new move: empty, or starting from the choreography of a move of the game.", ..Default::default() };
+                let clicks = widget::action_bar(ui, widget::ActionBar { new: Some(("+ New", has_card)), export: Some(self.choreography.is_some()), import: Some(true), reset: Some(has_card && from_card), save: Some(has_card && dirty), notes, ..Default::default() });
+                if clicks.new {
+                    self.new_window = Some(NewChoreography { id: 0, start: link::Start::default() });
+                }
                 self.history.buttons(ui, self.choreography.is_some());
                 if clicks.export {
                     if let Some(choreography) = self.choreography.as_ref() {
@@ -401,10 +439,116 @@ impl Choreography {
                 ui.label(egui::RichText::new(message).color(if *good { color::GREEN } else { color::ROSE }));
             }
         });
+        self.new_window(ui.ctx(), session);
+        self.template_window(ui.ctx());
         if widget::reset_window(ui.ctx(), &mut self.reset_open, &format!("The choreography {}", self.file), &mut []) {
             if let Some(sd) = session.sd.as_ref() {
                 self.reset(sd);
             }
+        }
+    }
+
+    /// Reads the files of the new moves again when the files of the studio changed. The effects of the new files go in the menus of the
+    /// steps.
+    fn read_new_files(&mut self, session: &Session) {
+        let Some(sd) = session.sd.as_ref() else { return };
+        let stamp = sango_core::change_count();
+        if self.extra_for == Some(stamp) {
+            return;
+        }
+        self.extra_for = Some(stamp);
+        let mut extra: Vec<(usize, String)> = sango_core::custom_item::moves(sd).into_iter().filter(|new| link::has_file(sd, new.id)).map(|new| (link::file_of_move(new.id), format!("New move {}: {}", new.id, new.name))).collect();
+        extra.sort_unstable_by_key(|(file, _)| *file);
+        self.extra = extra;
+        // The effects that the Effect page made: the files after the ones of the game.
+        let mut effects: Vec<i32> = sd.files_in("effect").iter().filter_map(|file| file.strip_prefix("effect/")?.strip_suffix(".bin")?.parse::<i32>().ok()).filter(|&number| number as usize >= self.effect_count).collect();
+        effects.sort_unstable();
+        self.new_effects = effects.into_iter().map(|number| (number, format!("New effect {number}"))).collect();
+    }
+
+    /// The window of the button "Start from a template": the steps of the open choreography are replaced by the ones of the choice.
+    fn template_window(&mut self, ctx: &egui::Context) {
+        let Some(mut start) = self.template_window.take() else { return };
+        let (mut open, mut apply, mut cancel) = (true, false, false);
+        egui::Window::new("Start from a template").open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)).show(ctx, |ui| {
+            ui.label(widget::hint("The steps of the open choreography are replaced. Ctrl+Z brings them back."));
+            ui.add_space(6.0);
+            start.ui(ui, "choreography_template");
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                apply = widget::button_styled(ui, egui::RichText::new("Use it").color(color::WHITE), Some(color::ACCENT));
+                cancel = widget::button(ui, "Cancel");
+            });
+        });
+        if apply {
+            let steps = match start.source() {
+                None => Ok(MoveChoreography::empty()),
+                Some(game_move) => self.garc.as_ref().and_then(|garc| garc.first_file_decompressed(link::file_of_move(game_move))).ok_or_else(|| format!("The move {game_move} has no choreography in the game.")).and_then(|bytes| MoveChoreography::parse(&bytes)),
+            };
+            match steps {
+                Ok(choreography) => {
+                    self.choreography = Some(choreography);
+                    self.selected = None;
+                    self.status = Some((true, "The steps are replaced. Change them, then Save.".to_string()));
+                }
+                Err(message) => self.status = Some((false, message)),
+            }
+        } else if open && !cancel {
+            self.template_window = Some(start);
+        }
+    }
+
+    /// The window of the button New: the new move, and where its choreography starts from.
+    fn new_window(&mut self, ctx: &egui::Context, session: &Session) {
+        let Some(mut window) = self.new_window.take() else { return };
+        let Some(sd) = session.sd.as_ref() else { return };
+        // The new moves that have no choreography yet.
+        let moves: Vec<(usize, String)> = sango_core::custom_item::moves(sd).into_iter().filter(|new| !link::has_file(sd, new.id)).map(|new| (new.id, format!("{}  ·  {}", new.name, new.id))).collect();
+        if window.id == 0 {
+            window.id = moves.first().map_or(0, |(id, _)| *id);
+        }
+        let (mut open, mut make, mut cancel) = (true, false, false);
+        egui::Window::new("New choreography").open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)).show(ctx, |ui| {
+            if moves.is_empty() {
+                ui.label("Every new move has its choreography, or there is no new move yet. Make a new move on the Move page first.");
+                cancel = widget::button(ui, "Close");
+                return;
+            }
+            ui.label(widget::hint("The game plays this file for the move. Start from a template: it works at once, then change its effects and sounds."));
+            ui.add_space(6.0);
+            egui::Grid::new("choreography_new").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
+                ui.label("For the new move");
+                let shown = moves.iter().find(|(id, _)| *id == window.id).map_or_else(String::new, |(_, name)| name.clone());
+                egui::ComboBox::from_id_salt("choreography_new_move").selected_text(shown).width(240.0).show_ui(ui, |ui| {
+                    for (id, name) in &moves {
+                        ui.selectable_value(&mut window.id, *id, name);
+                    }
+                });
+                ui.end_row();
+                ui.label("Starts from");
+                window.start.ui(ui, "choreography_new");
+                ui.end_row();
+            });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                make = widget::button_styled(ui, egui::RichText::new("Make it").color(color::WHITE), Some(color::ACCENT));
+                cancel = widget::button(ui, "Cancel");
+            });
+        });
+        if make {
+            match link::create(sd, session.dump.as_ref(), window.id, window.start.source()) {
+                Ok(()) => {
+                    // The new file is open, and the lists know it.
+                    self.file = link::file_of_move(window.id);
+                    self.extra_for = None;
+                    self.load(Some(sd));
+                    self.history.clear();
+                    self.status = Some((true, "The choreography is made. Add its steps, then Save: the game plays it for the move.".to_string()));
+                }
+                Err(message) => self.status = Some((false, message)),
+            }
+        } else if open && !cancel {
+            self.new_window = Some(window);
         }
     }
 
@@ -420,12 +564,17 @@ impl Choreography {
         // What the bars ask: a new first and last frame for a step, and the step that the mouse let go.
         let mut edit: Option<(usize, i32, i32)> = None;
         let mut released: Option<usize> = None;
+        let (mut ask_template, mut ask_clear) = (false, false);
         widget::card(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(widget::title("Timeline"));
                 ui.label(widget::hint(&format!("{} steps, {} frames ({:.1} s)", choreography.steps.len(), length, length as f32 / 30.0)));
                 widget::decimal(ui, &mut self.zoom, 0.5, 2.0..=16.0).on_hover_text("The width of a frame on the timeline.");
                 ui.label(widget::hint("Zoom"));
+                let (response, clicked) = widget::button_response(ui, "Start from a template", None);
+                response.on_hover_text("Replaces the steps by the ones of a template: an attack, a status move... Ctrl+Z brings the old steps back.");
+                ask_template = clicked;
+                ask_clear = widget::confirm_button(ui, "Clear all", "Click again to clear");
             });
             ui.add_space(4.0);
             let steps = choreography.steps.clone();
@@ -544,6 +693,17 @@ impl Choreography {
             let _ = area;
             self.shown_step = self.selected;
         });
+        if ask_template {
+            self.template_window = Some(link::Start::default());
+        }
+        if ask_clear {
+            if let Some(choreography) = self.choreography.as_mut() {
+                let count = choreography.steps.len();
+                choreography.steps.clear();
+                self.selected = None;
+                self.status = Some((true, format!("The timeline is clear: {count} step(s) went. Ctrl+Z brings them back. Save to keep the change.")));
+            }
+        }
         if let Some(choreography) = self.choreography.as_mut() {
             if let Some((place, start, end)) = edit.filter(|(place, ..)| *place < choreography.steps.len()) {
                 choreography.steps[place].start = start;
@@ -886,7 +1046,12 @@ fn param_widget(ui: &mut egui::Ui, id: &str, kind: ParamKind, value: &mut Value)
             *v != before
         }
         (ParamKind::Asset(kind), Value::Int(v)) => {
-            let entries: Vec<(i32, String)> = asset_list(kind).iter().map(|(number, name)| (*number, name.to_string())).collect();
+            let mut entries: Vec<(i32, String)> = asset_list(kind).iter().map(|(number, name)| (*number, name.to_string())).collect();
+            if kind == "effect" {
+                // The new effects that the Effect page made.
+                let new: Vec<(i32, String)> = ui.data(|d| d.get_temp::<Vec<(i32, String)>>(egui::Id::new(NEW_EFFECTS))).unwrap_or_default();
+                entries.extend(new);
+            }
             let before = *v;
             named_menu(ui, id, v, &entries, 300.0);
             let _ = asset_name;
@@ -931,6 +1096,15 @@ impl Module for Choreography {
         if self.root.as_deref() != Some(root.as_path()) {
             self.root = Some(root);
             self.open(dump);
+        }
+        // A page that edits a new move can ask for the file of its choreography.
+        if let Some(file) = link::take_requested_file(ui.ctx()) {
+            if file != self.file && !self.dirty() {
+                self.file = file;
+                self.load(session.sd.as_ref());
+            } else if file != self.file {
+                self.pending_file = Some(file);
+            }
         }
         // A move that the user renamed has its new name in the lists.
         sango_species_base::live::refresh(session);
@@ -1241,6 +1415,31 @@ mod order_test {
         assert_eq!(dragged(Grip::Start, 10, 20, 50), (20, 20));
         assert_eq!(dragged(Grip::End, 10, 20, -50), (10, 10));
         assert_eq!(dragged(Grip::End, 10, 20, 7), (10, 27));
+    }
+
+    /// With the dump: a button over the timeline clears all the steps (it asks a second press), and another one opens the window of the
+    /// templates. Both work with the keys.
+    #[test]
+    fn the_keys_clear_the_timeline_and_open_the_templates() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let page = Page::new(&root);
+        let widgets = page.ctx.data(|d| d.get_temp::<Vec<widget::FocusableWidget>>(egui::Id::new("sango_focusable_widgets"))).unwrap();
+        let top = widgets.iter().find(|w| w.id == egui::Id::new("choreography_timeline_keys")).expect("the timeline").rect.top();
+        let header: Vec<egui::Id> = widgets.iter().filter(|w| w.rect.bottom() <= top && w.rect.top() > 100.0).map(|w| w.id).collect();
+        let (mut cleared, mut templates) = (false, false);
+        for id in header {
+            let mut page = Page::new(&root);
+            assert!(!page.steps().is_empty());
+            page.ctx.data_mut(|d| d.insert_temp(egui::Id::new("sango_active_widget"), id));
+            // The first press opens the window of the templates, or asks to clear; the second one clears.
+            page.draw(Some((egui::Key::Enter, egui::Modifiers::NONE)));
+            page.draw(None);
+            templates |= page.page.template_window.is_some();
+            page.draw(Some((egui::Key::Enter, egui::Modifiers::NONE)));
+            page.draw(None);
+            cleared |= page.steps().is_empty();
+        }
+        assert!(cleared && templates, "cleared {cleared}, templates {templates}");
     }
 
     /// With the dump: Alt and the arrows move the chosen step by one frame, Alt and Shift stretch it, and the steps stay in order.

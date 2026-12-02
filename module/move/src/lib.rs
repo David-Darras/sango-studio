@@ -85,6 +85,10 @@ pub struct Move {
     species_table: SpeciesTable,
     /// The width of a column of cards, from the room of the window.
     column: f32,
+    /// What the choreography of the animation card starts from.
+    animation_start: sango_choreography::Start,
+    /// What happened at the last click of the animation card: true for a success.
+    animation_status: Option<(bool, String)>,
     /// How much higher than its room the page was at the last draw, in points: 0 when all of it shows.
     #[cfg(test)]
     overflow: f32,
@@ -121,6 +125,8 @@ impl Default for Move {
             learners_of: None,
             species_table: Default::default(),
             column: COLUMN_MIN,
+            animation_start: Default::default(),
+            animation_status: None,
             #[cfg(test)]
             overflow: 0.0,
             game_rules: sango_rules::game_files::Store::new(&sango_rules::game_files::MOVES),
@@ -774,6 +780,74 @@ impl Move {
         });
     }
 
+    /// The animation of a new move, in a card of `width` points: its choreography (made, opened, removed) and the animation that the
+    /// Pokémon plays. The game plays the choreography of the file `119 + the number of the move`; without one a new move plays Tackle.
+    fn animation_card(&mut self, ui: &mut egui::Ui, session: &Session, width: f32) {
+        let id = self.id;
+        widget::card(ui, |ui| {
+            ui.set_width(width - 22.0);
+            ui.label(widget::title("Animation"));
+            let Some(sd) = session.sd.as_ref() else {
+                ui.label(widget::hint("The SD card is not chosen."));
+                return;
+            };
+            if !sango_choreography::has_move_file(sd, id) {
+                ui.label(widget::hint("This move has no choreography yet: in battle it plays the animation of Tackle."));
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Start from");
+                    self.animation_start.ui(ui, "move_animation");
+                    if widget::button(ui, "Make the choreography") {
+                        self.animation_status = Some(match sango_choreography::create_for_move(sd, session.dump.as_ref(), id, self.animation_start.source()) {
+                            Ok(()) => (true, "The choreography is made. Open it to add its steps.".to_string()),
+                            Err(message) => (false, message),
+                        });
+                    }
+                });
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("Choreography: the file {}", sango_choreography::file_of_move(id)));
+                    if widget::button(ui, "Edit the choreography") {
+                        sango_choreography::request_file(ui.ctx(), sango_choreography::file_of_move(id));
+                        widget::open_page(ui.ctx(), "Choreography");
+                    }
+                    if widget::confirm_button(ui, "Remove", "Click again to remove") {
+                        self.animation_status = Some(match sango_choreography::remove_for_move(sd, id) {
+                            Ok(()) => (true, "The choreography is removed.".to_string()),
+                            Err(message) => (false, message),
+                        });
+                    }
+                });
+                // The animation that the Pokémon plays: the first step of the choreography that gives it.
+                if let Some(mut choreography) = sango_choreography::read_move_choreography(sd, id) {
+                    let poses = sango_choreography::animations();
+                    let now = choreography.attacker_animation();
+                    let shown = now.and_then(|pose| poses.iter().find(|(number, _)| *number == pose).map(|(_, name)| name.to_string())).unwrap_or_else(|| if now.is_some() { "Another animation".to_string() } else { "Not chosen".to_string() });
+                    ui.horizontal(|ui| {
+                        ui.label("The Pokémon plays").on_hover_text("The animation of the Pokémon that uses the move: Idle, Idle B, an attack... The choreography has a step for it at its first frame.");
+                        let mut chosen = None;
+                        egui::ComboBox::from_id_salt("move_animation_pose").selected_text(shown).width(200.0).height(360.0).show_ui(ui, |ui| {
+                            for (number, name) in &poses {
+                                if ui.selectable_label(now == Some(*number), *name).clicked() {
+                                    chosen = Some(*number);
+                                }
+                            }
+                        });
+                        if let Some(pose) = chosen {
+                            choreography.set_attacker_animation(pose);
+                            self.animation_status = Some(match sango_choreography::write_move_choreography(sd, id, &mut choreography) {
+                                Ok(()) => (true, "The Pokémon plays this animation.".to_string()),
+                                Err(message) => (false, message),
+                            });
+                        }
+                    });
+                }
+            }
+            if let Some((ok, message)) = &self.animation_status {
+                ui.label(egui::RichText::new(message).color(if *ok { color::GREEN } else { color::ROSE }));
+            }
+        });
+    }
+
     /// What the move does besides its data, in a card of `width` points under the others: it can grow with its rules and
     /// pushes nothing down. Rules wider than the card scroll sideways.
     fn reactions_card(&mut self, ui: &mut egui::Ui, session: &Session, width: f32) {
@@ -837,6 +911,9 @@ impl Move {
                             });
                         }
                     });
+                    if self.is_custom() {
+                        self.animation_card(ui, session, width);
+                    }
                     self.reactions_card(ui, session, width);
                 });
                 if beside {
@@ -1105,6 +1182,19 @@ mod add_test {
         let rows = other.menu_rows(&session);
         assert_eq!(rows[900].name, "New move");
         assert!(rows[800].name.is_empty());
+        // The animation card: a choreography copied from a move of the game, then the animation that the Pokémon plays.
+        let sd = session.sd.clone().unwrap();
+        frame(&mut other, &mut session);
+        assert!(!sango_choreography::has_move_file(&sd, 900));
+        assert_eq!(other.overflow, 0.0, "the card that offers the templates fits the window too");
+        sango_choreography::create_for_move(&sd, session.dump.as_ref(), 900, Some(1)).unwrap();
+        frame(&mut other, &mut session);
+        frame(&mut other, &mut session);
+        assert_eq!(other.overflow, 0.0, "the page with the animation card still fits the window");
+        let mut choreography = sango_choreography::read_move_choreography(&sd, 900).unwrap();
+        choreography.set_attacker_animation(21);
+        sango_choreography::write_move_choreography(&sd, 900, &mut choreography).unwrap();
+        assert_eq!(sango_choreography::read_move_choreography(&sd, 900).unwrap().attacker_animation(), Some(21));
         other.delete_move(&session);
         assert!(other.store.find(900).is_none() && session.sd.as_ref().unwrap().read("move/custom/900.bin").is_none());
         let _ = std::fs::remove_dir_all(&folder);

@@ -2912,6 +2912,7 @@ version = "0.1.0"
 dependencies = [
  "image",
  "rfd",
+ "sango-choreography",
  "sango-core",
  "sango-rules",
  "sango-species",
