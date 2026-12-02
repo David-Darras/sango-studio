@@ -454,6 +454,8 @@ impl ScriptPage {
                         if let Some(at) = self.assembly_lines.get(..=line.min(self.assembly_lines.len().saturating_sub(1))).and_then(|lines| lines.iter().rev().find_map(|a| *a)) {
                             self.selected = Some(at);
                             self.scroll_pawn = true;
+                            // The other side was drawn with the old choice: draw it again now.
+                            ui.ctx().request_repaint();
                         }
                     }
                 }
@@ -524,6 +526,7 @@ impl ScriptPage {
             if let Some(at) = clicked {
                 self.selected = Some(at);
                 self.scroll_assembly = true;
+                ui.ctx().request_repaint();
                 // The cursor of the assembly goes to the first line of the instruction.
                 if let Some(line) = self.assembly_lines.iter().position(|a| *a == Some(at)) {
                     let place: usize = self.text.lines().take(line).map(|l| l.chars().count() + 1).sum();
