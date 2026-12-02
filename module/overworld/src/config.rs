@@ -68,12 +68,6 @@ pub fn save(arc_dir: &str, block: usize) {
     write(&Config { arc_dir: Some(arc_dir.to_string()), block: Some(block), ..old });
 }
 
-/// Keeps the program and the file that start the game.
-pub fn save_launch(emulator: &str, game: &str) {
-    let old = load();
-    write(&Config { emulator: Some(emulator.to_string()), game: Some(game.to_string()), ..old });
-}
-
 fn write(config: &Config) {
     let p = path();
     if let Some(dir) = p.parent() {

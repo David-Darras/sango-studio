@@ -66,6 +66,31 @@ pub struct Instance {
     pub replaces: Option<(usize, usize)>,
 }
 
+/// Where a 3D program left an object.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ObjectMove {
+    /// The number of the object (the number of its instance).
+    pub instance: usize,
+    /// The centre of the box of its vertices now.
+    pub centre: [f32; 3],
+    /// How much it turned around the vertical axis (radians).
+    pub turn: f32,
+}
+
+/// The least move (in game units) and the least turn (radians) that an import takes for a change.
+const MOVE_LEAST: f32 = 0.01;
+const TURN_LEAST: f32 = 0.001;
+
+/// The offset of an instance after a move. The vertices of the object are at `base + R(yaw) (vertex - base) + offset`, where `base` is
+/// the centre of the original box (seen from above). The 3D program turned the object by `turn` around `centre` (the centre of the
+/// box of its vertices), then put that centre at `target`. The new offset puts the vertices there when the yaw grows by `turn`.
+fn moved_offset(base: [f32; 2], centre: [f32; 3], offset: [f32; 3], target: [f32; 3], turn: f32) -> [f32; 3] {
+    let (sin, cos) = turn.sin_cos();
+    let (x, z) = (base[0] - centre[0] + offset[0], base[1] - centre[2] + offset[2]);
+    let (turned_x, turned_z) = (cos * x - sin * z, sin * x + cos * z);
+    [centre[0] - base[0] + turned_x + target[0] - centre[0], offset[1] + target[1] - centre[1], centre[2] - base[1] + turned_z + target[2] - centre[2]]
+}
+
 /// What an undo brings back: the instances and the tiles.
 type Snapshot = (Vec<Instance>, Vec<u32>);
 
@@ -939,6 +964,45 @@ impl Editor {
 
     /// Changes the instances and builds the block again. When the block
     /// cannot be built, the change is cancelled.
+    /// The centre of the box of the vertices of an object, as the export of the map writes them. None for an object without vertex.
+    pub fn object_centre(&self, instance: usize) -> Option<[f32; 3]> {
+        let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for (number, (_, mesh)) in self.built.meshes.iter().enumerate() {
+            for (vertex, position) in mesh.positions.iter().enumerate() {
+                if self.owner(number, vertex) == Some(instance) {
+                    for axis in 0..3 {
+                        low[axis] = low[axis].min(position[axis]);
+                        high[axis] = high[axis].max(position[axis]);
+                    }
+                }
+            }
+        }
+        (low[0] <= high[0]).then(|| [0, 1, 2].map(|axis| (low[axis] + high[axis]) / 2.0))
+    }
+
+    /// Puts objects where a 3D program left them: each one has a new centre of the box of its vertices and a turn around the vertical
+    /// axis (added to the turn that it has). What moves by less than a hundredth of a unit, and does not turn, stays as it is.
+    /// Gives the number of objects that changed. It is one step for the undo.
+    pub fn move_objects(&mut self, moves: &[ObjectMove]) -> Result<usize, String> {
+        let mut plans = Vec::new();
+        for m in moves {
+            let (Some(instance), Some(centre)) = (self.instances.get(m.instance), self.object_centre(m.instance)) else { continue };
+            let far = (0..3).any(|axis| (m.centre[axis] - centre[axis]).abs() > MOVE_LEAST);
+            if far || m.turn.abs() > TURN_LEAST {
+                plans.push((m.instance, self.base_centre(instance), centre, *m));
+            }
+        }
+        let count = plans.len();
+        self.change(|instances| {
+            for (number, base, centre, m) in plans {
+                let instance = &mut instances[number];
+                instance.offset = moved_offset(base, centre, instance.offset, m.centre, m.turn);
+                instance.yaw = (instance.yaw + m.turn + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+            }
+        })?;
+        Ok(count)
+    }
+
     pub fn change(&mut self, change: impl FnOnce(&mut Vec<Instance>)) -> Result<(), String> {
         let before: Snapshot = (self.instances.clone(), self.tiles.clone());
         change(&mut self.instances);
@@ -1885,5 +1949,42 @@ impl Editor {
             }
         }
         Ok(message)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Where a vertex is, for the turn and the offset of an instance.
+    fn place(base: [f32; 2], vertex: [f32; 3], yaw: f32, offset: [f32; 3]) -> [f32; 3] {
+        let (sin, cos) = yaw.sin_cos();
+        let (x, z) = (vertex[0] - base[0], vertex[2] - base[1]);
+        [base[0] + cos * x - sin * z + offset[0], vertex[1] + offset[1], base[1] + sin * x + cos * z + offset[2]]
+    }
+
+    #[test]
+    fn a_moved_object_goes_where_the_program_put_it() {
+        let (base, centre, yaw, offset) = ([10.0, 20.0], [12.0, 3.0, 22.0], 0.3, [1.0, 2.0, 3.0]);
+        let (target, turn) = ([50.0, 7.0, -4.0], 0.5_f32);
+        let vertex = [13.0, 4.0, 25.0];
+        // What the program wrote: the vertex turned around the centre, then moved with the centre.
+        let before = place(base, vertex, yaw, offset);
+        let (sin, cos) = turn.sin_cos();
+        let (x, z) = (before[0] - centre[0], before[2] - centre[2]);
+        let wanted = [target[0] + cos * x - sin * z, before[1] + target[1] - centre[1], target[2] + sin * x + cos * z];
+        let after = place(base, vertex, yaw + turn, moved_offset(base, centre, offset, target, turn));
+        for axis in 0..3 {
+            assert!((after[axis] - wanted[axis]).abs() < 1e-3, "{after:?} {wanted:?}");
+        }
+    }
+
+    #[test]
+    fn no_move_and_no_turn_keep_the_offset() {
+        let offset = [4.0, 5.0, 6.0];
+        let same = moved_offset([1.0, 2.0], [3.0, 4.0, 5.0], offset, [3.0, 4.0, 5.0], 0.0);
+        for axis in 0..3 {
+            assert!((same[axis] - offset[axis]).abs() < 1e-5);
+        }
     }
 }

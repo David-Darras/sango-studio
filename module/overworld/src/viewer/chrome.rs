@@ -219,7 +219,7 @@ impl Viewer {
             cmd.action = Some(Action::Export);
         }
         if ctrl && pressed(egui::Key::O) {
-            cmd.action = Some(Action::LoadProject);
+            cmd.action = Some(if shift { Action::ImportModels } else { Action::LoadProject });
         }
         if ctrl && pressed(egui::Key::E) {
             cmd.action = Some(if shift { Action::ExportModels } else { Action::SaveProject });
@@ -301,12 +301,12 @@ impl Viewer {
                     if menu_item(ui, "Export the map as glTF", "Ctrl+Shift+E", true) {
                         cmd.action = Some(Action::ExportModels);
                     }
+                    if menu_item(ui, "Import the map from glTF", "Ctrl+Shift+O", true) {
+                        cmd.action = Some(Action::ImportModels);
+                    }
                     ui.separator();
                     if menu_item(ui, "Save the block", "Ctrl+S", true) {
                         cmd.action = Some(Action::Export);
-                    }
-                    if menu_item(ui, "Save and play", "F5", true) {
-                        cmd.action = Some(Action::Launch);
                     }
                     ui.separator();
                     if menu_item(ui, "Quit", "", true) {
@@ -452,10 +452,6 @@ impl Viewer {
                 if ui.add(egui::Button::new("Save").min_size(egui::vec2(66.0, 28.0))).on_hover_text("Write the block on the SD card (Ctrl+S)").clicked() {
                     cmd.action = Some(Action::Export);
                 }
-                let play = egui::Button::new(egui::RichText::new("Save and play").strong().color(egui::Color32::WHITE)).fill(color::ACCENT).min_size(egui::vec2(120.0, 30.0));
-                if ui.add(play).on_hover_text("Write the block on the SD card, then start the game in the emulator (F5)").clicked() {
-                    cmd.action = Some(Action::Launch);
-                }
                 ui.separator();
                 self.world_ui(ui);
             });
@@ -545,7 +541,7 @@ impl Viewer {
                     ],
                 ),
                 ("When an event is selected", &[("Click", "select an event (a character, a warp, a sign...)"), ("G then click", "move it to a tile"), ("Arrows", "move one tile"), ("Delete", "remove it")]),
-                ("Project", &[("Ctrl+E / Ctrl+O", "export / import the project of the block"), ("Ctrl+Shift+E", "export the blocks that are drawn as a 3D model (glTF)"), ("Ctrl+S / F5", "save / save and play"), ("Ctrl+Z / Ctrl+Y", "undo / redo")]),
+                ("Project", &[("Ctrl+E / Ctrl+O", "export / import the project of the block"), ("Ctrl+Shift+E / Ctrl+Shift+O", "export the blocks that are drawn as a 3D model (glTF) / bring back the objects that a 3D program moved"), ("Ctrl+S", "save"), ("Ctrl+Z / Ctrl+Y", "undo / redo")]),
             ];
             for (title, list) in rows {
                 ui.label(section_title(title));

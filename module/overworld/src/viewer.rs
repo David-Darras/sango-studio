@@ -813,10 +813,10 @@ enum Action {
     Redo,
     Nudge([f32; 3]),
     Export,
-    /// Export the block, then start the game in the emulator.
-    Launch,
     /// Write the blocks that are drawn as a .glb file.
     ExportModels,
+    /// Read a .glb file that a 3D program wrote again, and put the objects of the block where it left them.
+    ImportModels,
 }
 
 pub struct Viewer {
@@ -938,9 +938,6 @@ pub struct Viewer {
     show_inspector: bool,
     models: crate::models::ModelBank,
     npcs: events_view::NpcPanel,
-    /// The emulator and the game that the Launch button starts.
-    emulator_path: String,
-    game_path: String,
     /// The catalogue of the ground tiles.
     tile_catalog: CatalogPanel,
     /// True when the panel shows the tiles.
@@ -1032,11 +1029,6 @@ fn save_mine(tiles: bool, panel: &CatalogPanel) {
     let list: Vec<crate::catalog::Entry> = panel.mine.iter().filter_map(|&i| panel.entries.get(i).cloned()).collect();
     let _ = std::fs::create_dir_all(config_dir());
     let _ = crate::catalog::save(&list, &mine_path(tiles));
-}
-
-/// The first of the files that exists (an empty text when none does).
-fn first_existing(paths: &[&str]) -> String {
-    paths.iter().find(|p| std::path::Path::new(p).is_file()).map(|p| p.to_string()).unwrap_or_default()
 }
 
 /// The file where the catalogue is kept, outside the project: it holds data
@@ -1172,8 +1164,6 @@ impl Viewer {
                 bank
             },
             npcs: Default::default(),
-            emulator_path: crate::config::load().emulator.unwrap_or_else(|| first_existing(&["C:/Program Files/Azahar/azahar.exe"])),
-            game_path: crate::config::load().game.unwrap_or_default(),
             catalog: CatalogPanel { hide_ground: true, only_fit: true, ..Default::default() },
             tile_catalog: CatalogPanel { only_fit: true, ..Default::default() },
             tile_tab: false,
@@ -2699,19 +2689,30 @@ impl Viewer {
                 self.selected.clear();
                 self.report(result, "Project loaded.");
             }
-            Action::Launch => {
-                let exported = self.export_all();
-                self.status = match exported {
-                    Err(message) => format!("Save failed, the game is not started: {message}"),
-                    Ok(message) => match {
-                        crate::config::save_launch(&self.emulator_path, &self.game_path);
-                        std::process::Command::new(&self.emulator_path).arg(&self.game_path).spawn()
-                    } {
-                        Ok(_) => format!("{message}. The game is starting in the emulator."),
-                        Err(e) => format!("{message}. Cannot start {}: {e}", self.emulator_path),
-                    },
+            Action::ImportModels => {
+                let Some(path) = rfd::FileDialog::new().set_title("Import the map from glTF").add_filter("3D model", &["glb"]).pick_file() else { return };
+                let block = self.editor.block_id();
+                let result = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display())).and_then(|bytes| crate::gltf_import::read_objects(&bytes)).and_then(|placed| {
+                    let mut moves = Vec::new();
+                    let mut unknown = 0;
+                    for object in &placed {
+                        match crate::gltf_import::object_number(&object.name, block).filter(|&n| n < self.editor.instances.len()) {
+                            Some(instance) => moves.push(crate::editor::ObjectMove { instance, centre: object.centre, turn: object.turn }),
+                            None => unknown += 1,
+                        }
+                    }
+                    if moves.is_empty() {
+                        return Err(format!("the file has no object of the block {block} (the nodes are named block_{block}_object_1, block_{block}_object_2...)"));
+                    }
+                    let found = moves.len();
+                    let changed = self.editor.move_objects(&moves)?;
+                    Ok(format!("{changed} of {found} objects moved or turned, the others are the same. {unknown} other nodes of the file are not read (the ground, the models, the other blocks)."))
+                });
+                self.selected.clear();
+                self.status = match result {
+                    Ok(message) => message,
+                    Err(message) => format!("Cannot import the map: {message}"),
                 };
-                return;
             }
             Action::Export => {
                 let result = self.export_all();
@@ -3194,9 +3195,6 @@ impl Viewer {
         let alt = ctx.input(|i| i.modifiers.alt);
         if !ctx.wants_keyboard_input() && !alt && self.events_mode {
             self.events_keys(ctx, frame);
-            if ctx.input(|i| i.key_pressed(egui::Key::F5)) {
-                action = Some(Action::Launch);
-            }
         } else if !ctx.wants_keyboard_input() && !alt {
             ctx.input(|i| {
                 let step = if i.modifiers.shift { 2.0 } else { TILE };
@@ -3206,8 +3204,6 @@ impl Viewer {
                     action = Some(Action::CopyOut);
                 } else if paste_event || (i.modifiers.command && i.key_pressed(egui::Key::V)) {
                     action = Some(Action::Paste);
-                } else if i.key_pressed(egui::Key::F5) {
-                    action = Some(Action::Launch);
                 } else if i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace) || i.key_pressed(egui::Key::X) {
                     action = Some(Action::Delete);
                 } else if i.key_pressed(egui::Key::D) {
@@ -3514,10 +3510,6 @@ impl Viewer {
                         if ui.text_edit_singleline(&mut self.plugin_folder_text).on_hover_text("The folder sango of the SD card, unless the plugin reads another folder").changed() {
                             plugin_dir::set(std::path::Path::new(&self.plugin_folder_text));
                         }
-                        ui.label("Emulator program");
-                        ui.text_edit_singleline(&mut self.emulator_path);
-                        ui.label("Game file");
-                        ui.text_edit_singleline(&mut self.game_path);
                     });
                     egui::CollapsingHeader::new(chrome::section_title("Meshes")).default_open(false).show(ui, |ui| {
                         ui.horizontal(|ui| {

@@ -98,7 +98,7 @@ impl Default for EventsState {
 }
 
 /// What the check box "Only the open map" says.
-pub(super) const ONLY_MAP_NOTE: &str = "Draws the blocks of the open map alone: the view is quicker. Without it, the other maps of the world are drawn too.";
+pub(super) const ONLY_MAP_NOTE: &str = "Draws the blocks and the events of the open map alone: the view is quicker. Without it, the other maps of the world are drawn too.";
 
 /// The map that has the largest part of a block of a world, from the grid of the maps.
 fn map_of_cell(matrix: &events::MatrixLayout, column: usize, row: usize) -> Option<usize> {
@@ -301,7 +301,7 @@ impl Viewer {
         let mut out = Vec::new();
         for zi in 0..self.ev.maps.len() {
             let (col, row) = (self.ev.maps[zi].column, self.ev.maps[zi].row);
-            if !self.ev.map_shown.get(zi).copied().unwrap_or(true) && zi != self.ev.map {
+            if zi != self.ev.map && (self.ev.only_map || !self.ev.map_shown.get(zi).copied().unwrap_or(true)) {
                 continue;
             }
             let Some(events) = self.map_events(zi) else { continue };
@@ -586,7 +586,7 @@ impl Viewer {
         // (the place in the block, the height, the model, the direction) of each character of all the maps
         let mut list: Vec<([f32; 2], f32, u16, u8)> = Vec::new();
         for zi in 0..self.ev.maps.len() {
-            if !self.ev.map_shown.get(zi).copied().unwrap_or(true) && zi != self.ev.map {
+            if zi != self.ev.map && (self.ev.only_map || !self.ev.map_shown.get(zi).copied().unwrap_or(true)) {
                 continue;
             }
             let (col, row) = (self.ev.maps[zi].column, self.ev.maps[zi].row);
@@ -1716,6 +1716,10 @@ impl Viewer {
                             }
                             if ui.add(egui::Button::new(rich).selected(is_chosen).min_size(egui::vec2(34.0, 20.0))).clicked() {
                                 chosen = Some((c, r));
+                                // A click on a block of the grid goes to it: the map of that block opens.
+                                if id < 857 && !is_here {
+                                    self.pending_block = Some(id as usize);
+                                }
                             }
                         }
                         ui.end_row();
@@ -1741,7 +1745,7 @@ impl Viewer {
                         }
                     });
                     if id < 857 && (c, r) != (at.column, at.row) {
-                        if ui.button("Edit this block here").on_hover_text("Opens the block in this window (the changes of this block go in its project file)").clicked() {
+                        if ui.button("Edit this block here").on_hover_text("Opens the block in this window (a click on the grid does the same)").clicked() {
                             self.pending_block = Some(id as usize);
                         }
                         if ui.button("Open this block in a new window").clicked() {
