@@ -333,14 +333,26 @@ impl Bclyt {
 
     // ---- Text boxes ----
 
+    /// Where the text of a box is told: the number at this place is the place of the text in the block. A box of the game has the offset of
+    /// the text at 88; a box that has a slant ratio before it has it at 92. The colors, the size of the characters and the spaces follow it.
+    fn text_base(d: &[u8]) -> usize {
+        if d.len() >= 96 && u32_at(d, 88) >= 96 && u32_at(d, 88) < d.len() {
+            88
+        } else {
+            92
+        }
+    }
+
     /// The text that the layout holds in a text box (the game usually replaces it).
     pub fn text(&self, block: usize) -> String {
         let d = &self.blocks[block].data;
         if &self.blocks[block].tag != b"txt1" || d.len() < 96 {
             return String::new();
         }
-        let (at, len) = (u32_at(d, 92), u16_at(d, 78));
-        let Some(bytes) = d.get(at..(at + len).min(d.len())) else { return String::new() };
+        let (at, len) = (u32_at(d, Self::text_base(d)), u16_at(d, 78));
+        let Some(bytes) = d.get(at..(at + len).min(d.len())) else {
+            return String::new();
+        };
         let units: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&u| u != 0).collect();
         String::from_utf16_lossy(&units)
     }
@@ -348,17 +360,19 @@ impl Bclyt {
     /// The size of the characters of a text box.
     pub fn font_size(&self, block: usize) -> [f32; 2] {
         let d = &self.blocks[block].data;
-        if &self.blocks[block].tag == b"txt1" && d.len() >= 112 {
-            [f32_at(d, 104), f32_at(d, 108)]
+        if &self.blocks[block].tag == b"txt1" && d.len() >= 120 {
+            let base = Self::text_base(d);
+            [f32_at(d, base + 12), f32_at(d, base + 16)]
         } else {
             [0.0, 0.0]
         }
     }
 
     pub fn set_font_size(&mut self, block: usize, s: [f32; 2]) {
-        if &self.blocks[block].tag == b"txt1" && self.blocks[block].data.len() >= 112 {
-            put_f32(&mut self.blocks[block].data, 104, s[0]);
-            put_f32(&mut self.blocks[block].data, 108, s[1]);
+        if &self.blocks[block].tag == b"txt1" && self.blocks[block].data.len() >= 120 {
+            let base = Self::text_base(&self.blocks[block].data);
+            put_f32(&mut self.blocks[block].data, base + 12, s[0]);
+            put_f32(&mut self.blocks[block].data, base + 16, s[1]);
         }
     }
 
@@ -366,11 +380,22 @@ impl Bclyt {
     pub fn text_colors(&self, block: usize) -> [[u8; 4]; 2] {
         let d = &self.blocks[block].data;
         let mut out = [[0, 0, 0, 255]; 2];
-        if &self.blocks[block].tag == b"txt1" && d.len() >= 104 {
-            out[0].copy_from_slice(&d[96..100]);
-            out[1].copy_from_slice(&d[100..104]);
+        if &self.blocks[block].tag == b"txt1" && d.len() >= 120 {
+            let base = Self::text_base(d);
+            out[0].copy_from_slice(&d[base + 4..base + 8]);
+            out[1].copy_from_slice(&d[base + 8..base + 12]);
         }
         out
+    }
+
+    /// Where the text goes in the box: the bits 0 and 1 are the horizontal place (0 left, 1 center, 2 right), the bits 2 and 3 the vertical place.
+    pub fn text_position(&self, block: usize) -> u8 {
+        let d = &self.blocks[block].data;
+        if &self.blocks[block].tag == b"txt1" && d.len() > 84 {
+            d[84]
+        } else {
+            0
+        }
     }
 
     /// The horizontal alignment of a text box: 0 left, 1 center, 2 right, 3 justified (4 = the game decides).
@@ -387,7 +412,9 @@ impl Bclyt {
 
     /// The names of the images (`txl1`).
     pub fn textures(&self) -> Vec<String> {
-        let Some(b) = self.blocks.iter().find(|b| &b.tag == b"txl1") else { return Vec::new() };
+        let Some(b) = self.blocks.iter().find(|b| &b.tag == b"txl1") else {
+            return Vec::new();
+        };
         let count = u32_at(&b.data, 8);
         (0..count)
             .filter_map(|i| {
@@ -399,7 +426,9 @@ impl Bclyt {
 
     /// The materials (`mat1`).
     pub fn materials(&self) -> Vec<Material> {
-        let Some(b) = self.blocks.iter().find(|b| &b.tag == b"mat1") else { return Vec::new() };
+        let Some(b) = self.blocks.iter().find(|b| &b.tag == b"mat1") else {
+            return Vec::new();
+        };
         let count = u16_at(&b.data, 8);
         (0..count)
             .map(|i| {
@@ -418,6 +447,263 @@ impl Bclyt {
                     v
                 });
                 Material { texture, wrap, srt }
+            })
+            .collect()
+    }
+
+    // ---- More of the common part ----
+
+    pub fn set_influenced_alpha(&mut self, block: usize, on: bool) {
+        let d = &mut self.blocks[block].data;
+        d[8] = d[8] & !2 | ((on as u8) << 1);
+    }
+
+    // ---- Pictures: colors and coordinates ----
+
+    pub fn set_corner_colors(&mut self, block: usize, colors: [[u8; 4]; 4]) {
+        if &self.blocks[block].tag == b"pic1" && self.blocks[block].data.len() >= 92 {
+            for (i, c) in colors.iter().enumerate() {
+                self.blocks[block].data[76 + i * 4..80 + i * 4].copy_from_slice(c);
+            }
+        }
+    }
+
+    /// True when the picture has texture coordinates for its first image.
+    pub fn has_corner_uvs(&self, block: usize) -> bool {
+        &self.blocks[block].tag == b"pic1" && self.blocks[block].data.len() >= 128 && self.blocks[block].data[94] >= 1
+    }
+
+    /// Sets the texture coordinates of the 4 corners for the first image (nothing when the picture has no coordinates).
+    pub fn set_corner_uvs(&mut self, block: usize, uvs: [[f32; 2]; 4]) {
+        if &self.blocks[block].tag == b"pic1" && self.blocks[block].data.len() >= 128 && self.blocks[block].data[94] >= 1 {
+            for (i, uv) in uvs.iter().enumerate() {
+                put_f32(&mut self.blocks[block].data, 96 + i * 8, uv[0]);
+                put_f32(&mut self.blocks[block].data, 100 + i * 8, uv[1]);
+            }
+        }
+    }
+
+    // ---- Materials ----
+
+    /// The block of the materials and the place of one material in it.
+    fn material_place(&self, index: usize) -> Option<(usize, usize)> {
+        let block = self.blocks.iter().position(|b| &b.tag == b"mat1")?;
+        let d = &self.blocks[block].data;
+        if d.len() < 12 || index >= u16_at(d, 8) || d.len() < 16 + index * 4 {
+            return None;
+        }
+        let at = u32_at(d, 12 + index * 4);
+        (at + 52 <= d.len()).then_some((block, at))
+    }
+
+    pub fn material_count(&self) -> usize {
+        self.blocks.iter().find(|b| &b.tag == b"mat1").map_or(0, |b| if b.data.len() >= 12 { u16_at(&b.data, 8) } else { 0 })
+    }
+
+    pub fn material_name(&self, index: usize) -> String {
+        self.material_place(index).map(|(b, at)| cstr(&self.blocks[b].data[at..at + 20])).unwrap_or_default()
+    }
+
+    pub fn material_by_name(&self, name: &str) -> Option<usize> {
+        (0..self.material_count()).find(|&i| self.material_name(i) == name)
+    }
+
+    /// The 7 colors of a material. The first one is the black of the image and the second one its white: a pixel of the image goes from
+    /// the black to the white. The other five are the constant colors that the blending stages use.
+    pub fn material_colors(&self, index: usize) -> [[u8; 4]; 7] {
+        let mut out = [[0, 0, 0, 0], [255; 4], [255; 4], [255; 4], [255; 4], [255; 4], [255; 4]];
+        if let Some((b, at)) = self.material_place(index) {
+            for (i, c) in out.iter_mut().enumerate() {
+                c.copy_from_slice(&self.blocks[b].data[at + 20 + i * 4..at + 24 + i * 4]);
+            }
+        }
+        out
+    }
+
+    pub fn set_material_color(&mut self, index: usize, slot: usize, color: [u8; 4]) {
+        if let (Some((b, at)), true) = (self.material_place(index), slot < 7) {
+            self.blocks[b].data[at + 20 + slot * 4..at + 24 + slot * 4].copy_from_slice(&color);
+        }
+    }
+
+    /// How many images, matrices of images and blending stages a material has.
+    pub fn material_counts(&self, index: usize) -> (usize, usize, usize) {
+        let Some((b, at)) = self.material_place(index) else {
+            return (0, 0, 0);
+        };
+        let bits = u32::from_le_bytes(self.blocks[b].data[at + 48..at + 52].try_into().unwrap());
+        ((bits & 3) as usize, ((bits >> 2) & 3) as usize, ((bits >> 6) & 7) as usize)
+    }
+
+    /// Changes the first image of a material (an index of the list of images).
+    pub fn set_material_texture(&mut self, index: usize, texture: usize) {
+        if let (Some((b, at)), true) = (self.material_place(index), self.material_counts(index).0 >= 1) {
+            if at + 54 <= self.blocks[b].data.len() {
+                self.blocks[b].data[at + 52..at + 54].copy_from_slice(&(texture as u16).to_le_bytes());
+            }
+        }
+    }
+
+    pub fn set_material_wrap(&mut self, index: usize, wrap: (u8, u8)) {
+        if let (Some((b, at)), true) = (self.material_place(index), self.material_counts(index).0 >= 1) {
+            let d = &mut self.blocks[b].data;
+            if at + 56 <= d.len() {
+                d[at + 54] = d[at + 54] & !3 | (wrap.0 & 3);
+                d[at + 55] = d[at + 55] & !3 | (wrap.1 & 3);
+            }
+        }
+    }
+
+    /// Changes the matrix of the first image of a material (translation, rotation in degrees, scale).
+    pub fn set_material_srt(&mut self, index: usize, srt: [f32; 5]) {
+        let (maps, srts, _) = self.material_counts(index);
+        if let (Some((b, at)), true) = (self.material_place(index), srts >= 1) {
+            let start = at + 52 + maps * 4;
+            if start + 20 <= self.blocks[b].data.len() {
+                for (k, v) in srt.iter().enumerate() {
+                    put_f32(&mut self.blocks[b].data, start + k * 4, *v);
+                }
+            }
+        }
+    }
+
+    // ---- Text boxes: more ----
+
+    pub fn set_text_colors(&mut self, block: usize, colors: [[u8; 4]; 2]) {
+        if &self.blocks[block].tag == b"txt1" && self.blocks[block].data.len() >= 120 {
+            let base = Self::text_base(&self.blocks[block].data);
+            self.blocks[block].data[base + 4..base + 8].copy_from_slice(&colors[0]);
+            self.blocks[block].data[base + 8..base + 12].copy_from_slice(&colors[1]);
+        }
+    }
+
+    pub fn set_text_align(&mut self, block: usize, align: u8) {
+        if &self.blocks[block].tag == b"txt1" && self.blocks[block].data.len() > 85 {
+            self.blocks[block].data[85] = align;
+        }
+    }
+
+    /// The space between two characters and between two lines.
+    pub fn text_spacing(&self, block: usize) -> [f32; 2] {
+        let d = &self.blocks[block].data;
+        if &self.blocks[block].tag == b"txt1" && d.len() >= 120 {
+            let base = Self::text_base(d);
+            [f32_at(d, base + 20), f32_at(d, base + 24)]
+        } else {
+            [0.0, 0.0]
+        }
+    }
+
+    pub fn set_text_spacing(&mut self, block: usize, s: [f32; 2]) {
+        if &self.blocks[block].tag == b"txt1" && self.blocks[block].data.len() >= 120 {
+            let base = Self::text_base(&self.blocks[block].data);
+            put_f32(&mut self.blocks[block].data, base + 20, s[0]);
+            put_f32(&mut self.blocks[block].data, base + 24, s[1]);
+        }
+    }
+
+    /// The number of characters that the game keeps room for in the box.
+    pub fn text_capacity(&self, block: usize) -> usize {
+        let d = &self.blocks[block].data;
+        if &self.blocks[block].tag == b"txt1" && d.len() >= 96 {
+            (u16_at(d, 76) / 2).saturating_sub(1)
+        } else {
+            0
+        }
+    }
+
+    /// Writes a text in a box: the text is the last part of the block, so the block gets the size of the new text. The room that the
+    /// game keeps grows if the text needs it. Gives false when the text is too long (1000 characters) or the box is not a text box.
+    pub fn set_text(&mut self, block: usize, text: &str) -> bool {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        if &self.blocks[block].tag != b"txt1" || self.blocks[block].data.len() < 120 || units.len() > 1000 {
+            return false;
+        }
+        let d = &mut self.blocks[block].data;
+        let at = u32_at(d, Self::text_base(d));
+        if at < 96 || at > d.len() {
+            return false;
+        }
+        let (room, len) = (u16_at(d, 76), u16_at(d, 78));
+        // The length in the file counts the end mark or not: the same way as before.
+        let old_units = d[at..].chunks_exact(2).take_while(|c| c[0] != 0 || c[1] != 0).count();
+        let extra = len.saturating_sub(old_units * 2).min(2);
+        d.truncate(at);
+        for u in &units {
+            d.extend_from_slice(&u.to_le_bytes());
+        }
+        d.extend_from_slice(&[0, 0]);
+        while d.len() % 4 != 0 {
+            d.push(0);
+        }
+        let new_len = units.len() * 2 + extra;
+        d[78..80].copy_from_slice(&(new_len as u16).to_le_bytes());
+        d[76..78].copy_from_slice(&(room.max(units.len() * 2 + 2) as u16).to_le_bytes());
+        let size = d.len() as u32;
+        d[4..8].copy_from_slice(&size.to_le_bytes());
+        true
+    }
+
+    // ---- Windows ----
+
+    /// What the content of a window goes over the pane by: left, right, top, bottom.
+    pub fn window_inflation(&self, block: usize) -> [f32; 4] {
+        let d = &self.blocks[block].data;
+        if &self.blocks[block].tag == b"wnd1" && d.len() >= 92 {
+            [f32_at(d, 76), f32_at(d, 80), f32_at(d, 84), f32_at(d, 88)]
+        } else {
+            [0.0; 4]
+        }
+    }
+
+    pub fn set_window_inflation(&mut self, block: usize, v: [f32; 4]) {
+        if &self.blocks[block].tag == b"wnd1" && self.blocks[block].data.len() >= 92 {
+            for (i, x) in v.iter().enumerate() {
+                put_f32(&mut self.blocks[block].data, 76 + i * 4, *x);
+            }
+        }
+    }
+
+    fn window_content(&self, block: usize) -> Option<usize> {
+        let d = &self.blocks[block].data;
+        (&self.blocks[block].tag == b"wnd1" && d.len() >= 104).then(|| u32_at(d, 96)).filter(|&at| at + 20 <= d.len())
+    }
+
+    /// The colors of the 4 corners of the content of a window.
+    pub fn window_colors(&self, block: usize) -> [[u8; 4]; 4] {
+        let mut out = [[255u8; 4]; 4];
+        if let Some(at) = self.window_content(block) {
+            for (i, c) in out.iter_mut().enumerate() {
+                c.copy_from_slice(&self.blocks[block].data[at + i * 4..at + 4 + i * 4]);
+            }
+        }
+        out
+    }
+
+    pub fn set_window_colors(&mut self, block: usize, colors: [[u8; 4]; 4]) {
+        if let Some(at) = self.window_content(block) {
+            for (i, c) in colors.iter().enumerate() {
+                self.blocks[block].data[at + i * 4..at + 4 + i * 4].copy_from_slice(c);
+            }
+        }
+    }
+
+    pub fn window_material(&self, block: usize) -> Option<usize> {
+        self.window_content(block).map(|at| u16_at(&self.blocks[block].data, at + 16))
+    }
+
+    /// The materials of the frames of a window.
+    pub fn window_frame_materials(&self, block: usize) -> Vec<usize> {
+        let d = &self.blocks[block].data;
+        if &self.blocks[block].tag != b"wnd1" || d.len() < 104 {
+            return Vec::new();
+        }
+        let (count, table) = (d[92] as usize, u32_at(d, 100));
+        (0..count)
+            .filter_map(|i| {
+                let slot = table.checked_add(i * 4).filter(|s| s + 4 <= d.len())?;
+                let at = u32_at(d, slot);
+                (at + 2 <= d.len()).then(|| u16_at(d, at))
             })
             .collect()
     }

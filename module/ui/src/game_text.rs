@@ -34,6 +34,16 @@ fn game_font() -> Option<Arc<GameFont>> {
     FONT.lock().ok()?.as_ref()?.1.clone()
 }
 
+/// The font of the game of the dump that is open (none without a dump).
+pub fn font() -> Option<Arc<GameFont>> {
+    game_font()
+}
+
+/// The picture of a character of the font of the game, white with the alpha of the font.
+pub fn glyph_handle(ctx: &egui::Context, font: &GameFont, code: u16) -> Option<egui::TextureHandle> {
+    glyph_texture(ctx, font, code)
+}
+
 /// The pictures of the characters that the keyboard showed, made from the font of the game.
 #[derive(Clone, Default)]
 struct Glyphs(Arc<Mutex<HashMap<u16, egui::TextureHandle>>>);
@@ -462,7 +472,8 @@ fn keyboard_window(ctx: &egui::Context, id: egui::Id, text: &mut String, field: 
             ui.label(widget::hint("Open the dump of the game: the keyboard shows the characters of its font."));
             return;
         };
-        let groups: Vec<(&str, Vec<u16>)> = font::GROUPS.iter().map(|(name, first, last)| (*name, font.characters().into_iter().filter(|c| (*first..=*last).contains(c)).collect::<Vec<u16>>())).filter(|(_, codes)| !codes.is_empty()).collect();
+        let groups: Vec<(&str, Vec<u16>)> =
+            font::GROUPS.iter().map(|(name, first, last)| (*name, font.characters().into_iter().filter(|c| (*first..=*last).contains(c)).collect::<Vec<u16>>())).filter(|(_, codes)| !codes.is_empty()).collect();
         state.group = state.group.min(groups.len().saturating_sub(1));
         ui.horizontal_wrapped(|ui| {
             for (place, (name, codes)) in groups.iter().enumerate() {

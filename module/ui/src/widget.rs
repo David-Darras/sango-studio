@@ -80,7 +80,7 @@ pub fn keep_together(ui: &mut egui::Ui, width: f32) {
 
 /// The title of a section.
 pub fn title(text: &str) -> egui::RichText {
-    egui::RichText::new(text).strong().size(14.5)
+    egui::RichText::new(text).strong().size(14.5).color(color::TEXT)
 }
 
 /// A grey line of explanation.

@@ -9,6 +9,7 @@ pub mod bclyt;
 pub mod bundle;
 pub mod darc;
 mod page;
+pub mod pose;
 pub mod tex;
 
 pub use page::LayoutPage;
@@ -21,7 +22,9 @@ mod tests {
     /// Reads and writes again every layout of the dump: the bytes must be the same.
     #[test]
     fn every_layout_of_the_dump_is_written_back_the_same() {
-        let Ok(path) = std::env::var("SANGO_DUMP") else { return };
+        let Ok(path) = std::env::var("SANGO_DUMP") else {
+            return;
+        };
         let dump = Dump::open(&path).unwrap();
         let (mut bundles, mut layouts, mut bad) = (0, 0, Vec::new());
         for number in 0..300 {
@@ -29,11 +32,17 @@ mod tests {
             if !path.is_file() || std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > 60_000_000 {
                 continue;
             }
-            let Ok(garc) = Garc::open(&path) else { continue };
+            let Ok(garc) = Garc::open(&path) else {
+                continue;
+            };
             for id in 0..garc.file_count() {
                 for language in garc.languages(id) {
-                    let Some(file) = garc.file(id, language) else { continue };
-                    let Ok(bundle) = bundle::Bundle::parse(file) else { continue };
+                    let Some(file) = garc.file(id, language) else {
+                        continue;
+                    };
+                    let Ok(bundle) = bundle::Bundle::parse(file) else {
+                        continue;
+                    };
                     bundles += 1;
                     let raw = if lz::is_compressed(file) { lz::decompress(file).unwrap() } else { file.to_vec() };
                     if bundle.to_raw() != raw {
@@ -66,7 +75,9 @@ mod edit {
     /// Copies, adds and deletes panes, saves, and reads the result again.
     #[test]
     fn edited_layout_is_still_valid() {
-        let Ok(path) = std::env::var("SANGO_DUMP") else { return };
+        let Ok(path) = std::env::var("SANGO_DUMP") else {
+            return;
+        };
         let dump = Dump::open(&path).unwrap();
         let garc = Garc::open(&dump.archive(61)).unwrap();
         let mut bundle = bundle::Bundle::parse(garc.file(0, 0).unwrap()).unwrap();
@@ -109,7 +120,9 @@ mod inspect {
     /// Saves the images of a bundle as PNG files (to look at them).
     #[test]
     fn dump_images() {
-        let (Ok(path), Ok(out)) = (std::env::var("SANGO_DUMP"), std::env::var("LAYOUT_PREVIEW")) else { return };
+        let (Ok(path), Ok(out)) = (std::env::var("SANGO_DUMP"), std::env::var("LAYOUT_PREVIEW")) else {
+            return;
+        };
         let dump = Dump::open(&path).unwrap();
         let garc = Garc::open(&dump.archive(103)).unwrap();
         let b = bundle::Bundle::parse(garc.file(0, 0).unwrap()).unwrap();
@@ -133,7 +146,6 @@ mod inspect {
     }
 }
 
-
 #[cfg(test)]
 mod animations {
     use super::*;
@@ -142,7 +154,9 @@ mod animations {
     /// Reads every animation of the dump, and checks the colors of the Bag.
     #[test]
     fn every_animation_is_read() {
-        let Ok(path) = std::env::var("SANGO_DUMP") else { return };
+        let Ok(path) = std::env::var("SANGO_DUMP") else {
+            return;
+        };
         let dump = Dump::open(&path).unwrap();
         let (mut count, mut bad, mut green_found) = (0, Vec::new(), false);
         for number in 0..300 {
@@ -150,11 +164,17 @@ mod animations {
             if !path.is_file() || std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > 60_000_000 {
                 continue;
             }
-            let Ok(garc) = Garc::open(&path) else { continue };
+            let Ok(garc) = Garc::open(&path) else {
+                continue;
+            };
             for id in 0..garc.file_count() {
                 for language in garc.languages(id) {
-                    let Some(file) = garc.file(id, language) else { continue };
-                    let Ok(bundle) = bundle::Bundle::parse(file) else { continue };
+                    let Some(file) = garc.file(id, language) else {
+                        continue;
+                    };
+                    let Ok(bundle) = bundle::Bundle::parse(file) else {
+                        continue;
+                    };
                     for f in bundle.darc.files.iter().filter(|f| f.path.ends_with(".bclan")) {
                         count += 1;
                         match bclan::Bclan::parse(&f.data) {
@@ -174,9 +194,16 @@ mod animations {
             }
         }
         println!("{count} animations");
-        assert!(bad.is_empty(), "{} failed:
-{}", bad.len(), bad.iter().take(10).cloned().collect::<Vec<_>>().join("
-"));
+        assert!(
+            bad.is_empty(),
+            "{} failed:
+{}",
+            bad.len(),
+            bad.iter().take(10).cloned().collect::<Vec<_>>().join(
+                "
+"
+            )
+        );
         assert!(count > 2900);
         assert!(green_found, "the green animation of the Bag is read");
     }

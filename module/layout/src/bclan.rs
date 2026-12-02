@@ -59,6 +59,8 @@ pub struct Track {
 pub struct Bclan {
     bytes: Vec<u8>,
     frame_size_at: usize,
+    /// The place of the block `pai1`.
+    pai: usize,
     pub tracks: Vec<Track>,
 }
 
@@ -120,15 +122,13 @@ impl Bclan {
                     if first + key_count * stride > bytes.len() {
                         return Err(bad());
                     }
-                    let keys = (0..key_count)
-                        .map(|m| Key { frame_at: first + m * stride, value_at: first + m * stride + 4, slope_at: (curve == 2).then(|| first + m * stride + 8) })
-                        .collect();
+                    let keys = (0..key_count).map(|m| Key { frame_at: first + m * stride, value_at: first + m * stride + 4, slope_at: (curve == 2).then(|| first + m * stride + 8) }).collect();
                     channels.push(Channel { kind: group_kind, component, curve, keys });
                 }
             }
             tracks.push(Track { name, kind, channels });
         }
-        Ok(Bclan { bytes: bytes.to_vec(), frame_size_at: p + 8, tracks })
+        Ok(Bclan { bytes: bytes.to_vec(), frame_size_at: p + 8, pai: p, tracks })
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -150,6 +150,45 @@ impl Bclan {
 
     pub fn set_looped(&mut self, on: bool) {
         self.bytes[self.frame_size_at + 2] = on as u8;
+    }
+
+    /// The names of the images that the animation can show (a step key of `CLTP` is a number of this list).
+    pub fn image_names(&self) -> Vec<String> {
+        let count = u16_at(&self.bytes, self.pai + 12).unwrap_or(0);
+        let table = self.pai + 0x14;
+        (0..count)
+            .filter_map(|i| {
+                let off = u32_at(&self.bytes, table + 4 * i)?;
+                self.bytes.get(table + off..).map(cstr)
+            })
+            .collect()
+    }
+
+    /// The value of a channel at a frame: a step key stays until the next key, a smooth key follows the curve between two keys.
+    pub fn sample(&self, channel: &Channel, frame: f32) -> Option<f32> {
+        let keys = &channel.keys;
+        let first = keys.first()?;
+        let last = keys.last()?;
+        if channel.curve != 2 {
+            // The last key that is not after the frame (the first one before the first key).
+            let key = keys.iter().rev().find(|k| self.frame(k) <= frame).unwrap_or(first);
+            return Some(self.value(key, channel.curve));
+        }
+        if frame <= self.frame(first) {
+            return Some(self.value(first, 2));
+        }
+        if frame >= self.frame(last) {
+            return Some(self.value(last, 2));
+        }
+        let at = keys.iter().rposition(|k| self.frame(k) <= frame)?;
+        let (a, b) = (&keys[at], &keys[at + 1]);
+        let (fa, fb) = (self.frame(a), self.frame(b));
+        let width = (fb - fa).max(1e-6);
+        let t = (frame - fa) / width;
+        let (va, vb) = (self.value(a, 2), self.value(b, 2));
+        let (sa, sb) = (self.slope(a).unwrap_or(0.0) * width, self.slope(b).unwrap_or(0.0) * width);
+        let (t2, t3) = (t * t, t * t * t);
+        Some((2.0 * t3 - 3.0 * t2 + 1.0) * va + (t3 - 2.0 * t2 + t) * sa + (-2.0 * t3 + 3.0 * t2) * vb + (t3 - t2) * sb)
     }
 
     pub fn frame(&self, key: &Key) -> f32 {
@@ -206,19 +245,18 @@ pub fn kind_name(kind: &[u8; 4]) -> &'static str {
 pub fn component_name(kind: &[u8; 4], component: u8) -> String {
     let channel = |c: u8| ["R", "G", "B", "A"][(c % 4) as usize];
     match kind {
-        b"CLPA" => ["Position x", "Position y", "Position z", "Rotation x", "Rotation y", "Rotation z", "Scale x", "Scale y", "Width", "Height"]
-            .get(component as usize)
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| format!("Number {component}")),
+        b"CLPA" => {
+            ["Position x", "Position y", "Position z", "Rotation x", "Rotation y", "Rotation z", "Scale x", "Scale y", "Width", "Height"].get(component as usize).map(|s| s.to_string()).unwrap_or_else(|| format!("Number {component}"))
+        }
         b"CLVI" => "Visible".into(),
         b"CLVC" if component == 16 => "Opacity".into(),
         b"CLVC" => format!("Corner {} {}", ["top-left", "top-right", "bottom-left", "bottom-right"][((component / 4) % 4) as usize], channel(component)),
         b"CLMC" => {
             let slot = component / 4;
-            if slot == 0 {
-                format!("Color {}", channel(component))
-            } else {
-                format!("Constant color {} {}", slot - 1, channel(component))
+            match slot {
+                0 => format!("Black {}", channel(component)),
+                1 => format!("White {}", channel(component)),
+                _ => format!("Constant color {} {}", slot - 2, channel(component)),
             }
         }
         b"CLTS" => ["Image x", "Image y", "Image rotation", "Image scale x", "Image scale y"].get(component as usize).map(|s| s.to_string()).unwrap_or_else(|| format!("Number {component}")),

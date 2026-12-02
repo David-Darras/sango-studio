@@ -3,6 +3,7 @@
 use crate::bclan::{self, Bclan};
 use crate::bclyt::{Bclyt, Kind, Node};
 use crate::bundle::Bundle;
+use crate::pose;
 use crate::tex;
 use sango_core::{Clim, Garc, Session};
 use sango_ui::theme::color;
@@ -10,6 +11,10 @@ use sango_ui::{egui, focus, widget, Module};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
+
+mod props;
+mod timeline;
+use timeline::Play;
 
 /// The folder of the layouts on the SD card.
 const FOLDER: &str = "layout";
@@ -89,8 +94,10 @@ struct Open {
     scroll_tree: bool,
     /// True while one edit goes on (a drag of a value): the history already has its first state.
     edit_open: bool,
-    /// The animation file that the Animations tab shows.
+    /// The animation file that the Animations tab and the animation bar show.
     animation: Option<String>,
+    /// The frame of the animation that the screen shows.
+    play: Play,
     /// The textures that were removed during this frame. The screen still draws them at the end of the frame: they are freed at the
     /// start of the next one (a texture that is freed too soon makes the graphics card refuse the frame).
     retired: Vec<egui::TextureHandle>,
@@ -163,14 +170,7 @@ impl Affine {
 
     fn then(self, o: Affine) -> Affine {
         // self ∘ o: apply `o` first, then `self`.
-        Affine {
-            a: self.a * o.a + self.c * o.b,
-            b: self.b * o.a + self.d * o.b,
-            c: self.a * o.c + self.c * o.d,
-            d: self.b * o.c + self.d * o.d,
-            tx: self.a * o.tx + self.c * o.ty + self.tx,
-            ty: self.b * o.tx + self.d * o.ty + self.ty,
-        }
+        Affine { a: self.a * o.a + self.c * o.b, b: self.b * o.a + self.d * o.b, c: self.a * o.c + self.c * o.d, d: self.b * o.c + self.d * o.d, tx: self.a * o.tx + self.c * o.ty + self.tx, ty: self.b * o.tx + self.d * o.ty + self.ty }
     }
 
     fn apply(self, x: f32, y: f32) -> (f32, f32) {
@@ -235,7 +235,9 @@ fn rgba(c: [u8; 4], alpha: f32) -> egui::Color32 {
 
 impl LayoutPage {
     fn scan(&mut self, session: &Session) {
-        let Some(dump) = session.dump.as_ref() else { return };
+        let Some(dump) = session.dump.as_ref() else {
+            return;
+        };
         let root = dump.archive(0);
         if self.scanned_for.as_ref() == Some(&root) {
             return;
@@ -253,12 +255,18 @@ impl LayoutPage {
                 if !path.is_file() || std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > BIGGEST_ARCHIVE {
                     continue;
                 }
-                let Ok(garc) = Garc::open(&path) else { continue };
+                let Ok(garc) = Garc::open(&path) else {
+                    continue;
+                };
                 for file in 0..garc.file_count() {
                     let languages = garc.languages(file);
                     for &language in &languages {
-                        let Some(bytes) = garc.file(file, language) else { continue };
-                        let Ok(bundle) = Bundle::parse(bytes) else { continue };
+                        let Some(bytes) = garc.file(file, language) else {
+                            continue;
+                        };
+                        let Ok(bundle) = Bundle::parse(bytes) else {
+                            continue;
+                        };
                         for layout in bundle.layouts() {
                             found.push(Entry { archive: number, file, language, languages: languages.len(), layout });
                         }
@@ -283,7 +291,22 @@ impl LayoutPage {
             };
             let file = bundle.darc.find(&entry.layout).ok_or("This layout is not in the file.")?;
             let layout = Bclyt::parse(&file.data)?;
-            Ok(Open { entry: entry.clone(), bundle, layout, selected: None, undo: Vec::new(), redo: Vec::new(), textures: HashMap::new(), dirty: false, replaced, scroll_tree: true, edit_open: false, animation: None, retired: Vec::new() })
+            Ok(Open {
+                entry: entry.clone(),
+                bundle,
+                layout,
+                selected: None,
+                undo: Vec::new(),
+                redo: Vec::new(),
+                textures: HashMap::new(),
+                dirty: false,
+                replaced,
+                scroll_tree: true,
+                edit_open: false,
+                animation: None,
+                play: Play::default(),
+                retired: Vec::new(),
+            })
         })();
         let _ = ctx;
         match result {
@@ -375,6 +398,43 @@ impl Open {
     }
 }
 
+impl Open {
+    /// The image of a name, mixed with the black and the white of its material: a pixel of the image goes from the black to the white.
+    fn texture_baked(&mut self, ctx: &egui::Context, name: &str, wrap: (u8, u8), black: [u8; 4], white: [u8; 4]) -> Option<egui::TextureHandle> {
+        let mode = wrap.0.max(wrap.1);
+        let key = format!("{name}#b{mode}#{black:02x?}{white:02x?}");
+        if !self.textures.contains_key(&key) {
+            // The colors of an animation make many versions of an image: the old ones go when there are too many.
+            if self.textures.len() > 300 {
+                let old: Vec<String> = self.textures.keys().filter(|k| k.contains("#b")).cloned().collect();
+                for k in old {
+                    if let Some(Some(handle)) = self.textures.remove(&k) {
+                        self.retired.push(handle);
+                    }
+                }
+            }
+            let handle = self.bundle.darc.find(name).and_then(|f| tex::decode(&f.data).ok()).map(|p| {
+                let mut rgba = p.rgba.clone();
+                for pixel in rgba.chunks_exact_mut(4) {
+                    for k in 0..4 {
+                        let (lo, hi) = (black[k] as f32, white[k] as f32);
+                        pixel[k] = (lo + (hi - lo) * pixel[k] as f32 / 255.0).round().clamp(0.0, 255.0) as u8;
+                    }
+                }
+                let image = egui::ColorImage::from_rgba_unmultiplied([p.width, p.height], &rgba);
+                let wrap_mode = match mode {
+                    1 => egui::TextureWrapMode::Repeat,
+                    2 => egui::TextureWrapMode::MirroredRepeat,
+                    _ => egui::TextureWrapMode::ClampToEdge,
+                };
+                ctx.load_texture(format!("layout/{key}"), image, egui::TextureOptions { wrap_mode, ..egui::TextureOptions::LINEAR })
+            });
+            self.textures.insert(key.clone(), handle);
+        }
+        self.textures[&key].clone()
+    }
+}
+
 impl Module for LayoutPage {
     fn title(&self) -> &str {
         "Layout"
@@ -427,12 +487,7 @@ impl Module for LayoutPage {
                 groups.sort_by_key(|g| (*g == "Other", *g));
                 groups.dedup();
                 for g in groups {
-                    let items: Vec<&Entry> = self
-                        .entries
-                        .iter()
-                        .filter(|e| group(e.archive) == g)
-                        .filter(|e| filter.is_empty() || e.layout.to_lowercase().contains(&filter) || e.path().contains(&filter))
-                        .collect();
+                    let items: Vec<&Entry> = self.entries.iter().filter(|e| group(e.archive) == g).filter(|e| filter.is_empty() || e.layout.to_lowercase().contains(&filter) || e.path().contains(&filter)).collect();
                     if items.is_empty() {
                         continue;
                     }
@@ -512,10 +567,10 @@ impl Module for LayoutPage {
         // ---- The panel of the properties (right) ----
         let mut action: Option<Action> = None;
         egui::SidePanel::right("layout_props").resizable(true).default_width(300.0).show_inside(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.animations_tab, false, "Panes");
-                ui.selectable_value(&mut self.animations_tab, true, "Animations");
-            });
+            let mut tab = usize::from(self.animations_tab);
+            if widget::tabs(ui, "layout_side", &["Panes", "Animations"], &mut tab) {
+                self.animations_tab = tab == 1;
+            }
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 if self.animations_tab {
                     animations(ui, open);
@@ -523,6 +578,24 @@ impl Module for LayoutPage {
                     tree_and_properties(ui, open, &mut action, &mut self.confirm_delete);
                 }
             });
+        });
+
+        // ---- The animation bar (under the screen) ----
+        let dt = ui.input(|i| i.stable_dt).min(0.1);
+        if timeline::advance(open, dt) {
+            ui.ctx().request_repaint();
+        }
+        if !timeline::animation_names(open).is_empty() {
+            egui::TopBottomPanel::bottom("layout_animation").resizable(true).default_height(230.0).show_inside(ui, |ui| {
+                ui.add_space(4.0);
+                timeline::bar(ui, open);
+            });
+        }
+        // The layout at the frame of the animation: the screen draws this copy, and the panes cannot be moved on it.
+        let posed = timeline::current(open).map(|(_, anim)| {
+            let mut copy = open.layout.clone();
+            pose::apply(&mut copy, &anim, open.play.frame);
+            copy
         });
 
         // ---- The toolbar and the screen (center) ----
@@ -584,8 +657,11 @@ impl Module for LayoutPage {
         }
         ui.label(widget::hint(&format!("{} · {}", open.entry.path(), open.entry.layout)))
             .on_hover_text("Drag a pane to move it, drag a handle to resize. Arrow keys move by 1 (Shift: 8). Delete removes. Ctrl+Z goes back, Ctrl+Y goes forward.");
+        if posed.is_some() {
+            ui.colored_label(color::AMBER, format!("The screen shows the animation at frame {}. Choose “No animation” under the screen to move the panes.", open.play.frame.round()));
+        }
 
-        canvas(ui, open, self.zoom, self.show_hidden, self.show_text, &mut self.drag, &mut action);
+        canvas(ui, open, self.zoom, self.show_hidden, self.show_text, &mut self.drag, &mut action, posed);
 
         if let Some(action) = action {
             apply_action(&ctx, open, action, session, &mut self.status, &mut self.confirm_delete);
@@ -621,6 +697,7 @@ enum Action {
     Duplicate,
     AddPane,
     ReplaceImage(String),
+    ExportImage(String),
 }
 
 fn apply_action(ctx: &egui::Context, open: &mut Open, action: Action, session: &mut Session, status: &mut Option<(bool, String)>, confirm: &mut bool) {
@@ -657,7 +734,9 @@ fn apply_action(ctx: &egui::Context, open: &mut Open, action: Action, session: &
             }
         }
         Action::ReplaceImage(name) => {
-            let Some(path) = rfd::FileDialog::new().add_filter("PNG picture", &["png"]).pick_file() else { return };
+            let Some(path) = rfd::FileDialog::new().add_filter("PNG picture", &["png"]).pick_file() else {
+                return;
+            };
             let result = image::open(&path).map_err(|e| e.to_string()).and_then(|img| {
                 let img = img.to_rgba8();
                 Clim::from_rgba8(img.width() as usize, img.height() as usize, img.as_raw())
@@ -667,9 +746,30 @@ fn apply_action(ctx: &egui::Context, open: &mut Open, action: Action, session: &
                     open.before_change();
                     open.bundle.darc.replace(&name, clim.to_bytes());
                     open.forget_textures(Some(&name));
-                    *status = Some((true, format!("{name} is replaced. Its size is now taken from the picture; set the size of the pane if needed.")));
+                    *status = Some((true, format!("{name} is imported. Its size is now taken from the picture; set the size of the pane if needed.")));
                 }
                 Err(e) => *status = Some((false, e)),
+            }
+        }
+        Action::ExportImage(name) => {
+            let Some(file) = open.bundle.darc.find(&name) else {
+                return;
+            };
+            match tex::decode(&file.data) {
+                Ok(picture) => {
+                    let stem = name.rsplit('/').next().unwrap_or(&name).trim_end_matches(".bclim").to_string();
+                    let Some(path) = rfd::FileDialog::new().set_file_name(format!("{stem}.png")).add_filter("PNG picture", &["png"]).save_file() else {
+                        return;
+                    };
+                    *status = Some(match image::RgbaImage::from_raw(picture.width as u32, picture.height as u32, picture.rgba.clone()) {
+                        Some(img) => match img.save(&path) {
+                            Ok(()) => (true, format!("Exported to {}.", path.display())),
+                            Err(e) => (false, format!("{}: {e}", path.display())),
+                        },
+                        None => (false, "The picture has a wrong size.".to_string()),
+                    });
+                }
+                Err(e) => *status = Some((false, e.to_string())),
             }
         }
         Action::Save => {
@@ -734,27 +834,31 @@ fn tree_and_properties(ui: &mut egui::Ui, open: &mut Open, action: &mut Option<A
     });
     let nodes = open.layout.nodes();
     let tree_top = ui.cursor().top();
-    for node in &nodes {
-        let b = node.block;
-        let name = open.layout.name(b);
-        let selected = open.selected == Some(b);
-        ui.horizontal(|ui| {
-            ui.add_space(node.depth as f32 * 12.0);
-            let hidden = !open.layout.visible(b);
-            let label = egui::RichText::new(format!("{}  {}", icon(node.kind), name));
-            let label = if hidden { label.weak() } else { label };
-            let response = ui.selectable_label(selected, label);
-            if selected && open.scroll_tree {
-                response.scroll_to_me(None);
-            }
-            if response.clicked() {
-                *action = Some(Action::Select(Some(b)));
-            }
-        });
-    }
+    // The tree has its own scroll area: the properties of the chosen pane stay in sight under it.
+    let tree = egui::ScrollArea::vertical().id_salt("layout_tree").max_height(210.0).auto_shrink([false, true]).show(ui, |ui| {
+        for node in &nodes {
+            let b = node.block;
+            let name = open.layout.name(b);
+            let selected = open.selected == Some(b);
+            ui.horizontal(|ui| {
+                ui.add_space(node.depth as f32 * 12.0);
+                let hidden = !open.layout.visible(b);
+                let label = egui::RichText::new(format!("{}  {}", icon(node.kind), name));
+                let label = if hidden { label.weak() } else { label };
+                let response = ui.selectable_label(selected, label);
+                if selected && open.scroll_tree {
+                    response.scroll_to_me(None);
+                }
+                if response.clicked() {
+                    *action = Some(Action::Select(Some(b)));
+                }
+            });
+        }
+    });
     open.scroll_tree = false;
     // The arrows up and down choose the previous or the next pane of the tree.
-    let tree_rect = egui::Rect::from_min_max(egui::pos2(ui.max_rect().left(), tree_top), egui::pos2(ui.max_rect().right(), ui.cursor().top().max(tree_top)));
+    let _ = tree_top;
+    let tree_rect = tree.inner_rect;
     if zone(ui, "tree", tree_rect) {
         let at = open.selected.and_then(|b| nodes.iter().position(|n| n.block == b));
         let step = focus::steps(ui, false);
@@ -773,95 +877,14 @@ fn tree_and_properties(ui: &mut egui::Ui, open: &mut Open, action: &mut Option<A
         ui.label(widget::hint("Click a pane in the tree or on the screen."));
         return;
     };
-    let Some(node) = nodes.iter().find(|n| n.block == b).copied() else { return };
+    let Some(node) = nodes.iter().find(|n| n.block == b).copied() else {
+        return;
+    };
     ui.label(widget::title(&format!("{} “{}”", node.kind.label(), open.layout.name(b))));
-    let mut changed = false;
     let before = open.layout.clone();
-
-    let mut visible = open.layout.visible(b);
-    if ui.checkbox(&mut visible, "Visible").changed() {
-        open.layout.set_visible(b, visible);
-        changed = true;
-    }
-    let mut pos = open.layout.position(b);
-    ui.horizontal(|ui| {
-        ui.label("Position");
-        changed |= ui.add(egui::DragValue::new(&mut pos[0]).speed(0.5).prefix("x ")).changed();
-        changed |= ui.add(egui::DragValue::new(&mut pos[1]).speed(0.5).prefix("y ")).changed();
-    });
-    open.layout.set_position(b, pos);
-    let mut size = open.layout.size(b);
-    ui.horizontal(|ui| {
-        ui.label("Size");
-        changed |= ui.add(egui::DragValue::new(&mut size[0]).speed(0.5).prefix("w ")).changed();
-        changed |= ui.add(egui::DragValue::new(&mut size[1]).speed(0.5).prefix("h ")).changed();
-    });
-    open.layout.set_size(b, size);
-    let mut scale = open.layout.scale(b);
-    ui.horizontal(|ui| {
-        ui.label("Scale");
-        changed |= ui.add(egui::DragValue::new(&mut scale[0]).speed(0.01)).changed();
-        changed |= ui.add(egui::DragValue::new(&mut scale[1]).speed(0.01)).changed();
-    });
-    open.layout.set_scale(b, scale);
-    let mut rot = open.layout.rotation(b);
-    ui.horizontal(|ui| {
-        ui.label("Rotation");
-        changed |= ui.add(egui::DragValue::new(&mut rot[2]).speed(0.5).suffix("°")).changed();
-    });
-    open.layout.set_rotation(b, rot);
-    let mut alpha = open.layout.alpha(b) as u32;
-    ui.horizontal(|ui| {
-        ui.label("Opacity");
-        changed |= ui.add(egui::Slider::new(&mut alpha, 0..=255)).changed();
-    });
-    open.layout.set_alpha(b, alpha as u8);
-    let (c, r) = open.layout.origin(b);
-    ui.horizontal(|ui| {
-        ui.label("Origin");
-        egui::Grid::new("origin_grid").spacing([2.0, 2.0]).show(ui, |ui| {
-            for row in 0..3u8 {
-                for column in 0..3u8 {
-                    if ui.selectable_label(c == column && r == row, "•").clicked() && !(c == column && r == row) {
-                        open.layout.set_origin(b, column, row);
-                        changed = true;
-                    }
-                }
-                ui.end_row();
-            }
-        });
-    });
-
-    match node.kind {
-        Kind::Text => {
-            ui.label(widget::hint(&format!("Text in the layout: “{}”", open.layout.text(b))));
-            let mut fs = open.layout.font_size(b);
-            ui.horizontal(|ui| {
-                ui.label("Character size");
-                changed |= ui.add(egui::DragValue::new(&mut fs[0]).speed(0.1)).changed();
-                changed |= ui.add(egui::DragValue::new(&mut fs[1]).speed(0.1)).changed();
-            });
-            open.layout.set_font_size(b, fs);
-        }
-        Kind::Picture => {
-            let textures = open.layout.textures();
-            let materials = open.layout.materials();
-            let name = open.layout.material_index(b).and_then(|m| materials.get(m)).and_then(|m| m.texture).and_then(|t| textures.get(t)).cloned();
-            match name {
-                Some(name) => {
-                    ui.label(format!("Image: {name}"));
-                    if ui.button("Import").on_hover_text("Replaces the image by a PNG file.").clicked() {
-                        *action = Some(Action::ReplaceImage(name));
-                    }
-                    ui.label(widget::hint("Every pane that uses this image changes."));
-                }
-                None => {
-                    ui.label(widget::hint("This picture has no image."));
-                }
-            }
-        }
-        _ => {}
-    }
+    props::pane(ui, open, b);
+    props::of_kind(ui, open, b, node.kind, action);
+    let changed = open.layout != before;
 
     ui.separator();
     ui.horizontal(|ui| {
@@ -921,7 +944,9 @@ fn animations(ui: &mut egui::Ui, open: &mut Open) {
         ui.label(widget::hint("Choose an animation."));
         return;
     };
-    let Some(data) = open.bundle.darc.find(&name).map(|f| f.data.clone()) else { return };
+    let Some(data) = open.bundle.darc.find(&name).map(|f| f.data.clone()) else {
+        return;
+    };
     let mut anim = match Bclan::parse(&data) {
         Ok(a) => a,
         Err(e) => {
@@ -963,7 +988,9 @@ fn animations(ui: &mut egui::Ui, open: &mut Open) {
                 if bclan::is_color(&kind) {
                     for slot in 0..8u8 {
                         let channel = |c: u8| channels.iter().find(|t| t.component == slot * 4 + c && t.curve == 2);
-                        let (Some(r), Some(g), Some(b)) = (channel(0), channel(1), channel(2)) else { continue };
+                        let (Some(r), Some(g), Some(b)) = (channel(0), channel(1), channel(2)) else {
+                            continue;
+                        };
                         if r.keys.len() != g.keys.len() || r.keys.len() != b.keys.len() {
                             continue;
                         }
@@ -1040,7 +1067,10 @@ fn icon(kind: Kind) -> &'static str {
 }
 
 /// Draws the layout and handles the mouse.
-fn canvas(ui: &mut egui::Ui, open: &mut Open, zoom: f32, show_hidden: bool, show_text: bool, drag: &mut Option<Drag>, action: &mut Option<Action>) {
+fn canvas(ui: &mut egui::Ui, open: &mut Open, zoom: f32, show_hidden: bool, show_text: bool, drag: &mut Option<Drag>, action: &mut Option<Action>, posed: Option<Bclyt>) {
+    // While an animation is shown, the screen draws the copy of the layout at its frame and the panes are only chosen, not moved.
+    let frozen = posed.is_some();
+    let drawn: Bclyt = posed.unwrap_or_else(|| open.layout.clone());
     let (sw, sh) = open.layout.screen();
     let avail = ui.available_size();
     let size = egui::vec2((sw * zoom + 60.0).max(avail.x), (sh * zoom + 60.0).max(avail.y));
@@ -1054,10 +1084,10 @@ fn canvas(ui: &mut egui::Ui, open: &mut Open, zoom: f32, show_hidden: bool, show
         let to_screen = |x: f32, y: f32| egui::pos2(center.x + x * zoom, center.y - y * zoom);
         let from_screen = |p: egui::Pos2| ((p.x - center.x) / zoom, -(p.y - center.y) / zoom);
 
-        let nodes = open.layout.nodes();
-        let placed = place_all(&open.layout, &nodes);
-        let textures = open.layout.textures();
-        let materials = open.layout.materials();
+        let nodes = drawn.nodes();
+        let placed = place_all(&drawn, &nodes);
+        let textures = drawn.textures();
+        let materials = drawn.materials();
 
         for (i, node) in nodes.iter().enumerate() {
             let p = placed[i];
@@ -1073,41 +1103,41 @@ fn canvas(ui: &mut egui::Ui, open: &mut Open, zoom: f32, show_hidden: bool, show
             let ghost = if p.visible { 1.0 } else { 0.35 };
             match node.kind {
                 Kind::Picture => {
-                    let material = open.layout.material_index(b).and_then(|m| materials.get(m)).copied();
-                    let tex_name = material.and_then(|m| m.texture).and_then(|t| textures.get(t)).cloned();
-                    let handle = tex_name.and_then(|n| open.texture(&ctx, &n, material.map(|m| m.wrap).unwrap_or((0, 0))));
-                    let colors = open.layout.corner_colors(b);
-                    let mut uvs = open.layout.corner_uvs(b);
-                    if let Some(srt) = material.and_then(|m| m.srt) {
+                    let m = drawn.material_index(b).filter(|&m| m < drawn.material_count());
+                    let colors = drawn.corner_colors(b);
+                    let mut uvs = drawn.corner_uvs(b);
+                    let look = look(open, &ctx, &drawn, &textures, &materials, m);
+                    if let Some(srt) = look.srt {
                         for uv in uvs.iter_mut() {
                             *uv = texture_matrix(srt, *uv);
                         }
                     }
-                    let mut mesh = match &handle {
+                    let mut mesh = match &look.handle {
                         Some(h) => egui::Mesh::with_texture(h.id()),
                         None => egui::Mesh::default(),
                     };
                     for k in 0..4 {
-                        let color = if handle.is_some() { rgba(colors[k], p.alpha * ghost) } else { egui::Color32::from_rgba_unmultiplied(200, 200, 255, (18.0 * p.alpha * ghost) as u8) };
+                        let shown = look.handle.is_some() || look.solid;
+                        let color = if shown { rgba(tint(colors[k], look.multiplier), p.alpha * ghost) } else { egui::Color32::from_rgba_unmultiplied(200, 200, 255, (18.0 * p.alpha * ghost) as u8) };
                         // Without an image, the mesh has the texture of the letters of egui: the pixel of white must be used, or its letters show.
-                        let uv = if handle.is_some() { egui::pos2(uvs[k][0], uvs[k][1]) } else { egui::epaint::WHITE_UV };
+                        let uv = if look.handle.is_some() { egui::pos2(uvs[k][0], uvs[k][1]) } else { egui::epaint::WHITE_UV };
                         mesh.vertices.push(egui::epaint::Vertex { pos: corners[k], uv, color });
                     }
                     mesh.indices.extend_from_slice(&[0, 1, 2, 1, 3, 2]);
                     painter.add(egui::Shape::mesh(mesh));
-                    if handle.is_none() {
+                    if look.handle.is_none() && !look.solid {
                         // The image is not in the file: the game gives it while it runs (the icon of a Pokémon, of an item...).
                         outline(&painter, &corners, HITBOX.gamma_multiply(0.6));
                     }
                 }
                 Kind::Text => {
-                    if show_text {
-                        let text = open.layout.text(b);
+                    if show_text && !draw_game_text(&painter, &ctx, &p, &to_screen, &drawn, b, p.alpha * ghost) {
+                        let text = drawn.text(b);
                         let text = if text.trim().is_empty() { "…".to_string() } else { text };
-                        let fs = open.layout.font_size(b);
-                        let colors = open.layout.text_colors(b);
+                        let fs = drawn.font_size(b);
+                        let colors = drawn.text_colors(b);
                         let center_pos = egui::pos2((corners[0].x + corners[3].x) / 2.0, (corners[0].y + corners[3].y) / 2.0);
-                        let (align, anchor_x) = match open.layout.text_align(b) {
+                        let (align, anchor_x) = match drawn.text_align(b) {
                             1 => (egui::Align2::CENTER_CENTER, center_pos.x),
                             2 => (egui::Align2::RIGHT_CENTER, corners[1].x.max(corners[0].x)),
                             _ => (egui::Align2::LEFT_CENTER, corners[0].x.min(corners[1].x)),
@@ -1117,9 +1147,29 @@ fn canvas(ui: &mut egui::Ui, open: &mut Open, zoom: f32, show_hidden: bool, show
                     outline(&painter, &corners, HITBOX.gamma_multiply(0.75));
                 }
                 Kind::Window => {
-                    let mut mesh = egui::Mesh::default();
-                    for c in corners {
-                        mesh.vertices.push(egui::epaint::Vertex { pos: c, uv: egui::epaint::WHITE_UV, color: egui::Color32::from_rgba_unmultiplied(255, 255, 255, (35.0 * p.alpha * ghost) as u8) });
+                    // The content of the window goes over the pane by its inflation.
+                    let inflation = drawn.window_inflation(b);
+                    let content = [(l - inflation[0], t + inflation[2]), (r + inflation[1], t + inflation[2]), (l - inflation[0], bt - inflation[3]), (r + inflation[1], bt - inflation[3])].map(|(x, y)| {
+                        let (wx, wy) = p.world.apply(x, y);
+                        to_screen(wx, wy)
+                    });
+                    let colors = drawn.window_colors(b);
+                    let m = drawn.window_material(b).filter(|&m| m < drawn.material_count());
+                    let look = look(open, &ctx, &drawn, &textures, &materials, m);
+                    let mut mesh = match &look.handle {
+                        Some(h) => egui::Mesh::with_texture(h.id()),
+                        None => egui::Mesh::default(),
+                    };
+                    let uvs = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]].map(|uv| look.srt.map_or(uv, |srt| texture_matrix(srt, uv)));
+                    for k in 0..4 {
+                        let (color, uv) = if look.handle.is_some() {
+                            (rgba(tint(colors[k], look.multiplier), p.alpha * ghost), egui::pos2(uvs[k][0], uvs[k][1]))
+                        } else if look.solid {
+                            (rgba(tint(colors[k], look.multiplier), p.alpha * ghost), egui::epaint::WHITE_UV)
+                        } else {
+                            (egui::Color32::from_rgba_unmultiplied(255, 255, 255, (35.0 * p.alpha * ghost) as u8), egui::epaint::WHITE_UV)
+                        };
+                        mesh.vertices.push(egui::epaint::Vertex { pos: content[k], uv, color });
                     }
                     mesh.indices.extend_from_slice(&[0, 1, 2, 1, 3, 2]);
                     painter.add(egui::Shape::mesh(mesh));
@@ -1161,7 +1211,7 @@ fn canvas(ui: &mut egui::Ui, open: &mut Open, zoom: f32, show_hidden: bool, show
 
         // ---- The mouse ----
         let pointer = response.interact_pointer_pos().or_else(|| response.hover_pos());
-        if response.drag_started() {
+        if response.drag_started() && !frozen {
             if let Some(pos) = pointer {
                 let handle = handles.iter().find(|(_, _, h)| h.distance(pos) < 8.0).map(|(sx, sy, _)| Drag::Handle(*sx, *sy));
                 if let Some(h) = handle {
@@ -1181,7 +1231,7 @@ fn canvas(ui: &mut egui::Ui, open: &mut Open, zoom: f32, show_hidden: bool, show
                 }
             }
         }
-        if response.dragged() {
+        if response.dragged() && !frozen {
             if let (Some(mode), Some(i)) = (*drag, open.selected.and_then(|b| nodes.iter().position(|n| n.block == b))) {
                 let delta = response.drag_delta();
                 let (dx, dy) = (delta.x / zoom, -delta.y / zoom);
@@ -1257,15 +1307,11 @@ fn canvas(ui: &mut egui::Ui, open: &mut Open, zoom: f32, show_hidden: bool, show
         }
 
         // ---- The keyboard ----
-        if zone(ui, "screen", response.rect) || response.dragged() {
+        if !frozen && (zone(ui, "screen", response.rect) || response.dragged()) {
             if let Some(b) = open.selected.filter(|&b| b < open.layout.blocks.len()) {
                 let step = if ui.input(|i| i.modifiers.shift) { 8.0 } else { 1.0 };
-                let (dx, dy) = ui.input(|i| {
-                    (
-                        (i.key_pressed(egui::Key::ArrowRight) as i32 - i.key_pressed(egui::Key::ArrowLeft) as i32) as f32,
-                        (i.key_pressed(egui::Key::ArrowUp) as i32 - i.key_pressed(egui::Key::ArrowDown) as i32) as f32,
-                    )
-                });
+                let (dx, dy) =
+                    ui.input(|i| ((i.key_pressed(egui::Key::ArrowRight) as i32 - i.key_pressed(egui::Key::ArrowLeft) as i32) as f32, (i.key_pressed(egui::Key::ArrowUp) as i32 - i.key_pressed(egui::Key::ArrowDown) as i32) as f32));
                 if dx != 0.0 || dy != 0.0 {
                     open.before_change();
                     let mut pos = open.layout.position(b);
@@ -1279,6 +1325,106 @@ fn canvas(ui: &mut egui::Ui, open: &mut Open, zoom: f32, show_hidden: bool, show
             }
         }
     });
+}
+
+/// Draws the text of a box with the font of the game. The characters are on the pane, so they turn and grow with it. Gives false when
+/// there is no font (no dump): the page then draws a plain text.
+fn draw_game_text(painter: &egui::Painter, ctx: &egui::Context, p: &Placed, to_screen: &impl Fn(f32, f32) -> egui::Pos2, layout: &Bclyt, b: usize, alpha: f32) -> bool {
+    let Some(font) = sango_ui::game_text::font() else { return false };
+    let text = layout.text(b);
+    if text.trim().is_empty() {
+        return false;
+    }
+    let size = layout.font_size(b);
+    let spacing = layout.text_spacing(b);
+    let (cell_w, cell_h) = font.cell_size();
+    // The size of the characters of the box is the size of a character of the font after the change.
+    let (sx, sy) = (size[0] / cell_w as f32, size[1] / font.line_height as f32);
+    let line_height = font.line_height as f32 * sy + spacing[1];
+    // Each line: its characters with their place, and its width.
+    struct Mark {
+        code: u16,
+        x: f32,
+    }
+    let mut lines: Vec<(Vec<Mark>, f32)> = Vec::new();
+    for line in text.split('\n') {
+        let (mut marks, mut pen) = (Vec::new(), 0.0f32);
+        for c in line.chars() {
+            let code = c as u32 as u16;
+            let widths = font.widths(code).unwrap_or(sango_core::font::Widths { left: 0, glyph: 0, advance: (cell_w / 2) as u8 });
+            marks.push(Mark { code, x: pen + widths.left as f32 * sx });
+            pen += widths.advance as f32 * sx + spacing[0];
+        }
+        lines.push((marks, (pen - spacing[0]).max(0.0)));
+    }
+    let block_w = lines.iter().map(|(_, w)| *w).fold(0.0f32, f32::max);
+    let block_h = lines.len() as f32 * line_height - spacing[1];
+    // The place of the block of lines in the pane, then the place of each line in the block.
+    let (l, t, r, bt) = p.rect;
+    let position = layout.text_position(b);
+    let (horizontal, vertical) = ((position & 3).min(2) as f32, ((position >> 2) & 3).min(2) as f32);
+    let left = l + ((r - l) - block_w) * horizontal / 2.0;
+    let top = t - ((t - bt) - block_h) * vertical / 2.0;
+    let align = layout.text_align(b);
+    let colors = layout.text_colors(b);
+    for (row, (marks, width)) in lines.iter().enumerate() {
+        let line_left = left
+            + match align {
+                1 => (block_w - width) / 2.0,
+                2 => block_w - width,
+                _ => 0.0,
+            };
+        let (y0, y1) = (top - row as f32 * line_height, top - row as f32 * line_height - cell_h as f32 * sy);
+        for mark in marks {
+            let Some(handle) = sango_ui::game_text::glyph_handle(ctx, &font, mark.code) else { continue };
+            let Some(widths) = font.widths(mark.code) else { continue };
+            let (x0, x1) = (line_left + mark.x, line_left + mark.x + widths.glyph as f32 * sx);
+            let u1 = widths.glyph as f32 / cell_w as f32;
+            let mut mesh = egui::Mesh::with_texture(handle.id());
+            for (k, (x, y, u, v)) in [(x0, y0, 0.0, 0.0), (x1, y0, u1, 0.0), (x0, y1, 0.0, 1.0), (x1, y1, u1, 1.0)].into_iter().enumerate() {
+                let (wx, wy) = p.world.apply(x, y);
+                mesh.vertices.push(egui::epaint::Vertex { pos: to_screen(wx, wy), uv: egui::pos2(u, v), color: rgba(colors[k / 2], alpha) });
+            }
+            mesh.indices.extend_from_slice(&[0, 1, 2, 1, 3, 2]);
+            painter.add(egui::Shape::mesh(mesh));
+        }
+    }
+    true
+}
+
+/// What a material gives to the pictures that use it.
+struct Look {
+    /// The image, mixed with the black of the material when the black is not black.
+    handle: Option<egui::TextureHandle>,
+    /// The color that the corners are multiplied with: the white of the material.
+    multiplier: [u8; 4],
+    /// True when the material has no image: the picture is its color only.
+    solid: bool,
+    /// The matrix of the image.
+    srt: Option<[f32; 5]>,
+}
+
+/// Two colors multiplied.
+fn tint(c: [u8; 4], by: [u8; 4]) -> [u8; 4] {
+    [0, 1, 2, 3].map(|k| ((c[k] as u32 * by[k] as u32 + 127) / 255) as u8)
+}
+
+/// How a material looks: the image goes from the black of the material to its white. When the black is black, the white is a color that
+/// the corners are multiplied with. When it is not, the image is mixed in a copy first.
+fn look(open: &mut Open, ctx: &egui::Context, layout: &Bclyt, textures: &[String], materials: &[crate::bclyt::Material], m: Option<usize>) -> Look {
+    let Some(m) = m else {
+        return Look { handle: None, multiplier: [255; 4], solid: false, srt: None };
+    };
+    let info = materials.get(m).copied();
+    let colors = layout.material_colors(m);
+    let (maps, _, _) = layout.material_counts(m);
+    let (black, white) = (colors[0], colors[1]);
+    let name = info.and_then(|i| i.texture).and_then(|t| textures.get(t)).cloned();
+    let wrap = info.map(|i| i.wrap).unwrap_or((0, 0));
+    let mixed = black[0] != 0 || black[1] != 0 || black[2] != 0;
+    let handle = name.and_then(|n| if mixed { open.texture_baked(ctx, &n, wrap, black, white) } else { open.texture(ctx, &n, wrap) });
+    let multiplier = if mixed && handle.is_some() { [255; 4] } else { white };
+    Look { handle, multiplier, solid: maps == 0, srt: info.and_then(|i| i.srt) }
 }
 
 fn outline(painter: &egui::Painter, c: &[egui::Pos2; 4], color: egui::Color32) {
@@ -1308,8 +1454,11 @@ mod preview {
     use sango_core::Dump;
 
     /// Draws a layout in a PNG file with the same calculation as the page (a check of the geometry and of the images).
-    fn render(bundle: &Bundle, layout_name: &str, out: &str) {
-        let layout = Bclyt::parse(&bundle.darc.find(layout_name).unwrap().data).unwrap();
+    fn render(bundle: &Bundle, layout_name: &str, out: &str, anim: Option<&str>) {
+        let mut layout = Bclyt::parse(&bundle.darc.find(layout_name).unwrap().data).unwrap();
+        if let Some(a) = anim {
+            pose::apply(&mut layout, &Bclan::parse(&bundle.darc.find(a).unwrap().data).unwrap(), 0.0);
+        }
         let (sw, sh) = layout.screen();
         let (w, h) = (sw as u32, sh as u32);
         let mut img = image::RgbaImage::from_pixel(w, h, image::Rgba([70, 70, 70, 255]));
@@ -1326,6 +1475,7 @@ mod preview {
             let pic = name.and_then(|n| bundle.darc.find(&n)).and_then(|f| tex::decode(&f.data).ok());
             let colors = layout.corner_colors(node.block);
             let uvs = layout.corner_uvs(node.block);
+            let mc = layout.material_index(node.block).map(|m| layout.material_colors(m)).unwrap_or([[0; 4], [255; 4], [255; 4], [255; 4], [255; 4], [255; 4], [255; 4]]);
             let inv = p.world.inverse();
             let (l, t, r, b) = p.rect;
             for py in 0..h {
@@ -1347,7 +1497,12 @@ mod preview {
                         let (tx, ty) = (((u * pic.width as f32) as usize).min(pic.width - 1), ((v * pic.height as f32) as usize).min(pic.height - 1));
                         let s = &pic.rgba[(ty * pic.width + tx) * 4..][..4];
                         for k in 0..4 {
-                            c[k] = c[k] * s[k] as f32 / 255.0;
+                            let mixed = mc[0][k] as f32 + (mc[1][k] as f32 - mc[0][k] as f32) * s[k] as f32 / 255.0;
+                            c[k] = c[k] * mixed / 255.0;
+                        }
+                    } else {
+                        for k in 0..4 {
+                            c[k] = c[k] * mc[1][k] as f32 / 255.0;
                         }
                     }
                     let a = c[3] / 255.0 * p.alpha;
@@ -1363,7 +1518,9 @@ mod preview {
 
     #[test]
     fn preview_layouts() {
-        let (Ok(path), Ok(out)) = (std::env::var("SANGO_DUMP"), std::env::var("LAYOUT_PREVIEW")) else { return };
+        let (Ok(path), Ok(out)) = (std::env::var("SANGO_DUMP"), std::env::var("LAYOUT_PREVIEW")) else {
+            return;
+        };
         let dump = Dump::open(&path).unwrap();
         for (archive, file, name) in [(0, 6, "memo.bclyt"), (0, 1, "params.bclyt"), (61, 0, "bag_lower.bclyt"), (61, 0, "bag_upper.bclyt"), (2, 0, "pokelist_lower.bclyt")] {
             let garc = Garc::open(&dump.archive(archive)).unwrap();
@@ -1371,7 +1528,12 @@ mod preview {
             let name = if bundle.darc.find(name).is_some() { name.to_string() } else { bundle.layouts()[0].clone() + ".bclyt" };
             let name = name.trim_end_matches(".bclyt.bclyt").to_string();
             let name = if name.ends_with(".bclyt") { name } else { format!("{name}.bclyt") };
-            render(&bundle, &name, &format!("{out}/{archive}_{file}_{}.png", name.trim_end_matches(".bclyt")));
+            render(&bundle, &name, &format!("{out}/{archive}_{file}_{}.png", name.trim_end_matches(".bclyt")), None);
+        }
+        let garc = Garc::open(&dump.archive(61)).unwrap();
+        let bundle = Bundle::parse(garc.file(0, 0).unwrap()).unwrap();
+        for category in ["ball", "waza", "kinomi", "taisetu"] {
+            render(&bundle, "bag_upper.bclyt", &format!("{out}/bag_upper_{category}.png"), Some(&format!("bag_upper_category_bg_{category}.bclan")));
         }
     }
 }
@@ -1389,4 +1551,92 @@ fn export_bytes(title: &str, name: &str, filter: (&str, &[&str]), bytes: &[u8]) 
 fn import_bytes(title: &str, filter: (&str, &[&str])) -> Option<Result<Vec<u8>, String>> {
     let path = rfd::FileDialog::new().set_title(title).add_filter(filter.0, filter.1).pick_file()?;
     Some(std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display())))
+}
+
+#[cfg(test)]
+mod frames {
+    use super::*;
+    use sango_core::{Dump, SdCard};
+
+    /// With the dump: the page draws a layout with an animation at several frames, with each kind of pane chosen, and changes nothing by
+    /// itself; a change of a color of a corner and of a material is kept and undone.
+    #[test]
+    fn the_page_draws_the_animation_and_changes_nothing_by_itself() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else {
+            return;
+        };
+        let folder = std::env::temp_dir().join(format!("sango_layout_page_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let sd = SdCard::open_with(&folder.to_string_lossy(), Some(folder.join("work"))).unwrap();
+        let mut session = Session { dump: Some(Dump::open(&root).unwrap()), sd: Some(sd), focus_page: true, ..Session::default() };
+        let garc = Garc::open(&session.dump.as_ref().unwrap().archive(61)).unwrap();
+        let layout = Bundle::parse(garc.file(0, 0).unwrap()).unwrap().layouts().into_iter().find(|l| l.contains("bag_upper")).unwrap();
+        let mut page = LayoutPage::default();
+        let ctx = egui::Context::default();
+        // The first look at the dump starts the search for the layouts and forgets the open one: it comes first.
+        page.scan(&session);
+        page.load(&ctx, &session, Entry { archive: 61, file: 0, language: 0, languages: 1, layout });
+        assert!(page.open.is_some(), "{:?}", page.status);
+        let mut frame = |page: &mut LayoutPage, input: egui::RawInput| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0))), ..input };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| page.ui(ui, &mut session));
+            });
+        };
+        frame(&mut page, Default::default());
+        let start = page.open.as_ref().unwrap().layout.clone();
+        {
+            let open = page.open.as_mut().unwrap();
+            open.animation = Some("bag_upper_category_bg_waza.bclan".to_string());
+            open.play.playing = true;
+        }
+        let kinds: Vec<(usize, Kind)> = start.nodes().iter().map(|n| (n.block, n.kind)).collect();
+        let mut seen: Vec<Kind> = Vec::new();
+        for (block, kind) in kinds {
+            if seen.contains(&kind) && seen.len() >= 3 {
+                continue;
+            }
+            seen.push(kind);
+            page.open.as_mut().unwrap().selected = Some(block);
+            for tab in [false, true] {
+                page.animations_tab = tab;
+                frame(&mut page, Default::default());
+                frame(&mut page, Default::default());
+                let now = &page.open.as_ref().unwrap().layout;
+                if *now != start {
+                    let diff: Vec<usize> = (0..now.blocks.len().min(start.blocks.len())).filter(|&i| now.blocks[i] != start.blocks[i]).collect();
+                    let detail: Vec<String> = diff
+                        .iter()
+                        .map(|&i| {
+                            let (x, y) = (&now.blocks[i].data, &start.blocks[i].data);
+                            let at: Vec<usize> = (0..x.len().min(y.len())).filter(|&k| x[k] != y[k]).collect();
+                            format!("block {i} {} bytes {at:?}", String::from_utf8_lossy(&now.blocks[i].tag))
+                        })
+                        .collect();
+                    panic!("changed by itself: pane {block} {kind:?} tab {tab}: {detail:?}");
+                }
+            }
+        }
+        for at in [0.0, 1.0, 2.0] {
+            page.open.as_mut().unwrap().play.frame = at;
+            page.open.as_mut().unwrap().play.playing = false;
+            frame(&mut page, Default::default());
+        }
+        let open = page.open.as_ref().unwrap();
+        assert!(!open.dirty, "the page changed the layout by itself");
+        assert!(open.layout == start);
+        // A color of a corner and the white of a material change, and the undo brings them back.
+        let picture = start.nodes().iter().find(|n| n.kind == Kind::Picture).unwrap().block;
+        let open = page.open.as_mut().unwrap();
+        open.before_change();
+        open.layout.set_corner_colors(picture, [[1, 2, 3, 4]; 4]);
+        let material = open.layout.material_index(picture).unwrap();
+        open.layout.set_material_color(material, 1, [9, 8, 7, 6]);
+        assert_eq!(open.layout.corner_colors(picture)[3], [1, 2, 3, 4]);
+        assert_eq!(open.layout.material_colors(material)[1], [9, 8, 7, 6]);
+        open.undo();
+        assert!(open.layout == start);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 }

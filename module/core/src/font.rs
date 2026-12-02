@@ -79,21 +79,8 @@ impl GameFont {
         if bytes.get(0..4) != Some(b"CFNT") {
             return Err("The file is not a font (no CFNT).".into());
         }
-        let mut font = GameFont {
-            bytes: bytes.to_vec(),
-            cell_width: 0,
-            cell_height: 0,
-            baseline: 0,
-            line_height: 0,
-            sheet_size: 0,
-            sheet_count: 0,
-            cells_per_row: 0,
-            rows: 0,
-            sheet_width: 0,
-            first_sheet: 0,
-            map: BTreeMap::new(),
-            widths: Vec::new(),
-        };
+        let mut font =
+            GameFont { bytes: bytes.to_vec(), cell_width: 0, cell_height: 0, baseline: 0, line_height: 0, sheet_size: 0, sheet_count: 0, cells_per_row: 0, rows: 0, sheet_width: 0, first_sheet: 0, map: BTreeMap::new(), widths: Vec::new() };
         let mut at = u16_at(bytes, 6)? as usize;
         let mut format = 0;
         while at + 8 <= bytes.len() {
@@ -171,6 +158,11 @@ impl GameFont {
         let garc = crate::Garc::open(&dump.archive(ARCHIVE))?;
         let bytes = garc.first_file_decompressed(0).ok_or("The archive of the fonts has no file 0.")?;
         GameFont::parse(&bytes)
+    }
+
+    /// The size of a cell of the sheets: the picture of a character is at most this big.
+    pub fn cell_size(&self) -> (usize, usize) {
+        (self.cell_width, self.cell_height)
     }
 
     /// The characters that the font has, in order.
