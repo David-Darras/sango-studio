@@ -257,7 +257,7 @@ impl Library {
         }
     }
 
-    fn archive(&mut self, number: usize) -> Option<Rc<Garc>> {
+    pub(crate) fn archive(&mut self, number: usize) -> Option<Rc<Garc>> {
         if let Some(garc) = self.archives.get(&number) {
             return Some(garc.clone());
         }

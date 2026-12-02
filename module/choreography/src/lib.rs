@@ -14,6 +14,12 @@ mod schema;
 pub use link::{new_effect_names, set_new_effect_name, animations, create as create_for_move, Start, Template, TEMPLATES, file_of_move, has_file as has_move_file, path_of_file, read as read_move_choreography, remove as remove_for_move, request_file, write as write_move_choreography};
 pub use placement::{screen_placements, ScreenPlacement};
 
+/// Reads a cutscene of the game (a file of the archive 162) with the steps of the cutscenes.
+pub fn parse_cutscene(bytes: &[u8]) -> Result<MoveChoreography, String> {
+    let _mode = demo::Mode::enter(true);
+    MoveChoreography::parse(bytes)
+}
+
 /// The names of the cutscenes of the game (the files of the archive 162).
 pub use demo::FILE_NAMES as SEQUENCE_NAMES;
 
@@ -285,6 +291,11 @@ impl Choreography {
     /// timeline of the choreographies, with the steps of the cutscenes.
     pub fn cutscenes() -> Self {
         Choreography { demo: true, file: 7, ..Default::default() }
+    }
+
+    /// The page of the cutscenes with a viewer that plays them.
+    pub fn cutscenes_with_viewer(viewer: Box<dyn Viewer>) -> Self {
+        Choreography { viewer: Some(viewer), ..Choreography::cutscenes() }
     }
 
     /// Where the file of a choreography is on the SD card.

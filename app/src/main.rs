@@ -94,7 +94,7 @@ impl App {
             Box::new(sango_script::ScriptPage::default()),
             // Look and sound.
             Box::new(sango_title::TitlePage::default()),
-            Box::new(sango_choreography::Choreography::cutscenes()),
+            Box::new(sango_choreography::Choreography::cutscenes_with_viewer(Box::new(sango_stage::CutsceneViewer::default()))),
             Box::new(sango_layout::LayoutPage::default()),
             Box::new(sango_font::FontPage::default()),
             Box::new(sango_music::MusicPage::default()),

@@ -3,6 +3,7 @@
 
 mod assets;
 mod clip;
+mod cutscene;
 mod debris;
 mod math;
 mod raster;
@@ -11,6 +12,7 @@ mod sim;
 mod viewer;
 
 pub use assets::{place_from_bytes, Choice, Library, Place};
+pub use cutscene::{Cutscene, CutsceneViewer, Logo, BOTTOM, TOP};
 pub use raster::Canvas;
 pub use scene::{picture, piece_kind, piece_picture, piece_start, PieceKind, Surroundings, PLACES};
 pub use sim::{Run, Setup, State, ATTACKER, TARGET};

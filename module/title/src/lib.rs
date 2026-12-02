@@ -11,5 +11,6 @@ mod sequence;
 mod store;
 
 mod page;
+mod preview;
 
 pub use page::TitlePage;

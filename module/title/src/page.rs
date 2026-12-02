@@ -64,6 +64,9 @@ pub struct TitlePage {
     /// The number of the last frame that drew the page: after another page, the card is read again.
     last_frame: u64,
     selected: [Option<usize>; 2],
+    /// True when the preview of the two screens shows beside the tabs, and its state.
+    preview_on: bool,
+    preview: crate::preview::Preview,
     zoom: f32,
     new_kind: u16,
     drag: Option<Drag>,
@@ -77,7 +80,7 @@ pub struct TitlePage {
 
 impl Default for TitlePage {
     fn default() -> Self {
-        TitlePage { opened_for: None, store: None, error: None, tab: PICTURES, version: 0, pending: None, doc: None, saved: None, language: sango_ui::language::preferred(), picture: 0, shown: None, revision: 0, changed: (u64::MAX, Vec::new()), last_frame: 0, selected: [None; 2], zoom: 0.3, new_kind: 28, drag: None, status: None, reset_open: false, reset_parts: [false; 4], history: History::default(), steps: Steps::default() }
+        TitlePage { opened_for: None, store: None, error: None, tab: PICTURES, version: 0, pending: None, doc: None, saved: None, language: sango_ui::language::preferred(), picture: 0, shown: None, revision: 0, changed: (u64::MAX, Vec::new()), last_frame: 0, selected: [None; 2], preview_on: true, preview: Default::default(), zoom: 0.3, new_kind: 28, drag: None, status: None, reset_open: false, reset_parts: [false; 4], history: History::default(), steps: Steps::default() }
     }
 }
 
@@ -876,6 +879,29 @@ impl TitlePage {
     }
 }
 
+impl TitlePage {
+    /// The content of the chosen tab.
+    fn tab_content(&mut self, ui: &mut egui::Ui, sd: Option<&SdCard>) {
+        match self.tab {
+            PICTURES => self.pictures_tab(ui, sd),
+            POKEMON => {
+                egui::ScrollArea::vertical().id_salt("title_pokemon_scroll").auto_shrink([false, false]).show(ui, |ui| self.pokemon_tab(ui));
+            }
+            tab => {
+                // The timeline leaves room under it for the values of the chosen step.
+                let height = (ui.available_height() - 420.0).clamp(200.0, 560.0);
+                egui::ScrollArea::vertical().id_salt(("title_sequence_scroll", tab)).auto_shrink([false, false]).show(ui, |ui| {
+                    self.add_bar(ui, tab - 2);
+                    ui.add_space(6.0);
+                    self.timeline(ui, tab - 2, height);
+                    ui.add_space(8.0);
+                    self.details(ui, tab - 2);
+                });
+            }
+        }
+    }
+}
+
 impl Module for TitlePage {
     fn title(&self) -> &str {
         "Title Screen"
@@ -930,26 +956,29 @@ impl Module for TitlePage {
         self.last_frame = frame;
         self.top_bar(ui, sd.as_ref());
         ui.add_space(8.0);
-        if widget::tabs(ui, "title", &TABS, &mut self.tab) {
-            self.drag = None;
-        }
+        ui.horizontal(|ui| {
+            if widget::tabs(ui, "title", &TABS, &mut self.tab) {
+                self.drag = None;
+            }
+            widget::checkbox(ui, &mut self.preview_on, "Preview").on_hover_text("Plays the two screens of the title screen beside the tabs, with the changes that are not saved yet.");
+        });
         ui.add_space(6.0);
-        match self.tab {
-            PICTURES => self.pictures_tab(ui, sd.as_ref()),
-            POKEMON => {
-                egui::ScrollArea::vertical().id_salt("title_pokemon_scroll").auto_shrink([false, false]).show(ui, |ui| self.pokemon_tab(ui));
-            }
-            tab => {
-                // The timeline leaves room under it for the values of the chosen step.
-                let height = (ui.available_height() - 420.0).clamp(200.0, 560.0);
-                egui::ScrollArea::vertical().id_salt(("title_sequence_scroll", tab)).auto_shrink([false, false]).show(ui, |ui| {
-                    self.add_bar(ui, tab - 2);
-                    ui.add_space(6.0);
-                    self.timeline(ui, tab - 2, height);
-                    ui.add_space(8.0);
-                    self.details(ui, tab - 2);
+        if self.preview_on && ui.available_width() > 900.0 {
+            ui.horizontal_top(|ui| {
+                let width = ui.available_width() - 410.0;
+                ui.vertical(|ui| {
+                    ui.set_width(width);
+                    self.tab_content(ui, sd.as_ref());
                 });
-            }
+                ui.vertical(|ui| {
+                    ui.set_width(370.0);
+                    if let (Some(store), Some(doc)) = (self.store.as_ref(), self.doc.as_ref()) {
+                        self.preview.ui(ui, session, sd.as_ref(), store, self.version, doc);
+                    }
+                });
+            });
+        } else {
+            self.tab_content(ui, sd.as_ref());
         }
         // A drag is one step of the undo, and the steps take their order again at its end.
         if self.tab != PICTURES && !ui.input(|i| i.pointer.any_down()) {
