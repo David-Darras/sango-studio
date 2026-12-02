@@ -618,11 +618,10 @@ impl EditableBlock {
 
     /// Makes the collision of the block again from triangles (in units of the block): the
     /// game walks on this model, not on the pictures. The triangles are put in a grid of boxes
-    /// (three levels, five by five boxes) so that the game finds them fast.
+    /// (three levels, two by two boxes each, like the game) so that the game finds them fast.
     pub fn set_collision(&mut self, triangles: &[[[f32; 3]; 3]]) -> Result<(), String> {
-        const DIV: usize = 5;
+        const DIV: usize = 2;
         const LEVELS: usize = 3;
-        const MARGIN: f32 = 0.5;
         let part = 2;
         let Some(&(start, end)) = self.ranges.get(part) else { return Ok(()) };
         let old = self.pack[start..end].to_vec();
@@ -631,9 +630,24 @@ impl EditableBlock {
         }
         let old_size = u32::from_le_bytes([old[4], old[5], old[6], old[7]]) as usize;
         let tail = old.get(16 + old_size..).unwrap_or(&[]).to_vec();
-        // The block is cut in 16 x 16 cells; the triangles go in every cell that they touch.
-        let (low_edge, cell) = (-364.0f32, 728.0f32 / (DIV * DIV) as f32);
+        // The block is cut like the game cuts it: two by two boxes, each cut again two by two. A box is a little
+        // larger than its cell, and a cell of the second level is cut from the larger box of the first level.
         let side = DIV * DIV;
+        let ranges = |index: usize| -> (f32, f32) {
+            let (first, second) = (index / DIV, index % DIV);
+            let size = 720.0f32;
+            let pad1 = 0.005 * size;
+            let low1 = -360.0 + first as f32 * size / 2.0 - pad1;
+            let high1 = -360.0 + (first + 1) as f32 * size / 2.0 + pad1;
+            let width = high1 - low1;
+            let pad2 = 0.005 * size / 2.0;
+            (low1 + second as f32 * width / 2.0 - pad2, low1 + (second + 1) as f32 * width / 2.0 + pad2)
+        };
+        let parent_range = |first: usize| -> (f32, f32) {
+            let size = 720.0f32;
+            let pad1 = 0.005 * size;
+            (-360.0 + first as f32 * size / 2.0 - pad1, -360.0 + (first + 1) as f32 * size / 2.0 + pad1)
+        };
         let mut leaves: Vec<Vec<usize>> = vec![Vec::new(); side * side];
         for (k, t) in triangles.iter().enumerate() {
             let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
@@ -643,9 +657,16 @@ impl EditableBlock {
                     hi[a] = hi[a].max(p[a]);
                 }
             }
-            let index = |v: f32| (((v - low_edge) / cell).floor().max(0.0) as usize).min(side - 1);
-            for cx in index(lo[0] - MARGIN)..=index(hi[0] + MARGIN) {
-                for cz in index(lo[2] - MARGIN)..=index(hi[2] + MARGIN) {
+            for cx in 0..side {
+                let (x0, x1) = ranges(cx);
+                if hi[0] < x0 || lo[0] > x1 {
+                    continue;
+                }
+                for cz in 0..side {
+                    let (z0, z1) = ranges(cz);
+                    if hi[2] < z0 || lo[2] > z1 {
+                        continue;
+                    }
                     leaves[cx * side + cz].push(k);
                 }
             }
@@ -658,10 +679,19 @@ impl EditableBlock {
         let leaf_count = side * side;
         let boxes_first = DIV * DIV;
         let empty = ([1.0e30f32; 3], [-1.0e30f32; 3]);
+        let (mut global_low, mut global_high) = (f32::MAX, f32::MIN);
+        for t in triangles {
+            for p in t {
+                global_low = global_low.min(p[1]);
+                global_high = global_high.max(p[1]);
+            }
+        }
+        if global_low > global_high {
+            (global_low, global_high) = (0.0, 0.0);
+        }
         let mut leaf_boxes = vec![empty; leaf_count];
         let mut spans: Vec<(i32, i32)> = vec![(0, 0); leaf_count];
         let mut positions: Vec<[f32; 3]> = Vec::new();
-        // The leaves in the order of their numbers.
         let mut by_number: Vec<(usize, usize, usize)> = Vec::new();
         for cx in 0..side {
             for cz in 0..side {
@@ -672,30 +702,25 @@ impl EditableBlock {
         for &(number, cx, cz) in &by_number {
             let list = &leaves[cx * side + cz];
             let first = positions.len();
-            let (mut lo, mut hi) = empty;
             for &k in list {
                 for p in &triangles[k] {
                     positions.push(*p);
-                    for a in 0..3 {
-                        lo[a] = lo[a].min(p[a] - MARGIN);
-                        hi[a] = hi[a].max(p[a] + MARGIN);
-                    }
                 }
             }
+            // The height of every box is the height of the whole block, like in the game.
+            let pad = 0.01 * (global_high - global_low);
+            let (low_y, high_y) = (global_low - pad, global_high + pad);
             spans[number] = (first as i32, (positions.len() - first) as i32);
-            leaf_boxes[number] = (lo, hi);
+            let (x0, x1) = ranges(cx);
+            let (z0, z1) = ranges(cz);
+            leaf_boxes[number] = ([x0, low_y, z0], [x1, high_y, z1]);
         }
         let mut first_boxes = vec![empty; boxes_first];
-        for number in 0..leaf_count {
-            let parent = number / (DIV * DIV);
-            let (lo, hi) = leaf_boxes[number];
-            if lo[0] > hi[0] {
-                continue;
-            }
-            for a in 0..3 {
-                first_boxes[parent].0[a] = first_boxes[parent].0[a].min(lo[a]);
-                first_boxes[parent].1[a] = first_boxes[parent].1[a].max(hi[a]);
-            }
+        for first in 0..boxes_first {
+            let (x0, x1) = parent_range(first / DIV);
+            let (z0, z1) = parent_range(first % DIV);
+            let (low_y, high_y) = (global_low, global_high);
+            first_boxes[first] = ([x0, low_y, z0], [x1, high_y, z1]);
         }
         let mut payload: Vec<u8> = Vec::new();
         for v in [LEVELS as u32, DIV as u32, 1, DIV as u32] {

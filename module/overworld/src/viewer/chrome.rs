@@ -148,6 +148,22 @@ impl Viewer {
         }
     }
 
+    /// Keeps the tab of the side panel and the switch of the catalogue together. The tab follows what the user picks: an event opens the
+    /// tab of the events, an object the tab of the objects.
+    pub(super) fn follow_side_tab(&mut self) {
+        if self.catalog_open && !self.show_inspector {
+            self.show_inspector = true;
+        }
+        if self.catalog_open != (self.side_tab == 2) {
+            self.side_tab = if self.catalog_open { 2 } else { 0 };
+        }
+        let focus_changed = self.events_mode != self.last_focus;
+        self.last_focus = self.events_mode;
+        if focus_changed && self.side_tab <= 1 {
+            self.side_tab = usize::from(self.events_mode);
+        }
+    }
+
     /// The panel follows what is selected: an event (true) or an object (false).
     pub(super) fn set_events_focus(&mut self, on: bool, frame: &super::Frame) {
         if self.events_mode == on {
@@ -218,11 +234,11 @@ impl Viewer {
         if ctrl && pressed(egui::Key::S) {
             cmd.action = Some(Action::Export);
         }
-        if ctrl && pressed(egui::Key::O) {
-            cmd.action = Some(if shift { Action::ImportModels } else { Action::LoadProject });
+        if ctrl && shift && pressed(egui::Key::O) {
+            cmd.action = Some(Action::ImportModels);
         }
-        if ctrl && pressed(egui::Key::E) {
-            cmd.action = Some(if shift { Action::ExportModels } else { Action::SaveProject });
+        if ctrl && shift && pressed(egui::Key::E) {
+            cmd.action = Some(Action::ExportModels);
         }
         // Undo and redo work whatever is selected (an object or an event).
         if ctrl && pressed(egui::Key::Z) {
@@ -275,9 +291,6 @@ impl Viewer {
         if pressed(egui::Key::S) && !ctrl {
             cmd.tool = Some(Tool::Select);
         }
-        if pressed(egui::Key::T) {
-            cmd.tool = Some(if self.tool() == Tool::Ground { Tool::Select } else { Tool::Ground });
-        }
         if pressed(egui::Key::P) {
             cmd.tool = Some(if self.tool() == Tool::Properties { Tool::Select } else { Tool::Properties });
         }
@@ -291,13 +304,6 @@ impl Viewer {
         egui::TopBottomPanel::top("menu_bar").frame(panel_frame()).show_inside(parent, |ui| {
             egui::menu::bar(ui, |ui| {
                 ui.menu_button("File", |ui| {
-                    if menu_item(ui, "Export the project", "Ctrl+E", true) {
-                        cmd.action = Some(Action::SaveProject);
-                    }
-                    if menu_item(ui, "Import a project", "Ctrl+O", true) {
-                        cmd.action = Some(Action::LoadProject);
-                    }
-                    ui.separator();
                     if menu_item(ui, "Export the map as glTF", "Ctrl+Shift+E", true) {
                         cmd.action = Some(Action::ExportModels);
                     }
@@ -378,7 +384,7 @@ impl Viewer {
                         self.go_to_view(None, Some(ISO_YAW), Some(ISO_PITCH));
                     }
                     ui.separator();
-                    ui.checkbox(&mut self.show_inspector, "Panel of the properties");
+                    ui.checkbox(&mut self.show_inspector, "Side panel");
                     ui.checkbox(&mut self.catalog_open, "Catalogue (C)");
                     if ui.checkbox(&mut self.show_objects, "Movable objects (marks)").changed() {
                         cmd.refresh = true;
@@ -400,10 +406,7 @@ impl Viewer {
                     if menu_item(ui, "Objects and events", "S", true) {
                         cmd.tool = Some(Tool::Select);
                     }
-                    if menu_item(ui, "Ground tiles", "T", true) {
-                        cmd.tool = Some(Tool::Ground);
-                    }
-                    if menu_item(ui, "Ground properties", "P", true) {
+                    if menu_item(ui, "Ground", "P", true) {
                         cmd.tool = Some(Tool::Properties);
                     }
                 });
@@ -426,16 +429,8 @@ impl Viewer {
                 if tool_button(ui, current, Tool::Select, "Objects", "The 3D objects and the events: select, move, copy and delete them (S)") {
                     cmd.tool = Some(Tool::Select);
                 }
-                if tool_button(ui, current, Tool::Ground, "Ground tiles", "The pieces of ground: put a tile of the catalogue, or copy one from the map (T)") {
-                    cmd.tool = Some(Tool::Ground);
-                }
-                if tool_button(ui, current, Tool::Properties, "Ground properties", "What the ground allows: free to walk, blocked, tall grass, ledge, water (P)") {
+                if tool_button(ui, current, Tool::Properties, "Ground", "What the ground allows: free to walk, blocked, tall grass, ledge, water, and its height (P)") {
                     cmd.tool = Some(Tool::Properties);
-                }
-                ui.separator();
-                let catalog = egui::Button::new(egui::RichText::new("Catalogue").strong()).selected(self.catalog_open).min_size(egui::vec2(88.0, 28.0));
-                if ui.add(catalog).on_hover_text("Objects, ground tiles and characters to put on the map (C)").clicked() {
-                    self.catalog_open = !self.catalog_open;
                 }
                 ui.separator();
                 if ui.add_enabled(self.can_undo(), egui::Button::new("Undo").min_size(egui::vec2(56.0, 28.0))).on_hover_text("Undo the last change (Ctrl+Z)").clicked() {
@@ -444,16 +439,10 @@ impl Viewer {
                 if ui.add_enabled(self.can_redo(), egui::Button::new("Redo").min_size(egui::vec2(56.0, 28.0))).on_hover_text("Redo (Ctrl+Y)").clicked() {
                     cmd.action = Some(Action::Redo);
                 }
-                let reset = egui::Button::new(egui::RichText::new("Reset the world").color(egui::Color32::from_rgb(230, 120, 110))).min_size(egui::vec2(110.0, 28.0));
-                if ui.add(reset).on_hover_text("All the maps, all the blocks and the grid of this world go back to the game (asks first)").clicked() {
-                    self.confirm = Some(Confirm::ResetWorld);
-                }
                 ui.separator();
-                if ui.add(egui::Button::new("Save").min_size(egui::vec2(66.0, 28.0))).on_hover_text("Write the block on the SD card (Ctrl+S)").clicked() {
+                if ui.add(egui::Button::new("Save").min_size(egui::vec2(66.0, 28.0))).on_hover_text("Save the block (Ctrl+S)").clicked() {
                     cmd.action = Some(Action::Export);
                 }
-                ui.separator();
-                self.world_ui(ui);
             });
             ui.add_space(2.0);
         });
@@ -527,7 +516,7 @@ impl Viewer {
                 ),
                 (
                     "Tools and panels",
-                    &[("S / T / P", "Objects / Ground tiles / Ground properties"), ("C", "catalogue"), ("F1", "this help"), ("Esc", "stop what is armed and select nothing")],
+                    &[("S / P", "Objects / Ground"), ("C", "catalogue"), ("F1", "this help"), ("Esc", "stop what is armed and select nothing")],
                 ),
                 (
                     "Select tool",
@@ -541,7 +530,7 @@ impl Viewer {
                     ],
                 ),
                 ("When an event is selected", &[("Click", "select an event (a character, a warp, a sign...)"), ("G then click", "move it to a tile"), ("Arrows", "move one tile"), ("Delete", "remove it")]),
-                ("Project", &[("Ctrl+E / Ctrl+O", "export / import the project of the block"), ("Ctrl+Shift+E / Ctrl+Shift+O", "export the blocks that are drawn as a 3D model (glTF) / bring back the objects that a 3D program moved"), ("Ctrl+S", "save"), ("Ctrl+Z / Ctrl+Y", "undo / redo")]),
+                ("Project", &[("Ctrl+Shift+E / Ctrl+Shift+O", "export the blocks that are drawn as a 3D model (glTF) / bring back the objects that a 3D program moved"), ("Ctrl+S", "save"), ("Ctrl+Z / Ctrl+Y", "undo / redo")]),
             ];
             for (title, list) in rows {
                 ui.label(section_title(title));
@@ -585,7 +574,7 @@ impl Viewer {
             ),
             Confirm::ClearBlock => (
                 "Clear the whole block?",
-                "Every object (trees, buildings...), all the tall grass, all the ledges (the bumps of earth), all the door models and all the events (characters, signs, warps, triggers) of the maps in this block are taken away, and the events are written on the SD card. You can undo the objects and the grass, not the events.",
+                "Every object (trees, buildings...), all the tall grass, all the ledges (the bumps of earth), all the door models and all the events (characters, signs, warps, triggers) of the maps in this block are taken away, and the events are saved. You can undo the objects and the grass, not the events.",
                 "Clear the block",
             ),
             Confirm::ResetWorld => (
@@ -595,12 +584,12 @@ impl Viewer {
             ),
             Confirm::ResetBlock => (
                 "Restore the original block?",
-                "The file of this block is removed from the SD card and the block is read again from the game. All its changes (objects, tiles, grass) are lost, in the window too.",
+                "The block goes back to the game. All its changes (objects, tiles, grass) are lost, in the window too.",
                 "Restore the block",
             ),
             Confirm::ResetMatrix => (
                 "Reset the world blocks?",
-                "The matrix file is removed from the SD card: the blocks of the game come back.",
+                "The grid of the world goes back to the game.",
                 "Reset the blocks",
             ),
         };

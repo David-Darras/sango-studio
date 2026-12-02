@@ -124,6 +124,12 @@ fn block_of_map(matrix: &events::MatrixLayout, column: usize, row: usize, map: u
     (0..CELLS).any(|y| (0..CELLS).any(|x| matrix.zones.get((row * CELLS + y) * matrix.width * CELLS + column * CELLS + x).is_some_and(|&zone| usize::from(zone) == map)))
 }
 
+/// True when the map has most of the cells of a block (a block that has only a corner of the map belongs to the other map). A world
+/// without the grid of the maps has one map.
+fn block_mostly_of_map(matrix: &events::MatrixLayout, column: usize, row: usize, map: usize) -> bool {
+    matrix.zones.is_empty() || map_of_cell(matrix, column, row) == Some(map)
+}
+
 /// One event, as a rectangle on the ground of the block.
 pub struct EventBox {
     pub kind: Kind,
@@ -1167,7 +1173,7 @@ impl Viewer {
         let radius = if self.ev.only_map { matrix.width.max(matrix.height) } else { self.ev.neigh_radius as usize };
         for r in at.row.saturating_sub(radius)..=(at.row + radius).min(matrix.height.saturating_sub(1)) {
             for c in at.column.saturating_sub(radius)..=(at.column + radius).min(matrix.width.saturating_sub(1)) {
-                if self.ev.only_map && !block_of_map(matrix, c, r, at.map) {
+                if self.ev.only_map && !block_mostly_of_map(matrix, c, r, at.map) {
                     continue;
                 }
                 let id = matrix.ids.get(r * matrix.width + c).copied().unwrap_or(0xFFFF) as usize;
@@ -1691,7 +1697,7 @@ impl Viewer {
 
     /// The blocks of the matrix of the map: a grid to see them and to put
     /// another block in a place (to stick a map to another).
-    fn matrix_ui(&mut self, ui: &mut egui::Ui) -> bool {
+    pub(super) fn matrix_ui(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
         let Some(at) = self.ev.at().cloned() else { return false };
         let Some(mut matrix) = self.ev.matrix.clone() else { return false };
@@ -1759,7 +1765,7 @@ impl Viewer {
                     }
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Save the world blocks").on_hover_text("Writes the matrix on the SD card (sango/matrix): every map that uses it has the new blocks").clicked() {
+                    if ui.button("Save the world blocks").on_hover_text("Every map that uses this grid gets the new blocks").clicked() {
                         self.status = match events::write_matrix_override(&self.arc_dir, &self.export_dir, at.matrix, &matrix) {
                             Ok(message) => format!("Matrix {} written in {message}. Start the game again.", at.matrix),
                             Err(e) => format!("Cannot write the matrix: {e}"),
@@ -1774,39 +1780,10 @@ impl Viewer {
         changed
     }
 
-    /// The panel of the events, in the panel on the left. Returns true when
-    /// an event changed (the squares must be drawn again).
-    pub(super) fn events_ui(&mut self, ui: &mut egui::Ui) -> bool {
+    /// What of the world is drawn: only the open map or the blocks around, and the maps whose events are shown. Returns true when
+    /// the squares must be drawn again.
+    pub(super) fn world_view_ui(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
-        sango_ui::widget::help(ui, "Click an event to select it. Arrows: move one tile. G then click: move it. Delete: remove it.");
-        if self.ev.maps.len() > 1 {
-            let before = self.ev.map;
-            let text = |z: &MapAt| format!("{} [{}]", map_name(z.map as u16), z.map);
-            let combo = egui::ComboBox::from_label("Map")
-                .selected_text(self.ev.at().map_or("-".to_string(), |z| text(z)))
-                .show_ui(ui, |ui| {
-                    for (i, z) in self.ev.maps.iter().enumerate() {
-                        ui.selectable_value(&mut self.ev.map, i, text(z));
-                    }
-                });
-            let values: Vec<usize> = (0..self.ev.maps.len()).collect();
-            sango_ui::focus::combo_arrows(ui, &combo.response, &mut self.ev.map, &values);
-            if self.ev.map != before {
-                let target = self.ev.map;
-                self.ev.map = before;
-                self.switch_map(target);
-                changed = true;
-            }
-        } else if let Some(z) = self.ev.at() {
-            ui.label(format!("Map {} (matrix {}, {}x{} blocks, this block is at column {} row {}).", z.map, z.matrix, z.width, z.height, z.column, z.row));
-        }
-        ui.horizontal(|ui| {
-            for (k, name) in ["Signs", "Triggers", "Warps", "Characters", "Doors and placed"].iter().enumerate() {
-                if ui.checkbox(&mut self.ev.show[k], *name).changed() {
-                    changed = true;
-                }
-            }
-        });
         egui::CollapsingHeader::new(format!("Maps shown ({})", self.ev.map_shown.iter().filter(|s| **s).count())).default_open(false).show(ui, |ui| {
             ui.horizontal(|ui| {
                 if ui.button("All").clicked() {
@@ -1849,10 +1826,65 @@ impl Viewer {
                 changed = true;
             }
         }));
-        changed |= self.matrix_ui(ui);
-        ui.horizontal(|ui| {
-            for (kind, text) in [(Kind::Sign, "+ Sign"), (Kind::Trigger, "+ Trigger"), (Kind::Warp, "+ Warp"), (Kind::Character, "+ Character")] {
-                if ui.selectable_label(self.ev.put == Some(kind), text).clicked() {
+        changed
+    }
+
+    /// The map that is edited, and whether only this map or the whole overworld is drawn. Returns true when the squares must be
+    /// drawn again.
+    pub(super) fn map_choice_ui(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut changed = false;
+        if self.ev.maps.len() > 1 {
+            let before = self.ev.map;
+            let text = |z: &MapAt| format!("{} [{}]", map_name(z.map as u16), z.map);
+            let combo = egui::ComboBox::from_label("Map")
+                .selected_text(self.ev.at().map_or("-".to_string(), |z| text(z)))
+                .show_ui(ui, |ui| {
+                    for (i, z) in self.ev.maps.iter().enumerate() {
+                        ui.selectable_value(&mut self.ev.map, i, text(z));
+                    }
+                });
+            let values: Vec<usize> = (0..self.ev.maps.len()).collect();
+            sango_ui::focus::combo_arrows(ui, &combo.response, &mut self.ev.map, &values);
+            if self.ev.map != before {
+                let target = self.ev.map;
+                self.ev.map = before;
+                self.switch_map(target);
+                changed = true;
+            }
+        } else if let Some(z) = self.ev.at() {
+            ui.label(format!("Map: {}", map_name(z.map as u16)));
+        }
+        let mut scope = usize::from(!self.ev.only_map);
+        if sango_ui::widget::tabs(ui, "overworld_scope", &["Only this map", "Whole overworld"], &mut scope) {
+            self.ev.only_map = scope == 0;
+            if !self.ev.only_map {
+                self.ev.neigh_radius = ALL_BLOCKS;
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    /// The panel of the events. Returns true when
+    /// an event changed (the squares must be drawn again).
+    pub(super) fn events_ui(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut changed = false;
+        sango_ui::widget::help(ui, "Click an event to select it. Arrows: move one tile. G then click: move it. Delete: remove it.");
+        ui.horizontal_wrapped(|ui| {
+            for (k, name) in ["Signs", "Triggers", "Warps", "Characters", "Doors and placed"].iter().enumerate() {
+                if ui.checkbox(&mut self.ev.show[k], *name).changed() {
+                    changed = true;
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            for (kind, text) in [(Kind::Sign, "+ New Sign"), (Kind::Trigger, "+ New Trigger"), (Kind::Warp, "+ New Warp"), (Kind::Character, "+ New Character")] {
+                let armed = self.ev.put == Some(kind);
+                let mut button = egui::Button::new(egui::RichText::new(text).strong().color(egui::Color32::WHITE)).fill(sango_ui::theme::color::ACCENT).min_size(egui::vec2(0.0, 26.0));
+                if armed {
+                    button = button.stroke(egui::Stroke::new(2.5f32, egui::Color32::from_rgb(255, 225, 60)));
+                }
+                if ui.add(button).on_hover_text("Click, then click a tile of the map to put it (Esc to stop)").clicked() {
                     self.ev.put = if self.ev.put == Some(kind) { None } else { Some(kind) };
                     self.ev.moving = false;
                     if self.ev.put.is_some() {
@@ -1892,7 +1924,7 @@ impl Viewer {
             };
         }
         ui.horizontal(|ui| {
-            if ui.button("Save the events").on_hover_text("Writes the pack of the map (sango/zone/<number>.bin) on the SD card: the plugin gives it to the game").clicked() {
+            if ui.button("Save the events").on_hover_text("Saves the events of the maps").clicked() {
                 self.events_save();
             }
             if ui.button("Read again").on_hover_text("Reads the events of the file again (the changes that you did not save are lost)").clicked() {
@@ -1990,6 +2022,29 @@ fn choice(ui: &mut egui::Ui, label: &str, value: &mut u16, options: &[(u16, Stri
     changed
 }
 
+/// A list of choices for a number that is shown by its name only: no number to read or to type.
+fn choice_by_name(ui: &mut egui::Ui, label: &str, value: &mut u16, options: &[(u16, String)]) -> bool {
+    let current = options.iter().find(|(v, _)| v == value).map_or("(a script that is not in the list)".to_string(), |(_, name)| name.clone());
+    let current = if current.chars().count() > 34 { format!("{}...", current.chars().take(32).collect::<String>()) } else { current };
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.label(label);
+        let combo = egui::ComboBox::from_id_salt(label).selected_text(current).width(250.0).show_ui(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                for (v, name) in options {
+                    if ui.selectable_label(*value == *v, name).clicked() {
+                        *value = *v;
+                        changed = true;
+                    }
+                }
+            });
+        });
+        let values: Vec<u16> = options.iter().map(|(v, _)| *v).collect();
+        changed |= sango_ui::focus::combo_arrows(ui, &combo.response, value, &values);
+    });
+    changed
+}
+
 fn choice_u8(ui: &mut egui::Ui, label: &str, value: &mut u8, options: &[(u16, String)]) -> bool {
     let mut v = *value as u16;
     let changed = choice(ui, label, &mut v, options);
@@ -2046,7 +2101,7 @@ fn map_options() -> Vec<(u16, String)> {
 
 fn sign_fields(ui: &mut egui::Ui, s: &mut Sign) -> bool {
     let mut c = false;
-    c |= choice(ui, "Script", &mut s.id, &crate::scripts::choices());
+    c |= choice_by_name(ui, "Script", &mut s.id, &crate::scripts::choices());
     c |= number(ui, "Kind (0..10)", &mut s.kind);
     c |= choice_u8(ui, "Talk from", &mut s.facing, &talk_options());
     c |= number(ui, "Tile x", &mut s.x);
@@ -2059,7 +2114,7 @@ fn sign_fields(ui: &mut egui::Ui, s: &mut Sign) -> bool {
 
 fn trigger_fields(ui: &mut egui::Ui, t: &mut Trigger) -> bool {
     let mut c = false;
-    c |= choice(ui, "Script", &mut t.id, &crate::scripts::choices());
+    c |= choice_by_name(ui, "Script", &mut t.id, &crate::scripts::choices());
     c |= number(ui, "Work (0 = always)", &mut t.work_id);
     c |= number(ui, "Value of the work", &mut t.param);
     c |= choice(ui, "Starts when", &mut t.check_kind, &check_options());
@@ -2092,7 +2147,7 @@ fn warp_fields(ui: &mut egui::Ui, w: &mut Warp) -> bool {
 
 fn character_fields(ui: &mut egui::Ui, ch: &mut Character) -> bool {
     let mut c = false;
-    c |= choice(ui, "Script", &mut ch.script, &crate::scripts::choices());
+    c |= choice_by_name(ui, "Script", &mut ch.script, &crate::scripts::choices());
     c |= choice(ui, "Model", &mut ch.model, &model_options());
     c |= choice_u8(ui, "Facing", &mut ch.facing, &facing_options());
     c |= number(ui, "Movement", &mut ch.movement);
@@ -2216,8 +2271,10 @@ mod test_maps {
         let layout = events::MatrixLayout { width: 2, height: 1, ids: vec![1, 2], zones };
         assert_eq!((map_of_cell(&layout, 0, 0), map_of_cell(&layout, 1, 0)), (Some(7), Some(9)));
         assert!(block_of_map(&layout, 0, 0, 7) && block_of_map(&layout, 0, 0, 9) && !block_of_map(&layout, 1, 0, 7));
+        // The block that has one corner of the map 9 is the map 7, and it is not drawn for the map 9 alone.
+        assert!(block_mostly_of_map(&layout, 0, 0, 7) && !block_mostly_of_map(&layout, 0, 0, 9) && block_mostly_of_map(&layout, 1, 0, 9));
         // A world without the grid has one map.
         let alone = events::MatrixLayout { zones: Vec::new(), ..layout };
-        assert!(block_of_map(&alone, 1, 0, 7) && map_of_cell(&alone, 0, 0).is_none());
+        assert!(block_mostly_of_map(&alone, 1, 0, 7) && block_of_map(&alone, 1, 0, 7) && map_of_cell(&alone, 0, 0).is_none());
     }
 }

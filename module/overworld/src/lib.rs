@@ -137,6 +137,7 @@ mod test {
         config::archives(Some(&root)).ok()
     }
 
+
     /// With the dump: a block that the editor reads and writes again is the block of the game, byte for byte once decompressed.
     #[test]
     fn a_block_goes_through_the_editor_and_comes_back_identical() {

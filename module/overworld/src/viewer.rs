@@ -864,6 +864,8 @@ pub struct Viewer {
     /// The names of the pictures that the tileset of the block has.
     tileset_pictures: std::collections::HashSet<String>,
     catalog_open: bool,
+    /// The tab of the side panel: the tool, the events, the catalogue, the world, the rest.
+    side_tab: usize,
     catalog: CatalogPanel,
     /// True while the user works on the events (characters, warps...).
     events_mode: bool,
@@ -1113,6 +1115,7 @@ impl Viewer {
             tileset_pictures: textures.keys().cloned().collect(),
             textures,
             catalog_open: false,
+            side_tab: 0,
             events_mode: false,
             show_objects: true,
             last_focus: false,
@@ -1646,6 +1649,14 @@ impl Viewer {
         });
         if let Some(cell) = clicked {
             self.newmap_cell = cell;
+            // A click on a block of the grid goes to it: the map of that block opens.
+            let id = matrix.ids.get(cell.1 * matrix.width + cell.0).copied().unwrap_or(0xFFFF);
+            if id < 857 && open != Some(cell) {
+                if id as usize != self.editor.block_id() {
+                    self.pending_block = Some(id as usize);
+                }
+                self.pending_cell = Some(cell);
+            }
         }
         // The maps, with their colours.
         let mut zones: Vec<u16> = matrix.zones.iter().copied().filter(|z| *z != 0xFFFF).collect();
@@ -1774,7 +1785,7 @@ impl Viewer {
             }
             ui.checkbox(&mut self.newmap_share, "Share the ground of this block (no copy)").on_hover_text("The new map uses the same block: a change of the ground shows in both places. Else the block has its own copy: the test world has only one free block, so only one copy can be made.");
         });
-        ui.button("Make the map here").on_hover_text("Writes the block, the grid of the world and the file of the map on the SD card").clicked()
+        ui.button("Make the map here").on_hover_text("Makes the block, the grid of the world and the events of the new map").clicked()
     }
 
     /// Makes a new map: a block (a copy of the open block), the cells of the grid that belong to
@@ -3259,160 +3270,53 @@ impl Viewer {
 
         let mut dropped: Option<(bool, usize)> = None;
         let mut npc_pick: Option<u16> = None;
-        if self.catalog_open {
-            let tiles = self.tile_tab && !self.npc_tab;
-            if !self.npc_tab {
-                self.catalog_start(tiles);
-                self.ensure_mine(tiles);
-            }
-            egui::SidePanel::right("catalog").frame(chrome::panel_frame()).resizable(true).default_width(380.0).width_range(280.0..=640.0).show_inside(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(chrome::section_title("Catalogue"));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Close").on_hover_text("Close the catalogue (C)").clicked() {
-                            self.catalog_open = false;
-                        }
-                    });
-                });
-                ui.horizontal(|ui| {
-                    if ui.selectable_label(!self.tile_tab && !self.npc_tab, "Objects").clicked() {
-                        self.tile_tab = false;
-                        self.npc_tab = false;
-                    }
-                    if ui.selectable_label(self.tile_tab && !self.npc_tab, "Ground tiles").clicked() {
-                        self.tile_tab = true;
-                        self.npc_tab = false;
-                    }
-                    if ui.selectable_label(self.npc_tab, "Characters").clicked() {
-                        self.npc_tab = true;
-                    }
-                });
-                ui.separator();
-                if self.npc_tab {
-                    npc_pick = self.npc_ui(ctx, ui);
-                } else {
-                    dropped = self.catalog_ui(ctx, ui, tiles).map(|i| (tiles, i));
-                }
-            });
-        }
-
-        // (The events are edited in the panel of the properties, in the place of the selection.)
         let mut events_changed = false;
-        let mut fill_now = false;
+        let fill_now = false;
         let mut create_map_now = false;
 
+        self.follow_side_tab();
+        if self.catalog_open && !self.npc_tab {
+            self.catalog_start(false);
+            self.ensure_mine(false);
+        }
+        // The side panel is on the right: the 3D view keeps the left and the middle of the page.
         if self.show_inspector {
-            egui::SidePanel::left("inspector").frame(chrome::panel_frame()).resizable(true).default_width(350.0).width_range(250.0..=600.0).show_inside(ui, |ui| {
-                // (A row that is too wide scrolls: it must not make the panel wider than its frame.)
-                egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
-                    ui.label(egui::RichText::new(&self.title).heading());
-                    ui.add_space(2.0);
-                    let tool = self.tool();
-                    egui::CollapsingHeader::new(chrome::section_title("World")).default_open(true).show(ui, |ui| {
-                        self.world_blocks_ui(ui);
-                    });
-                    // The panel opens the part that fits what the user picked: an event or an object.
-                    let focus_changed = self.events_mode != self.last_focus;
-                    self.last_focus = self.events_mode;
-                    let (force_selection, force_events) = match (focus_changed, self.events_mode) {
-                        (true, true) => (None, Some(true)),
-                        (true, false) => (Some(true), None),
-                        _ => (None, None),
-                    };
-                    match tool {
-                        Tool::Select => {
-                            egui::CollapsingHeader::new(chrome::section_title("Selection")).default_open(true).open(force_selection).show(ui, |ui| {
-                                let has_selection = !self.selected.is_empty();
-                                ui.group(|ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.label(self.describe_selection());
-                                });
-                                ui.horizontal_wrapped(|ui| {
-                                    if ui.add_enabled(has_selection, egui::Button::new("Copy")).on_hover_text("Copy the selection next to it (D)").clicked() {
-                                        action = Some(Action::Duplicate);
-                                    }
-                                    if ui.add_enabled(has_selection, egui::Button::new("Place")).on_hover_text("Click the ground to put the selection there (G)").clicked() {
-                                        self.placing = true;
-                                        self.status = "Click on the ground to place the object.".into();
-                                    }
-                                    if ui.add_enabled(has_selection, egui::Button::new("Delete")).on_hover_text("Delete the selection (Del or X)").clicked() {
-                                        action = Some(Action::Delete);
-                                    }
-                                });
-                                ui.horizontal_wrapped(|ui| {
-                                    let quarter = std::f32::consts::FRAC_PI_2;
-                                    if ui.add_enabled(has_selection, egui::Button::new("Turn left")).on_hover_text("Turn a quarter to the left (Shift+R)").clicked() {
-                                        action = Some(Action::Rotate(-quarter));
-                                    }
-                                    if ui.add_enabled(has_selection, egui::Button::new("Turn right")).on_hover_text("Turn a quarter to the right (R)").clicked() {
-                                        action = Some(Action::Rotate(quarter));
-                                    }
-                                    if ui.add_enabled(has_selection, egui::Button::new("Grow")).on_hover_text("Add the pieces that touch the selection: for a house (E)").clicked() {
-                                        action = Some(Action::Grow);
-                                    }
-                                });
-                                ui.horizontal_wrapped(|ui| {
-                                    if ui.add_enabled(has_selection, egui::Button::new("Copy out")).on_hover_text("Keep the selection to paste it in another block (Ctrl+C)").clicked() {
-                                        action = Some(Action::CopyOut);
-                                    }
-                                    if ui.button("Paste").on_hover_text("Put the copied object in this block (Ctrl+V)").clicked() {
-                                        action = Some(Action::Paste);
-                                    }
-                                });
-                                if ui.add_enabled(has_selection, egui::Button::new("\u{2605} Add to the favorites")).on_hover_text("Keep the selection in the catalogue (Objects), with a star, to put it again anywhere").clicked() {
-                                    self.favorite_selection();
-                                }
-                            });
-                            egui::CollapsingHeader::new(chrome::section_title("Options")).default_open(true).show(ui, |ui| {
-                                ui.checkbox(&mut self.snap, "Snap to the tiles").on_hover_text("An object that you place goes to the middle of a tile");
-                                ui.checkbox(&mut self.walls_follow, "Blocked tiles follow the objects").on_hover_text("The blocked tiles (where one cannot walk) under an object move with it");
-                                ui.checkbox(&mut self.events_follow, "Events follow the objects").on_hover_text("The warps, signs, props and characters under an object move with it");
-                            });
-                            egui::CollapsingHeader::new(chrome::section_title("Events")).default_open(true).open(force_events).show(ui, |ui| {
-                                events_changed = self.events_ui(ui);
-                            });
-                            egui::CollapsingHeader::new(chrome::section_title("Grid of the world and new maps")).default_open(true).show(ui, |ui| {
-                                if self.new_map_ui(ui) {
-                                    create_map_now = true;
-                                }
-                            });
-                            egui::CollapsingHeader::new(chrome::section_title("Scripts of Sango")).default_open(false).show(ui, |ui| {
-                                if self.scripts_ui(ui) {
-                                    self.scripts_dirty = true;
-                                    crate::scripts::set_data_labels(&self.scripts);
-                                }
-                            });
+            egui::SidePanel::right("side").frame(chrome::panel_frame()).resizable(true).default_width(400.0).width_range(320.0..=720.0).show_inside(ui, |ui| {
+                // The world, the map and what is drawn come first: they are the same for every tab.
+                self.world_ui(ui);
+                let reset = egui::Button::new(egui::RichText::new("Reset the world").color(egui::Color32::from_rgb(230, 120, 110)));
+                if ui.add(reset).on_hover_text("All the maps, all the blocks and the grid of this world go back to the game (asks first)").clicked() {
+                    self.confirm = Some(Confirm::ResetWorld);
+                }
+                events_changed |= self.map_choice_ui(ui);
+                ui.add_space(4.0);
+                let tool = self.tool();
+                let names = [if tool == Tool::Properties { "Ground" } else { "Objects" }, "Events", "Catalogue", "World", "Meshes"];
+                let mut tab = self.side_tab;
+                sango_ui::widget::tabs(ui, "overworld_side", &names, &mut tab);
+                if tab != self.side_tab {
+                    self.side_tab = tab;
+                    self.catalog_open = tab == 2;
+                }
+                ui.separator();
+                match self.side_tab {
+                    // The catalogue has its own list that scrolls.
+                    2 => {
+                        let mut sub = usize::from(self.npc_tab);
+                        sango_ui::widget::tabs(ui, "overworld_catalog", &["Objects", "Characters"], &mut sub);
+                        self.npc_tab = sub == 1;
+                        ui.add_space(4.0);
+                        if self.npc_tab {
+                            npc_pick = self.npc_ui(ctx, ui);
+                        } else {
+                            dropped = self.catalog_ui(ctx, ui, false).map(|i| (false, i));
                         }
-                        Tool::Ground => {
-                            egui::CollapsingHeader::new(chrome::section_title("Ground tiles")).default_open(true).show(ui, |ui| {
-                                ui.label(egui::RichText::new("Choose a tile in the catalogue (right), then click the ground: the tile replaces the one that is there.").weak());
-                                ui.horizontal(|ui| {
-                                    if ui.selectable_label(self.take_tile, "Take a tile from the map").on_hover_text("Click a ground tile of the map: it goes in the catalogue with a star and is ready to be put somewhere else").clicked() {
-                                        self.take_tile = !self.take_tile;
-                                        if self.take_tile {
-                                            self.stamp = None;
-                                            self.status = "Click the ground tile to copy.".into();
-                                        }
-                                    }
-                                    if ui.add_enabled(self.stamp.is_some(), egui::Button::new("Stop")).on_hover_text("Stop putting the armed tile (Esc)").clicked() {
-                                        self.stamp = None;
-                                    }
-                                });
-                                let armed = self.stamp.and_then(|i| self.tile_catalog.entries.get(i)).map(|e| e.name.clone());
-                                ui.label(match armed {
-                                    Some(name) => format!("Armed: {name}"),
-                                    None => "No tile armed.".to_string(),
-                                });
-                                ui.checkbox(&mut self.catalog_open, "Catalogue of the tiles (C)");
-                                ui.separator();
-                                ui.checkbox(&mut self.fill_free_only, "Fill only the tiles that are free to walk").on_hover_text("The blocked tiles, the water and the ledges keep their ground");
-                                if ui.add_enabled(self.stamp.is_some(), egui::Button::new("Fill the block with the armed tile")).on_hover_text("Puts the armed tile on all the tiles of this block (one step for Ctrl+Z)").clicked() {
-                                    fill_now = true;
-                                }
-                            });
-                        }
-                        Tool::Properties => {
-                            egui::CollapsingHeader::new(chrome::section_title("Ground properties")).default_open(true).show(ui, |ui| {
+                    }
+                    side => {
+                        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+                            match side {
+                                0 if tool == Tool::Properties => {
+                                    ui.label(chrome::section_title("Ground properties"));
                                 ui.horizontal(|ui| {
                                     ui.label("Brush");
                                     chrome::spin_with(ui, &mut self.brush_size, 1.0, 6.0, |d| d.suffix(" tiles"));
@@ -3487,31 +3391,71 @@ impl Viewer {
                                         Err(message) => self.status = format!("Cannot read the blocks: {message}"),
                                     }
                                 }
-                            });
-                        }
-                    }
-                    egui::CollapsingHeader::new(chrome::section_title("Project and SD card")).default_open(false).show(ui, |ui| {
-                        ui.label("Project file");
-                        ui.text_edit_singleline(&mut self.project_path);
-                        ui.horizontal(|ui| {
-                            if ui.button("Export").on_hover_text("Export the project (Ctrl+E)").clicked() {
-                                action = Some(Action::SaveProject);
-                            }
-                            if ui.button("Import").on_hover_text("Import a project (Ctrl+O)").clicked() {
-                                action = Some(Action::LoadProject);
-                            }
-                        });
-                        ui.add_space(4.0);
-                        ui.label("Folder of the SD card");
-                        if ui.text_edit_singleline(&mut self.export_dir).changed() {
-                            events::set_sd_dir(&self.export_dir);
-                        }
-                        ui.label("Folder where the plugin reads its text files (events, scripts)");
-                        if ui.text_edit_singleline(&mut self.plugin_folder_text).on_hover_text("The folder sango of the SD card, unless the plugin reads another folder").changed() {
-                            plugin_dir::set(std::path::Path::new(&self.plugin_folder_text));
-                        }
-                    });
-                    egui::CollapsingHeader::new(chrome::section_title("Meshes")).default_open(false).show(ui, |ui| {
+
+                                }
+                                0 => {
+                                    ui.label(chrome::section_title("Selection"));
+                                let has_selection = !self.selected.is_empty();
+                                ui.group(|ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.label(self.describe_selection());
+                                });
+                                ui.horizontal_wrapped(|ui| {
+                                    if ui.add_enabled(has_selection, egui::Button::new("Copy")).on_hover_text("Copy the selection next to it (D)").clicked() {
+                                        action = Some(Action::Duplicate);
+                                    }
+                                    if ui.add_enabled(has_selection, egui::Button::new("Place")).on_hover_text("Click the ground to put the selection there (G)").clicked() {
+                                        self.placing = true;
+                                        self.status = "Click on the ground to place the object.".into();
+                                    }
+                                    if ui.add_enabled(has_selection, egui::Button::new("Delete")).on_hover_text("Delete the selection (Del or X)").clicked() {
+                                        action = Some(Action::Delete);
+                                    }
+                                });
+                                ui.horizontal_wrapped(|ui| {
+                                    let quarter = std::f32::consts::FRAC_PI_2;
+                                    if ui.add_enabled(has_selection, egui::Button::new("Turn left")).on_hover_text("Turn a quarter to the left (Shift+R)").clicked() {
+                                        action = Some(Action::Rotate(-quarter));
+                                    }
+                                    if ui.add_enabled(has_selection, egui::Button::new("Turn right")).on_hover_text("Turn a quarter to the right (R)").clicked() {
+                                        action = Some(Action::Rotate(quarter));
+                                    }
+                                    if ui.add_enabled(has_selection, egui::Button::new("Grow")).on_hover_text("Add the pieces that touch the selection: for a house (E)").clicked() {
+                                        action = Some(Action::Grow);
+                                    }
+                                });
+                                ui.horizontal_wrapped(|ui| {
+                                    if ui.add_enabled(has_selection, egui::Button::new("Copy out")).on_hover_text("Keep the selection to paste it in another block (Ctrl+C)").clicked() {
+                                        action = Some(Action::CopyOut);
+                                    }
+                                    if ui.button("Paste").on_hover_text("Put the copied object in this block (Ctrl+V)").clicked() {
+                                        action = Some(Action::Paste);
+                                    }
+                                });
+                                if ui.add_enabled(has_selection, egui::Button::new("\u{2605} Add to the favorites")).on_hover_text("Keep the selection in the catalogue (Objects), with a star, to put it again anywhere").clicked() {
+                                    self.favorite_selection();
+                                }
+
+                                    ui.add_space(6.0);
+                                    ui.label(chrome::section_title("When you move an object"));
+                                ui.checkbox(&mut self.snap, "Snap to the tiles").on_hover_text("An object that you place goes to the middle of a tile");
+                                ui.checkbox(&mut self.walls_follow, "Blocked tiles follow the objects").on_hover_text("The blocked tiles (where one cannot walk) under an object move with it");
+                                ui.checkbox(&mut self.events_follow, "Events follow the objects").on_hover_text("The warps, signs, props and characters under an object move with it");
+
+                                }
+                                1 => {
+                                    events_changed = self.events_ui(ui);
+                                }
+                                3 => {
+                                    ui.label(chrome::section_title("Grid of the world"));
+                                    if self.new_map_ui(ui) {
+                                        create_map_now = true;
+                                    }
+                                    ui.add_space(6.0);
+                                    events_changed |= self.matrix_ui(ui);
+                                }
+                                _ => {
+                                    egui::CollapsingHeader::new(chrome::section_title("Meshes")).default_open(true).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             if ui.button("All").clicked() {
                                 self.visible.iter_mut().for_each(|v| *v = true);
@@ -3535,8 +3479,13 @@ impl Viewer {
                                 });
                             }
                         });
-                    });
-                });
+
+                                    });
+                                }
+                            }
+                        });
+                    }
+                }
             });
         }
 
@@ -3549,7 +3498,7 @@ impl Viewer {
         if create_map_now {
             self.create_map(frame);
         }
-        if self.events_mode {
+        if self.events_mode || self.side_tab == 3 {
             self.refresh_neighbours(frame);
         }
 
