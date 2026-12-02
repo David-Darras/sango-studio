@@ -11,7 +11,7 @@ mod preview;
 pub use effect_file::Effect;
 pub use preview::{length, looks, mix, seen, turned_axes, Look, Placed, Seen, View};
 
-use effect_file::{ColorCurve, FieldKind, NumberCurve};
+use effect_file::{ColorCurve, FieldKind, FormKind, NumberCurve};
 use sango_core::{Dump, Garc, SdCard};
 use sango_ui::theme::color;
 use sango_ui::{egui, widget, Module, Session};
@@ -37,6 +37,9 @@ pub struct EffectPage {
     extra_for: Option<u64>,
     /// The window of the button New, when it is open: the effect that the new one starts from (0 is not chosen).
     new_window: Option<usize>,
+    /// The name that the user is typing for the open new effect, and the file that it is for.
+    new_name: String,
+    new_name_for: Option<usize>,
     file: usize,
     effect: Option<Effect>,
     baseline: Vec<u8>,
@@ -55,7 +58,7 @@ pub struct EffectPage {
 
 impl Default for EffectPage {
     fn default() -> Self {
-        EffectPage { reset_open: false, garc: None, root: None, error: None, names: Vec::new(), extra: Vec::new(), extra_for: None, new_window: None, file: 723, effect: None, baseline: Vec::new(), layer: 0, status: None, textures: Vec::new(), retired: Default::default(), view: PreviewState::default(), places: Default::default(), pending_file: None, history: Default::default() }
+        EffectPage { reset_open: false, garc: None, root: None, error: None, names: Vec::new(), extra: Vec::new(), extra_for: None, new_window: None, new_name: String::new(), new_name_for: None, file: 723, effect: None, baseline: Vec::new(), layer: 0, status: None, textures: Vec::new(), retired: Default::default(), view: PreviewState::default(), places: Default::default(), pending_file: None, history: Default::default() }
     }
 }
 
@@ -78,11 +81,15 @@ struct PreviewState {
     place: usize,
     /// The file whose view was chosen: a new file starts with the view that suits it.
     viewed: Option<usize>,
+    /// The side of the picture of the free view while the effect plays: it follows the time that a picture takes, so the page stays smooth.
+    /// A picture that stops gets the whole side.
+    side: usize,
 }
 
 /// What a picture of the preview shows.
 #[derive(Clone, PartialEq)]
 struct Shown {
+    side: usize,
     file: usize,
     frame: f32,
     camera: preview::Camera,
@@ -92,12 +99,14 @@ struct Shown {
 
 impl Default for PreviewState {
     fn default() -> Self {
-        PreviewState { frame: 0.0, playing: true, repeat: true, camera: preview::Camera::default(), last_tick: None, texture: None, shown: None, pictures: Vec::new(), extent: 10.0, mode: FREE, place: 0, viewed: None }
+        PreviewState { frame: 0.0, playing: true, repeat: true, camera: preview::Camera::default(), last_tick: None, texture: None, shown: None, pictures: Vec::new(), extent: 10.0, mode: FREE, place: 0, viewed: None, side: PREVIEW_SIDE }
     }
 }
 
 /// The side of the picture of the free view, in pixels.
 const PREVIEW_SIDE: usize = 380;
+/// The least side of the picture of the free view while the effect plays.
+const MIN_SIDE: usize = 120;
 /// The top screen of the console, in pixels, and the size of its picture on the page.
 const SCREEN_SIZE: (usize, usize) = (400, 240);
 const SCREEN_SHOWN: (f32, f32) = (600.0, 360.0);
@@ -263,7 +272,8 @@ impl EffectPage {
         let count = garc.file_count();
         let mut files: Vec<usize> = sd.files_in(FOLDER).iter().filter_map(|file| file.strip_prefix("effect/")?.strip_suffix(".bin")?.parse::<usize>().ok()).filter(|&number| number >= count).collect();
         files.sort_unstable();
-        self.extra = files.into_iter().map(|number| (number, format!("New effect {number}"))).collect();
+        let names = sango_choreography::new_effect_names(sd);
+        self.extra = files.into_iter().map(|number| (number, names.iter().find(|(known, _)| *known == number).map_or_else(|| format!("New effect {number}"), |(_, name)| name.clone()))).collect();
     }
 
     /// The number of the next new effect: after the effects of the game and after the new ones.
@@ -395,14 +405,26 @@ impl EffectPage {
             }
             // The place on the top screen: the one of a choreography, else one that holds the whole effect.
             let place = on_screen.then(|| places.get(view.place).map_or_else(|| preview::Place::holding(view.extent), |p| preview::Place { distance: p.distance, scale: p.scale, shift: p.shift, turn: p.turn }));
-            let same = view.shown.as_ref().is_some_and(|s| !new_effect && s.frame == view.frame && s.camera == view.camera && s.place == place);
+            // While the effect plays, the picture is as small as it must be to stay smooth; when it stops, it is drawn again whole.
+            let side = if view.playing { view.side.clamp(MIN_SIDE, PREVIEW_SIDE) } else { PREVIEW_SIDE };
+            let same = view.shown.as_ref().is_some_and(|s| !new_effect && s.frame == view.frame && s.camera == view.camera && s.place == place && (s.side == side || place.is_some()));
             if !same || view.texture.is_none() {
+                let started = std::time::Instant::now();
                 let (pixels, width, height) = match &place {
                     Some(place) => preview::render_screen(effect, &view.pictures, view.frame, place, view.camera.zoom, SCREEN_SIZE.0, SCREEN_SIZE.1),
-                    None => (preview::render(effect, &view.pictures, view.frame, view.camera, view.extent, PREVIEW_SIDE), PREVIEW_SIDE, PREVIEW_SIDE),
+                    None => (preview::render(effect, &view.pictures, view.frame, view.camera, view.extent, side), side, side),
                 };
+                if view.playing && place.is_none() {
+                    // A picture should take 20 milliseconds at most: a heavier effect gets a smaller picture.
+                    let seconds = started.elapsed().as_secs_f32();
+                    if seconds > 0.022 {
+                        view.side = ((side as f32) * (0.020 / seconds).sqrt()).max(MIN_SIDE as f32) as usize;
+                    } else if seconds < 0.010 {
+                        view.side = ((side as f32) * 1.15) as usize + 1;
+                    }
+                }
                 view.texture = Some(sango_ui::textures::load(ui.ctx(), "effect_preview", egui::ColorImage::from_rgba_unmultiplied([width, height], &pixels), egui::TextureOptions::LINEAR));
-                view.shown = Some(Shown { file, frame: view.frame, camera: view.camera, place, bytes: bytes.to_vec() });
+                view.shown = Some(Shown { side, file, frame: view.frame, camera: view.camera, place, bytes: bytes.to_vec() });
             }
             if let Some(texture) = &view.texture {
                 let full = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
@@ -458,9 +480,34 @@ impl EffectPage {
                 }
                 let has_card = session.sd.is_some();
                 let notes = widget::ActionNotes { new: "Makes a new effect: a copy of an effect that you change. A choreography can use it.", ..Default::default() };
-                let clicks = widget::action_bar(ui, widget::ActionBar { new: Some(("+ New", has_card)), export: Some(self.effect.is_some()), import: Some(true), reset: Some(has_card && from_card), save: Some(has_card && dirty), notes, ..Default::default() });
+                let is_new = self.file >= count && self.file >= 1;
+                let clicks = widget::action_bar(ui, widget::ActionBar { new: Some(("+ New", has_card)), delete: is_new.then_some(has_card), export: Some(self.effect.is_some()), import: Some(true), reset: Some(has_card && from_card), save: Some(has_card && dirty), notes, ..Default::default() });
                 if clicks.new {
                     self.new_window = Some(self.file);
+                }
+                if let (true, Some(sd)) = (clicks.delete, session.sd.as_ref()) {
+                    // A new effect goes away with its name. A choreography that uses it keeps its number: it shows nothing.
+                    let _ = sd.remove(&path(self.file));
+                    let _ = sango_choreography::set_new_effect_name(sd, self.file, "");
+                    self.status = Some((true, format!("The new effect {} is deleted.", self.file)));
+                    self.file = 1;
+                    self.extra_for = None;
+                    self.load(Some(sd));
+                    self.history.clear();
+                }
+                // A new effect has a name of its own.
+                if is_new {
+                    if self.new_name_for != Some(self.file) {
+                        self.new_name_for = Some(self.file);
+                        self.new_name = self.extra.iter().find(|(file, _)| *file == self.file).map(|(_, label)| label.clone()).filter(|label| !label.starts_with("New effect ")).unwrap_or_default();
+                    }
+                    ui.label("Name");
+                    if sango_ui::game_text::edit_line(ui, "effect_new_name", &mut self.new_name, 170.0).changed() {
+                        if let Some(sd) = session.sd.as_ref() {
+                            let _ = sango_choreography::set_new_effect_name(sd, self.file, &self.new_name);
+                            self.extra_for = None;
+                        }
+                    }
                 }
                 self.history.buttons(ui, self.effect.is_some());
                 if clicks.export {
@@ -524,7 +571,8 @@ impl EffectPage {
             let labels: Vec<String> = (0..count)
                 .map(|layer| {
                     let name = effect.emitter_name(layer);
-                    if name.is_empty() { format!("Layer {}", layer + 1) } else { format!("{}  {}", layer + 1, name) }
+                    let off = if effect.emission(layer).ratio <= 0.0 { "  (off)" } else { "" };
+                    if name.is_empty() { format!("Layer {}{off}", layer + 1) } else { format!("{}  {}{off}", layer + 1, name) }
                 })
                 .collect();
             ui.horizontal(|ui| {
@@ -537,6 +585,23 @@ impl EffectPage {
                 });
                 let places: Vec<usize> = (0..count).collect();
                 sango_ui::focus::combo_arrows(ui, &combo.response, &mut self.layer, &places);
+                // A layer cannot leave the file: the file keeps its size. A layer that is off makes no particle.
+                let mut emission = effect.emission(self.layer);
+                if emission.ratio > 0.0 {
+                    if widget::confirm_button(ui, "Remove the layer", "Click again to remove") {
+                        emission.ratio = 0.0;
+                        emission.ratio_random = 0.0;
+                        emission.infinite = false;
+                        emission.span = 0;
+                        effect.set_emission(self.layer, &emission);
+                    }
+                    widget::help(ui, "The layer makes no more particle: it goes out of the effect. The file keeps its size, so the layer stays in the list as \"off\". Ctrl+Z brings it back.");
+                } else if widget::button(ui, "Turn the layer on") {
+                    emission.ratio = 1.0;
+                    emission.interval = emission.interval.max(1);
+                    emission.span = emission.span.max(10);
+                    effect.set_emission(self.layer, &emission);
+                }
             });
         });
         let layer = self.layer;
@@ -663,27 +728,34 @@ fn emission_card(ui: &mut egui::Ui, effect: &mut Effect, layer: usize) {
     let before = emission.clone();
     widget::card(ui, |ui| {
         ui.set_min_width(ui.available_width());
-        ui.label(widget::title("Emission"));
+        ui.horizontal(|ui| {
+            ui.label(widget::title("Emission")).on_hover_text("When the layer makes its particles: how many, how often, and for how long.");
+            show_box(ui, "effect_show_emission", "Show");
+        });
+        if shown(ui, "effect_show_emission") {
+            emission_diagram(ui, effect, layer);
+            ui.add_space(4.0);
+        }
         egui::Grid::new(("effect_emission", layer)).num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
-            ui.label("Particles at each emission");
+            ui.label("Particles at each emission").on_hover_text("How many particles the layer makes each time it emits. 0.5 makes one particle every second emission.");
             number(ui, &mut emission.ratio, 0.05, 0.0, 10_000.0);
             ui.end_row();
-            ui.label("Random part of the number");
+            ui.label("Random part of the number").on_hover_text("A random change of that number, as a part of it: 0.5 is up to half more or less.");
             number(ui, &mut emission.ratio_random, 0.05, 0.0, 10_000.0);
             ui.end_row();
-            ui.label("Frames between two emissions");
+            ui.label("Frames between two emissions").on_hover_text("The time between two emissions. 30 frames are one second.");
             widget::spin(ui, &mut emission.interval, 1.0, 10_000.0);
             ui.end_row();
-            ui.label("Random part of the interval");
+            ui.label("Random part of the interval").on_hover_text("A random change of the time between two emissions, as a part of it.");
             number(ui, &mut emission.interval_random, 0.05, 0.0, 10_000.0);
             ui.end_row();
-            ui.label("First frame");
+            ui.label("First frame").on_hover_text("The frame where the layer starts to work.");
             widget::spin(ui, &mut emission.start, 0.0, 100_000.0);
             ui.end_row();
             ui.label("Never stops");
             ui.checkbox(&mut emission.infinite, "").on_hover_text("The layer makes particles as long as the effect lives.");
             ui.end_row();
-            ui.add_enabled_ui(!emission.infinite, |ui| ui.label("Frames of work"));
+            ui.add_enabled_ui(!emission.infinite, |ui| ui.label("Frames of work").on_hover_text("How long the layer makes particles, from its first frame."));
             ui.add_enabled_ui(!emission.infinite, |ui| widget::spin(ui, &mut emission.span, 0.0, 100_000.0));
             ui.end_row();
         });
@@ -697,9 +769,26 @@ fn shape_card(ui: &mut egui::Ui, effect: &mut Effect, layer: usize) {
     let Some(kind) = effect.form_kind(layer) else { return };
     let fields = effect.form_values(layer);
     let mut changes = Vec::new();
+    let choices = effect.form_choices(layer);
+    let mut new_kind = kind;
     widget::card(ui, |ui| {
         ui.set_min_width(ui.available_width());
-        ui.label(widget::title(&format!("Shape: {}", kind.name().to_lowercase()))).on_hover_text("The area where the particles appear.");
+        ui.horizontal(|ui| {
+            ui.label(widget::title("Shape")).on_hover_text("The area where the particles appear.");
+            egui::ComboBox::from_id_salt(("effect_shape_kind", layer)).selected_text(kind.name()).width(120.0).show_ui(ui, |ui| {
+                for choice in &choices {
+                    ui.selectable_value(&mut new_kind, *choice, choice.name());
+                }
+            });
+            if choices.len() <= 1 {
+                widget::help(ui, "The shapes that this layer can take need no more room than the shape that the file had when you opened it: the file keeps its size. A point cannot become another shape.");
+            }
+            show_box(ui, "effect_show_shape", "Show");
+        });
+        if shown(ui, "effect_show_shape") {
+            shape_diagram(ui, effect, layer);
+            ui.add_space(4.0);
+        }
         if fields.is_empty() {
             ui.label(widget::hint("A point has no number to change."));
             return;
@@ -744,6 +833,129 @@ fn shape_card(ui: &mut egui::Ui, effect: &mut Effect, layer: usize) {
     for (field, values) in changes {
         effect.set_form_value(layer, &field, values);
     }
+    if new_kind != kind {
+        effect.set_form_kind(layer, new_kind);
+    }
+}
+
+/// A check box "Show" whose state stays between frames.
+fn show_box(ui: &mut egui::Ui, key: &str, text: &str) {
+    let id = egui::Id::new(key);
+    let mut on = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    if widget::checkbox(ui, &mut on, text).on_hover_text("Draws what the numbers do.").changed() {
+        ui.data_mut(|d| d.insert_temp(id, on));
+    }
+}
+
+fn shown(ui: &egui::Ui, key: &str) -> bool {
+    ui.data(|d| d.get_temp::<bool>(egui::Id::new(key))).unwrap_or(false)
+}
+
+/// The shape of a layer seen from the front and from above, with the places where its first particles appear: it shows what the size, the
+/// empty part and the arc do.
+fn shape_diagram(ui: &mut egui::Ui, effect: &Effect, layer: usize) {
+    let (places, kind, scale, inner) = preview::shape_samples(effect, layer, 300);
+    let Some(kind) = kind else { return };
+    let far = places.iter().flat_map(|p| p.iter()).map(|v| v.abs()).chain(scale.iter().map(|v| v.abs()).filter(|v| *v > 1e-4)).fold(0.0f32, f32::max).max(1e-3);
+    let panel = egui::vec2(150.0, 130.0);
+    ui.horizontal(|ui| {
+        for (title, top_view) in [("Seen from the front", false), ("Seen from above", true)] {
+            ui.vertical(|ui| {
+                ui.label(widget::hint(title));
+                let (rect, _) = ui.allocate_exact_size(panel, egui::Sense::hover());
+                let painter = ui.painter_at(rect);
+                painter.rect_filled(rect, 6.0, color::SURFACE_STRONG);
+                let factor = 0.42 * panel.x.min(panel.y) / far;
+                // The two axes of the picture: x and y from the front, x and z from above.
+                let at = |p: [f32; 3]| rect.center() + egui::vec2(p[0] * factor, if top_view { p[2] } else { -p[1] } * factor);
+                painter.line_segment([egui::pos2(rect.left(), rect.center().y), egui::pos2(rect.right(), rect.center().y)], egui::Stroke::new(0.5_f32, color::BORDER));
+                painter.line_segment([egui::pos2(rect.center().x, rect.top()), egui::pos2(rect.center().x, rect.bottom())], egui::Stroke::new(0.5_f32, color::BORDER));
+                let outline = egui::Stroke::new(1.5_f32, color::TEXT);
+                let rectangle = |painter: &egui::Painter, half: [f32; 2], stroke: egui::Stroke| {
+                    let (a, b) = (rect.center() + egui::vec2(-half[0] * factor, -half[1] * factor), rect.center() + egui::vec2(half[0] * factor, half[1] * factor));
+                    painter.rect_stroke(egui::Rect::from_two_pos(a, b), 0.0, stroke);
+                };
+                let ellipse = |painter: &egui::Painter, half: [f32; 2], stroke: egui::Stroke| {
+                    let points: Vec<egui::Pos2> = (0..48).map(|k| {
+                        let angle = k as f32 / 48.0 * std::f32::consts::TAU;
+                        rect.center() + egui::vec2(angle.cos() * half[0] * factor, angle.sin() * half[1] * factor)
+                    }).collect();
+                    painter.add(egui::Shape::closed_line(points, stroke));
+                };
+                let (sx, sy, sz) = (scale[0].abs(), scale[1].abs(), scale[2].abs());
+                // The empty part in the middle is drawn thinner.
+                let hole = egui::Stroke::new(1.0_f32, color::ACCENT);
+                let inside = inner.clamp(0.0, 1.0);
+                match (kind, top_view) {
+                    (FormKind::Cube, false) => {
+                        rectangle(&painter, [sx, sy], outline);
+                        rectangle(&painter, [sx * inside, sy * inside], hole);
+                    }
+                    (FormKind::Cube, true) => {
+                        rectangle(&painter, [sx, sz], outline);
+                        rectangle(&painter, [sx * inside, sz * inside], hole);
+                    }
+                    (FormKind::Cylinder, false) => rectangle(&painter, [sx, sy], outline),
+                    (FormKind::Cylinder | FormKind::Disc, true) => {
+                        ellipse(&painter, [sx, sz], outline);
+                        ellipse(&painter, [sx * inside, sz * inside], hole);
+                    }
+                    (FormKind::Sphere, false) => {
+                        ellipse(&painter, [sx, sy], outline);
+                        ellipse(&painter, [sx * inside, sy * inside], hole);
+                    }
+                    (FormKind::Sphere, true) => {
+                        ellipse(&painter, [sx, sz], outline);
+                        ellipse(&painter, [sx * inside, sz * inside], hole);
+                    }
+                    (FormKind::Disc | FormKind::Rectangle, false) => {
+                        painter.line_segment([rect.center() + egui::vec2(-sx * factor, 0.0), rect.center() + egui::vec2(sx * factor, 0.0)], outline);
+                    }
+                    (FormKind::Rectangle, true) => {
+                        rectangle(&painter, [sx, sz], outline);
+                        rectangle(&painter, [sx * inside, sz * inside], hole);
+                    }
+                    (FormKind::Point, _) => {
+                        painter.circle_stroke(rect.center(), 3.0, outline);
+                    }
+                }
+                for place in &places {
+                    painter.circle_filled(at(*place), 1.6, color::ACCENT.gamma_multiply(0.7));
+                }
+            });
+        }
+    });
+    // Under the two pictures, where the text has the whole width of the card.
+    ui.label(widget::hint("Each dot is a place where a particle can appear. The size is the radius: half of the width. The blue line is the empty part in the middle, where no particle appears."));
+}
+
+/// When a layer makes its particles: a bar at each frame where it emits, as high as the number of particles, over the frames that it works.
+fn emission_diagram(ui: &mut egui::Ui, effect: &Effect, layer: usize) {
+    let emission = effect.emission(layer);
+    let last = if emission.infinite { 120 } else { (emission.start.max(0) + emission.span.max(0) + 10).clamp(40, 300) as u32 };
+    let births = preview::emission_births(effect, layer, last);
+    let total: u32 = births.iter().map(|(_, count)| count).sum();
+    let most = births.iter().map(|(_, count)| *count).max().unwrap_or(1).max(1);
+    let size = egui::vec2(ui.available_width().clamp(200.0, 420.0), 86.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 6.0, color::SURFACE_STRONG);
+    let plot = egui::Rect::from_min_max(rect.min + egui::vec2(8.0, 6.0), rect.max - egui::vec2(8.0, 18.0));
+    let x = |frame: f32| plot.left() + frame / last.max(1) as f32 * plot.width();
+    // The frames where the layer works.
+    let (from, to) = (emission.start.max(0) as f32, if emission.infinite { last as f32 } else { (emission.start.max(0) + emission.span.max(0)) as f32 });
+    painter.rect_filled(egui::Rect::from_min_max(egui::pos2(x(from), plot.top()), egui::pos2(x(to).max(x(from) + 1.0), plot.bottom())), 0.0, color::ACCENT_SOFT);
+    for (frame, count) in &births {
+        let height = plot.height() * (*count as f32 / most as f32).clamp(0.08, 1.0);
+        painter.line_segment([egui::pos2(x(*frame as f32), plot.bottom()), egui::pos2(x(*frame as f32), plot.bottom() - height)], egui::Stroke::new(2.0_f32, color::ACCENT));
+    }
+    painter.line_segment([plot.left_bottom(), plot.right_bottom()], egui::Stroke::new(1.0_f32, color::TEXT));
+    for frame in (0..=last).step_by(30) {
+        painter.text(egui::pos2(x(frame as f32), plot.bottom() + 2.0), egui::Align2::CENTER_TOP, frame.to_string(), egui::FontId::proportional(10.0), color::MUTED);
+    }
+    ui.label(widget::hint(&format!(
+        "Each bar is an emission, as high as its number of particles. The coloured band is the time that the layer works. {total} particles in the first {last} frames; the numbers under the line are frames (30 are one second)."
+    )));
 }
 
 fn color_row(ui: &mut egui::Ui, label: &str, value: &mut [f32; 3]) {
@@ -875,7 +1087,7 @@ fn particles_card(ui: &mut egui::Ui, effect: &mut Effect, group: usize, title: &
                 ui.end_row();
             }
             if let Some(count) = capacity.as_mut() {
-                ui.label("Most particles at once");
+                ui.label("Most particles at once").on_hover_text("The most particles of this set that the effect shows at the same time. A new particle waits for a place: the preview follows this number.");
                 widget::spin(ui, count, 1.0, 100_000.0);
                 ui.end_row();
             }
@@ -989,6 +1201,57 @@ impl Module for EffectPage {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    /// With the dump: a layer takes another shape without changing the size of the file or the bytes around the shape, a set never shows
+    /// more particles than its capacity, and a layer that is removed makes no particle.
+    #[test]
+    fn the_shape_the_capacity_and_the_removed_layer_work() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let dump = Dump::open(&root).unwrap();
+        let garc = Garc::open(&dump.archive(ARCHIVE)).unwrap();
+        // Fire Spin: the effects 719 and 720.
+        let bytes = garc.first_file_decompressed(719).unwrap();
+        let mut effect = Effect::parse(&bytes).unwrap();
+        let layer = (0..effect.layer_count()).find(|&layer| matches!(effect.form_kind(layer), Some(FormKind::Cylinder | FormKind::Sphere | FormKind::Disc))).expect("a layer with a shape that has numbers");
+        let kind = effect.form_kind(layer).unwrap();
+        let choices = effect.form_choices(layer);
+        assert!(choices.len() > 1, "{kind:?} can become another shape");
+        let other = *choices.iter().find(|choice| **choice != kind && **choice != FormKind::Point).unwrap();
+        let before = effect.bytes().to_vec();
+        effect.set_form_kind(layer, other);
+        assert_eq!(effect.form_kind(layer), Some(other));
+        assert_eq!(effect.bytes().len(), before.len(), "the file keeps its size");
+        // Only the bytes of the shape changed.
+        let changed: Vec<usize> = effect.bytes().iter().zip(&before).enumerate().filter(|(_, (a, b))| a != b).map(|(at, _)| at).collect();
+        let (first, last) = (changed[0], *changed.last().unwrap());
+        assert!(last - first < 0x30, "the change stays in the shape: {first:#x} to {last:#x}");
+        // The new shape has usual numbers, and the bytes are a good effect.
+        assert!(effect.form_values(layer).iter().any(|(field, values)| field.name == "Size" && values[0] == 1.0));
+        assert!(Effect::parse(effect.bytes()).is_ok());
+        // The shape that the file had stays a choice: a shape can change back.
+        assert!(effect.form_choices(layer).contains(&kind));
+
+        // The capacity: a set with room for one particle shows one particle at a time.
+        let mut effect = Effect::parse(&bytes).unwrap();
+        let layer = 0;
+        let group = effect.group_of(layer).expect("the first layer has a set");
+        effect.set_capacity(group, 1);
+        let end = preview::length(&effect) as u32;
+        for frame in 0..end {
+            let shown = preview::particles_at(&effect, frame as f32).iter().filter(|p| p.group == group).count();
+            assert!(shown <= 1, "{shown} particles at the frame {frame}");
+        }
+
+        // A layer that is removed makes no particle.
+        let mut emission = effect.emission(layer);
+        emission.ratio = 0.0;
+        emission.ratio_random = 0.0;
+        emission.infinite = false;
+        emission.span = 0;
+        effect.set_emission(layer, &emission);
+        let group = effect.group_of(layer).unwrap();
+        assert!((0..end).all(|frame| preview::particles_at(&effect, frame as f32).iter().all(|p| p.group != group)));
+    }
 
     /// With the dump: a new effect is a file after the ones of the archive. The page lists it, and the next one comes after it.
     #[test]

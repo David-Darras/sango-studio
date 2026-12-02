@@ -5,13 +5,17 @@
 //! menu of names. A file that the user changes goes on the SD card (`choreography/<number>.bin`, not compressed, as in the archive: the game freezes on a compressed one) and the plugin
 //! reads it instead of the file of the game. See `move_choreography.rs` for the format and `schema.rs` for the meaning of the bytes.
 
+mod demo;
 mod link;
 mod move_choreography;
 mod placement;
 mod schema;
 
-pub use link::{animations, create as create_for_move, Start, Template, TEMPLATES, file_of_move, has_file as has_move_file, path_of_file, read as read_move_choreography, remove as remove_for_move, request_file, write as write_move_choreography};
+pub use link::{new_effect_names, set_new_effect_name, animations, create as create_for_move, Start, Template, TEMPLATES, file_of_move, has_file as has_move_file, path_of_file, read as read_move_choreography, remove as remove_for_move, request_file, write as write_move_choreography};
 pub use placement::{screen_placements, ScreenPlacement};
+
+/// The names of the cutscenes of the game (the files of the archive 162).
+pub use demo::FILE_NAMES as SEQUENCE_NAMES;
 
 /// The names of the effects (the particle files): the number of the file and its name.
 pub use schema::EFFECT_NAMES;
@@ -107,6 +111,8 @@ pub struct Choreography {
     new_window: Option<NewChoreography>,
     /// The window of the button "Start from a template", when it is open.
     template_window: Option<link::Start>,
+    /// True for the page of the cutscenes of the game, false for the choreographies of the moves.
+    demo: bool,
 }
 
 /// The choices of the window that makes a choreography for a new move.
@@ -119,12 +125,18 @@ struct NewChoreography {
 
 impl Default for Choreography {
     fn default() -> Self {
-        Choreography { reset_open: false, garc: None, root: None, error: None, names: Vec::new(), sounds: Vec::new(), names_generation: 0, file: FILE_OF_NO_MOVE + 1, choreography: None, baseline: Vec::new(), selected: None, zoom: 6.0, status: None, new_kind: 1, pending_file: None, history: Default::default(), viewer: None, shown_step: None, cut_frames: (0, 0), extra: Vec::new(), extra_for: None, effect_count: 0, new_effects: Vec::new(), new_window: None, template_window: None }
+        Choreography { reset_open: false, garc: None, root: None, error: None, names: Vec::new(), sounds: Vec::new(), names_generation: 0, file: FILE_OF_NO_MOVE + 1, choreography: None, baseline: Vec::new(), selected: None, zoom: 6.0, status: None, new_kind: 1, pending_file: None, history: Default::default(), viewer: None, shown_step: None, cut_frames: (0, 0), extra: Vec::new(), extra_for: None, effect_count: 0, new_effects: Vec::new(), new_window: None, template_window: None, demo: false }
     }
 }
 
-fn path(file: usize) -> String {
-    format!("{FOLDER}/{file}.bin")
+/// The folder of the SD card for the files of a page.
+fn folder_of(demo: bool) -> &'static str {
+    if demo { demo::FOLDER } else { FOLDER }
+}
+
+/// The first word of the name of a type of step: its family ("Effect Spawn" and "Model: show" have the words Effect and Model).
+fn family_word(name: &str) -> &str {
+    name.split([' ', ':']).next().unwrap_or("")
 }
 
 /// The tracks of the timeline, from the top: what a step acts on.
@@ -132,13 +144,13 @@ const TRACKS: [&str; 7] = ["Pokémon", "Camera", "Effects", "Models", "Sounds", 
 
 /// The track of a step, from the name of its type.
 fn track_of(name: &str) -> &'static str {
-    match name.split(' ').next().unwrap_or("") {
-        "Pokemon" => TRACKS[0],
+    match family_word(name) {
+        "Pokemon" | "Pokémon" => TRACKS[0],
         "Camera" => TRACKS[1],
-        "Effect" => TRACKS[2],
+        "Effect" | "Particles" | "Light" => TRACKS[2],
         "Model" | "Debris" => TRACKS[3],
-        "Sound" | "Sound3d" => TRACKS[4],
-        "Overlay" | "Screen" | "Backdrop" => TRACKS[5],
+        "Sound" | "Sound3d" | "Music" => TRACKS[4],
+        "Overlay" | "Screen" | "Backdrop" | "Logo" | "3D" => TRACKS[5],
         _ => TRACKS[6],
     }
 }
@@ -215,13 +227,13 @@ fn dragged(grip: Grip, start: i32, end: i32, delta: i32) -> (i32, i32) {
 
 /// The colour of a step on the timeline, by the family of its type (the first word of the name).
 fn family_color(name: &str) -> egui::Color32 {
-    match name.split(' ').next().unwrap_or("") {
-        "Pokemon" => color::ACCENT,
+    match family_word(name) {
+        "Pokemon" | "Pokémon" => color::ACCENT,
         "Camera" => egui::Color32::from_rgb(14, 165, 233),
-        "Effect" => color::AMBER,
+        "Effect" | "Particles" | "Light" => color::AMBER,
         "Model" | "Debris" => egui::Color32::from_rgb(168, 85, 247),
-        "Sound" | "Sound3d" => color::TEAL,
-        "Overlay" | "Screen" | "Backdrop" => egui::Color32::from_rgb(236, 72, 153),
+        "Sound" | "Sound3d" | "Music" => color::TEAL,
+        "Overlay" | "Screen" | "Backdrop" | "Logo" | "3D" => egui::Color32::from_rgb(236, 72, 153),
         _ => color::MUTED,
     }
 }
@@ -269,6 +281,22 @@ fn named_menu(ui: &mut egui::Ui, id: &str, value: &mut i32, entries: &[(i32, Str
 }
 
 impl Choreography {
+    /// The page of the cutscenes of the game: the opening, the title screen, the truck, the evolution, the hatching, the trades... It has the
+    /// timeline of the choreographies, with the steps of the cutscenes.
+    pub fn cutscenes() -> Self {
+        Choreography { demo: true, file: 7, ..Default::default() }
+    }
+
+    /// Where the file of a choreography is on the SD card.
+    fn path(&self, file: usize) -> String {
+        format!("{}/{file}.bin", folder_of(self.demo))
+    }
+
+    /// The archive that the page reads.
+    fn archive(&self) -> usize {
+        if self.demo { demo::ARCHIVE } else { ARCHIVE }
+    }
+
     /// The page with a viewer that plays the choreography.
     pub fn with_viewer(viewer: Box<dyn Viewer>) -> Self {
         Choreography { viewer: Some(viewer), ..Default::default() }
@@ -276,7 +304,7 @@ impl Choreography {
 
     fn open(&mut self, dump: &Dump) {
         self.error = None;
-        match Garc::open(&dump.archive(ARCHIVE)) {
+        match Garc::open(&dump.archive(self.archive())) {
             Ok(garc) => {
                 self.garc = Some(garc);
                 self.make_names();
@@ -294,6 +322,11 @@ impl Choreography {
         self.names_generation = sango_species_base::live::generation();
         let Some(garc) = self.garc.as_ref() else { return };
         // The menu counts from 1: the name at the place n is the one of the file n + 1.
+        if self.demo {
+            // The first file of the sequences is the number 0.
+            self.names = (0..garc.file_count()).map(|file| demo::FILE_NAMES.get(file).map_or_else(|| format!("Cutscene {file}"), |name| name.to_string())).collect();
+            return;
+        }
         self.names = (1..garc.file_count()).map(file_label).collect();
         self.sounds = sounds_of(garc, &self.names);
     }
@@ -301,7 +334,7 @@ impl Choreography {
     /// Reads the open choreography: the SD card first, then the game.
     fn load(&mut self, sd: Option<&SdCard>) {
         let Some(garc) = self.garc.as_ref() else { return };
-        let bytes = sd.and_then(|sd| sd.read(&path(self.file))).map(|b| if sango_core::lz::is_compressed(&b) { sango_core::lz::decompress(&b).unwrap_or_default() } else { b }).or_else(|| garc.first_file_decompressed(self.file));
+        let bytes = sd.and_then(|sd| sd.read(&self.path(self.file))).map(|b| if sango_core::lz::is_compressed(&b) { sango_core::lz::decompress(&b).unwrap_or_default() } else { b }).or_else(|| garc.first_file_decompressed(self.file));
         match bytes.map(|b| (MoveChoreography::parse(&b), b)) {
             Some((Ok(choreography), bytes)) => {
                 self.choreography = Some(choreography);
@@ -329,7 +362,7 @@ impl Choreography {
         choreography.fit_header();
         let bytes = choreography.to_bytes();
         // The files of the game are not compressed, and the plugin gives the file of the card to the game as it is.
-        let result = sd.write(&path(self.file), &bytes);
+        let result = sd.write(&self.path(self.file), &bytes);
         match result {
             Ok(_) => {
                 self.baseline = bytes;
@@ -340,7 +373,7 @@ impl Choreography {
     }
 
     fn reset(&mut self, sd: &SdCard) {
-        match sd.remove(&path(self.file)) {
+        match sd.remove(&self.path(self.file)) {
             Ok(_) => {
                 self.load(Some(sd));
                 self.status = Some((true, "The choreography of the game is back. Restart the game to see it.".to_string()));
@@ -373,8 +406,10 @@ impl Choreography {
             }
         }
         let dirty = self.dirty();
-        let from_card = session.sd.as_ref().is_some_and(|sd| sd.read(&path(self.file)).is_some());
-        self.read_new_files(session);
+        let from_card = session.sd.as_ref().is_some_and(|sd| sd.read(&self.path(self.file)).is_some());
+        if !self.demo {
+            self.read_new_files(session);
+        }
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(NEW_EFFECTS), self.new_effects.clone()));
         widget::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -382,9 +417,11 @@ impl Choreography {
                 let count = self.names.len();
                 let mut names: Vec<&str> = self.names.iter().map(String::as_str).collect();
                 names.extend(self.extra.iter().map(|(_, label)| label.as_str()));
-                let mut place = if self.file <= count { self.file } else { self.extra.iter().position(|(file, _)| *file == self.file).map_or(self.file, |at| count + 1 + at) };
+                // The place in the menu counts from 1: it is the number of the file for the choreographies, and one more for the sequences.
+                let shift = usize::from(self.demo);
+                let mut place = if self.file + shift <= count { self.file + shift } else { self.extra.iter().position(|(file, _)| *file == self.file).map_or(self.file, |at| count + 1 + at) };
                 sango_species_base::searchable_picker(ui, "choreography_file", &mut place, &names, 320.0);
-                let file = if place <= count { place } else { self.extra.get(place - count - 1).map_or(place, |(file, _)| *file) };
+                let file = if place <= count { place - shift.min(place) } else { self.extra.get(place - count - 1).map_or(place, |(file, _)| *file) };
                 if file != self.file && place >= 1 && place <= names.len() {
                     if dirty {
                         // The changes of the open file would be lost: the window asks first.
@@ -396,7 +433,7 @@ impl Choreography {
                 }
                 let has_card = session.sd.is_some();
                 let notes = widget::ActionNotes { new: "Makes the choreography of a new move: empty, or starting from the choreography of a move of the game.", ..Default::default() };
-                let clicks = widget::action_bar(ui, widget::ActionBar { new: Some(("+ New", has_card)), export: Some(self.choreography.is_some()), import: Some(true), reset: Some(has_card && from_card), save: Some(has_card && dirty), notes, ..Default::default() });
+                let clicks = widget::action_bar(ui, widget::ActionBar { new: (!self.demo).then_some(("+ New", has_card)), export: Some(self.choreography.is_some()), import: Some(true), reset: Some(has_card && from_card), save: Some(has_card && dirty), notes, ..Default::default() });
                 if clicks.new {
                     self.new_window = Some(NewChoreography { id: 0, start: link::Start::default() });
                 }
@@ -463,7 +500,8 @@ impl Choreography {
         // The effects that the Effect page made: the files after the ones of the game.
         let mut effects: Vec<i32> = sd.files_in("effect").iter().filter_map(|file| file.strip_prefix("effect/")?.strip_suffix(".bin")?.parse::<i32>().ok()).filter(|&number| number as usize >= self.effect_count).collect();
         effects.sort_unstable();
-        self.new_effects = effects.into_iter().map(|number| (number, format!("New effect {number}"))).collect();
+        let names = link::new_effect_names(sd);
+        self.new_effects = effects.into_iter().map(|number| (number, names.iter().find(|(known, _)| *known == number as usize).map_or_else(|| format!("New effect {number}"), |(_, name)| name.clone()))).collect();
     }
 
     /// The window of the button "Start from a template": the steps of the open choreography are replaced by the ones of the choice.
@@ -571,9 +609,11 @@ impl Choreography {
                 ui.label(widget::hint(&format!("{} steps, {} frames ({:.1} s)", choreography.steps.len(), length, length as f32 / 30.0)));
                 widget::decimal(ui, &mut self.zoom, 0.5, 2.0..=16.0).on_hover_text("The width of a frame on the timeline.");
                 ui.label(widget::hint("Zoom"));
-                let (response, clicked) = widget::button_response(ui, "Start from a template", None);
-                response.on_hover_text("Replaces the steps by the ones of a template: an attack, a status move... Ctrl+Z brings the old steps back.");
-                ask_template = clicked;
+                if !self.demo {
+                    let (response, clicked) = widget::button_response(ui, "Start from a template", None);
+                    response.on_hover_text("Replaces the steps by the ones of a template: an attack, a status move... Ctrl+Z brings the old steps back.");
+                    ask_template = clicked;
+                }
                 ask_clear = widget::confirm_button(ui, "Clear all", "Click again to clear");
             });
             ui.add_space(4.0);
@@ -903,8 +943,8 @@ impl Choreography {
             let mut value = self.new_kind;
             picker(ui, "choreography_new_kind", &shown, 300.0, &mut value, None, || {
                 let mut families: Vec<(String, Vec<(u16, String)>)> = Vec::new();
-                for kind in schema::KINDS.iter().filter(|k| k.size > 0 || !k.params.is_empty() || k.number > 0) {
-                    let family = kind.name.split(' ').next().unwrap_or("").to_string();
+                for kind in move_choreography::kinds().iter().filter(|k| k.size > 0 || !k.params.is_empty() || k.number > 0) {
+                    let family = family_word(kind.name).to_string();
                     match families.iter_mut().find(|(name, _)| *name == family) {
                         Some((_, list)) => list.push((kind.number, kind.name.to_string())),
                         None => families.push((family, vec![(kind.number, kind.name.to_string())])),
@@ -1077,16 +1117,18 @@ impl Module for Choreography {
     }
 
     fn title(&self) -> &str {
-        "Choreography"
+        if self.demo { "Cutscene" } else { "Choreography" }
     }
 
     fn icon(&self) -> &str {
-        "🎬"
+        if self.demo { "🎞" } else { "🎬" }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, session: &mut Session) {
+        // The types of steps are the ones of the page while it draws.
+        let _mode = demo::Mode::enter(self.demo);
         ui.add_space(8.0);
-        ui.heading("Choreography");
+        ui.heading(self.title().to_string());
         ui.add_space(8.0);
         let Some(dump) = session.dump.as_ref() else {
             widget::missing_card(ui, session.missing().unwrap_or("Choose the dump of the game on the Home page."));
@@ -1098,7 +1140,7 @@ impl Module for Choreography {
             self.open(dump);
         }
         // A page that edits a new move can ask for the file of its choreography.
-        if let Some(file) = link::take_requested_file(ui.ctx()) {
+        if let Some(file) = link::take_requested_file(ui.ctx()).filter(|_| !self.demo) {
             if file != self.file && !self.dirty() {
                 self.file = file;
                 self.load(session.sd.as_ref());
@@ -1221,7 +1263,7 @@ mod test {
         assert!(!page.dirty());
         assert!(session.sd.as_ref().unwrap().read("choreography/index.bin").is_some(), "the list of the files is written");
         // The file of the card is stored as the one of the game: a compressed file freezes the game.
-        let saved = session.sd.as_ref().unwrap().read(&path(page.file)).expect("the file is on the SD card");
+        let saved = session.sd.as_ref().unwrap().read(&page.path(page.file)).expect("the file is on the SD card");
         let game = page.garc.as_ref().unwrap().first_file(page.file).unwrap();
         assert_eq!((&saved[..4], saved == page.baseline), (&game[..4], true));
         page.choreography = None;
@@ -1475,4 +1517,55 @@ fn export_bytes(title: &str, name: &str, filter: (&str, &[&str]), bytes: &[u8]) 
 fn import_bytes(title: &str, filter: (&str, &[&str])) -> Option<Result<Vec<u8>, String>> {
     let path = rfd::FileDialog::new().set_title(title).add_filter(filter.0, filter.1).pick_file()?;
     Some(std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display())).map(|b| if sango_core::lz::is_compressed(&b) { sango_core::lz::decompress(&b).unwrap_or(b) } else { b }))
+}
+
+/// With the dump: every cutscene of the game is read with the steps of the cutscenes, and written again with the same bytes.
+#[cfg(test)]
+mod sequence_test {
+    use super::*;
+
+    #[test]
+    fn the_cutscenes_of_the_game_are_read_and_written_again() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let dump = Dump::open(&root).unwrap();
+        let garc = Garc::open(&dump.archive(demo::ARCHIVE)).unwrap();
+        assert_eq!(garc.file_count(), demo::FILE_NAMES.len());
+        let _mode = demo::Mode::enter(true);
+        let mut unknown = std::collections::BTreeSet::new();
+        for file in 0..garc.file_count() {
+            let bytes = garc.first_file_decompressed(file).unwrap();
+            let sequence = MoveChoreography::parse(&bytes).unwrap_or_else(|e| panic!("{} ({file}): {e}", demo::FILE_NAMES[file]));
+            assert_eq!(sequence.to_bytes(), bytes, "{} is written again with the same bytes", demo::FILE_NAMES[file]);
+            unknown.extend(sequence.steps.iter().filter(|s| move_choreography::kind_of(s.kind).is_some_and(|k| k.name.starts_with("Step "))).map(|s| s.kind));
+        }
+        eprintln!("SEQUENCE unnamed types used: {unknown:?}");
+    }
+
+    /// With the dump: the page of the cutscenes opens a file, and a change is saved in the folder of the title sequences.
+    #[test]
+    fn the_page_of_the_cutscenes_saves_in_its_folder() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let folder = std::env::temp_dir().join(format!("sango_sequence_page_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let sd = SdCard::open_with(&folder.to_string_lossy(), Some(folder.join("work"))).unwrap();
+        let mut session = Session { dump: Some(Dump::open(&root).unwrap()), sd: Some(sd.clone()), focus_page: true, ..Session::default() };
+        let mut page = Choreography::cutscenes();
+        let ctx = egui::Context::default();
+        for _ in 0..3 {
+            let _ = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| page.ui(ui, &mut session));
+            });
+        }
+        assert_eq!(page.file, 7);
+        assert!(page.choreography.as_ref().is_some_and(|s| !s.steps.is_empty()), "the cutscene of the truck is open: {:?}", page.status);
+        assert!(!page.dirty());
+        let _mode = demo::Mode::enter(true);
+        page.choreography.as_mut().unwrap().steps.pop();
+        assert!(page.dirty());
+        page.save(&sd);
+        assert!(sd.read("title/sequence/7.bin").is_some(), "the file is in the folder of the sequences");
+        assert!(sd.read("title/sequence/index.bin").is_some(), "the list of the files is written");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 }

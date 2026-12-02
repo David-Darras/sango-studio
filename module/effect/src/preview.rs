@@ -299,6 +299,8 @@ struct Group {
     inherits_speed: bool,
     /// True when its particles make other particles.
     has_children: bool,
+    /// The most particles that the set can have alive at once.
+    capacity: Option<usize>,
 }
 
 impl Group {
@@ -307,7 +309,7 @@ impl Group {
             .map(|group| {
                 let updaters = effect.group_updaters(group);
                 let has_children = updaters.iter().any(|r| matches!(r.rule, Updater::Child { .. }));
-                Group { parameters: effect.group_parameters(group), initializers: effect.group_initializers(group), updaters, inherits_speed: effect.group_inherits_speed(group), has_children }
+                Group { parameters: effect.group_parameters(group), initializers: effect.group_initializers(group), updaters, inherits_speed: effect.group_inherits_speed(group), has_children, capacity: effect.capacity(group).filter(|&count| count > 0).map(|count| count as usize) }
             })
             .collect()
     }
@@ -531,12 +533,30 @@ struct Run<'a> {
     /// The frame of the picture.
     now: u32,
     out: Vec<Particle>,
+    /// For each set, the frames where its particles die: a set holds at most its capacity of particles at once.
+    pools: Vec<Vec<f32>>,
 }
 
 impl Run<'_> {
+    /// True when the set has room for a particle that is born at a frame and lives `life` frames: the particle takes the room.
+    fn admit(&mut self, group: usize, born: u32, life: f32) -> bool {
+        let Some(capacity) = self.groups[group].capacity else { return true };
+        let pool = &mut self.pools[group];
+        pool.retain(|death| *death > born as f32);
+        if pool.len() >= capacity {
+            return false;
+        }
+        pool.push(born as f32 + life.max(0.0));
+        true
+    }
+
     /// Takes a particle from its birth to the frame of the picture: its streams change at each frame, it makes its child
     /// particles, and it is drawn when it still lives. `id` makes its random numbers.
     fn follow(&mut self, group: usize, mut p: Streams, born: u32, id: u64, chain: usize, rng: &mut Rng) {
+        // A set with no room makes no particle: its child particles do not appear either.
+        if !self.admit(group, born, p.life) {
+            return;
+        }
         let age = self.now - born;
         let has_children = self.groups[group].has_children;
         if age as f32 >= p.life && !has_children {
@@ -820,7 +840,9 @@ pub fn particles_at(effect: &Effect, frame: f32) -> Vec<Particle> {
 /// All the particles at a frame, when the emitters make no new particle from the frame `stop` on.
 pub fn particles_until(effect: &Effect, frame: f32, stop: Option<f32>) -> Vec<Particle> {
     let now = frame.max(0.0).floor() as u32;
-    let mut run = Run { effect, groups: Group::all(effect), now, out: Vec::new() };
+    let groups = Group::all(effect);
+    let pools = vec![Vec::new(); groups.len()];
+    let mut run = Run { effect, groups, now, out: Vec::new(), pools };
     for layer in 0..effect.layer_count() {
         let Some(group) = effect.group_of(layer) else { continue };
         let shape = Shape::of(effect, layer);
@@ -845,6 +867,21 @@ pub fn particles_until(effect: &Effect, frame: f32, stop: Option<f32>) -> Vec<Pa
         }
     }
     run.out
+}
+
+/// The places where the layer `layer` makes `count` particles one after the other, to draw its shape: the places, the kind of the shape,
+/// its size on each axis (the radius, or half of the width) and the part in the middle that stays empty (0 to 1).
+pub fn shape_samples(effect: &Effect, layer: usize, count: u32) -> (Vec<[f32; 3]>, Option<FormKind>, [f32; 3], f32) {
+    let shape = Shape::of(effect, layer);
+    let mut start_rng = Rng::new([layer as u64, 0x5A3, 0, 0]);
+    let start = shape.start_angle(&mut start_rng);
+    let places = (0..count).map(|n| shape.position(&mut Rng::new([layer as u64, 0x5A4, n as u64, 0]), start, n, count)).collect();
+    (places, shape.kind, shape.scale, shape.inner)
+}
+
+/// How a layer makes its particles in time: the frame and the number of particles, up to the frame `last_frame`.
+pub fn emission_births(effect: &Effect, layer: usize, last_frame: u32) -> Vec<(u32, u32)> {
+    births(effect, layer, last_frame)
 }
 
 /// How the particles of each set of an effect look.

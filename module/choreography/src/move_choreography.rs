@@ -5,6 +5,7 @@
 //! after the last step), so a file that is read and written again has the same bytes.
 
 use crate::schema::{self, ParamKind, StepKind, STEP_SIZES};
+use crate::demo;
 
 /// The size of the header of the file.
 pub const FILE_HEADER: usize = 16;
@@ -49,7 +50,17 @@ pub enum Value {
 
 /// The type of step of a number.
 pub fn kind_of(number: u16) -> Option<&'static StepKind> {
-    schema::KINDS.iter().find(|kind| kind.number == number)
+    kinds().iter().find(|kind| kind.number == number)
+}
+
+/// The types of steps of the page that draws: the ones of the choreographies of the moves, or the ones of the sequences of the game.
+pub fn kinds() -> &'static [StepKind] {
+    if demo::active() { demo::kinds() } else { schema::KINDS }
+}
+
+/// The size of the values of a type of step.
+fn size_of(kind: u16) -> Option<usize> {
+    if demo::active() { demo::size_of(kind) } else { STEP_SIZES.get(kind as usize).map(|size| *size as usize) }
 }
 
 fn int_at(bytes: &[u8], at: usize) -> i32 {
@@ -85,7 +96,7 @@ impl MoveChoreography {
                 return Err(format!("A step is cut at the byte {at}."));
             }
             let kind = u16::from_le_bytes([bytes[at + 12], bytes[at + 13]]);
-            let size = *STEP_SIZES.get(kind as usize).ok_or_else(|| format!("The type of step {kind} is not known (byte {at})."))? as usize;
+            let size = size_of(kind).ok_or_else(|| format!("The type of step {kind} is not known (byte {at})."))?;
             let end = at + STEP_HEADER + size;
             if end > bytes.len() {
                 return Err(format!("A step of the type {kind} is cut at the byte {at}."));
@@ -168,7 +179,7 @@ impl MoveChoreography {
 
     /// A new step of a type, with the parameters at 0 (a bool at false, a float at 0).
     pub fn new_step(kind: u16, start: i32, end: i32) -> Option<Step> {
-        let size = *STEP_SIZES.get(kind as usize)? as usize;
+        let size = size_of(kind)?;
         Some(Step { start, end, group: 0, condition: 0, kind, data: vec![0; size] })
     }
 }

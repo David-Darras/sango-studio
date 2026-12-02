@@ -8,7 +8,7 @@ use sango_ui::{widget, Module, Session};
 const SIDE_BAR_WIDTH: f32 = 184.0;
 
 /// The sections of the side bar: the place of their first page in [`App::pages`], and their title.
-const SECTIONS: [(usize, &str); 5] = [(2, "Pokémon"), (9, "Battle"), (14, "World"), (20, "Look and sound"), (24, "Tools")];
+const SECTIONS: [(usize, &str); 5] = [(2, "Pokémon"), (9, "Battle"), (14, "World"), (20, "Look and sound"), (25, "Tools")];
 
 struct App {
     modules: Vec<Box<dyn Module>>,
@@ -94,6 +94,7 @@ impl App {
             Box::new(sango_script::ScriptPage::default()),
             // Look and sound.
             Box::new(sango_title::TitlePage::default()),
+            Box::new(sango_choreography::Choreography::cutscenes()),
             Box::new(sango_layout::LayoutPage::default()),
             Box::new(sango_font::FontPage::default()),
             Box::new(sango_music::MusicPage::default()),
@@ -1190,6 +1191,6 @@ mod side_bar_test {
         let first: Vec<&str> = SECTIONS.iter().map(|(place, _)| pages[*place].title()).collect();
         assert_eq!(first, ["Species", "Formula", "3D Maps", "Title Screen", "Packs"]);
         assert_eq!(pages[0].title(), "Home");
-        assert_eq!(pages.len(), 27);
+        assert_eq!(pages.len(), 28);
     }
 }

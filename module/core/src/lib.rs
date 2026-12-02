@@ -29,6 +29,7 @@ pub mod model;
 pub mod motion;
 pub mod patricia;
 pub mod pica;
+pub mod sequence_commands;
 pub mod modified;
 pub mod moves;
 pub mod natures;

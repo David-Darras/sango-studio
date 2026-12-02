@@ -94,6 +94,25 @@ pub enum FormKind {
 }
 
 impl FormKind {
+    /// The shapes, in the order of the menu.
+    pub const ALL: [FormKind; 6] = [FormKind::Point, FormKind::Rectangle, FormKind::Disc, FormKind::Cube, FormKind::Cylinder, FormKind::Sphere];
+
+    fn word(self) -> u32 {
+        match self {
+            FormKind::Cube => 0x8000_0000,
+            FormKind::Cylinder => 0x4000_0000,
+            FormKind::Disc => 0x2000_0000,
+            FormKind::Point => 0x1000_0000,
+            FormKind::Rectangle => 0x0800_0000,
+            FormKind::Sphere => 0x0400_0000,
+        }
+    }
+
+    /// The bytes that the numbers of the shape use: a shape can only become one that uses as much or less, because the file keeps its size.
+    pub fn extent(self) -> usize {
+        form_fields(self).iter().map(|field| field.at + match field.kind { FieldKind::Number | FieldKind::Angle => 4, FieldKind::Vec2 => 8, FieldKind::Vec3 => 12, FieldKind::Switch => 1 }).max().unwrap_or(8)
+    }
+
     fn from_word(word: u32) -> Option<FormKind> {
         Some(match word {
             0x8000_0000 => FormKind::Cube,
@@ -398,6 +417,8 @@ pub struct Effect {
     /// The materials: their places in the file.
     materials: Vec<usize>,
     pictures: Vec<Picture>,
+    /// For each layer, the bytes that the shape of the layer used when the file was read: the room that it has, whatever its kind is now.
+    form_rooms: Vec<usize>,
 }
 
 fn rel_at(data: &[u8], at: usize) -> Option<usize> {
@@ -424,8 +445,9 @@ impl Effect {
             }
             at += 4;
         }
-        let mut effect = Effect { data: bytes.to_vec(), emitters, sets, materials, pictures: Vec::new() };
+        let mut effect = Effect { data: bytes.to_vec(), emitters, sets, materials, pictures: Vec::new(), form_rooms: Vec::new() };
         effect.pictures = effect.find_pictures();
+        effect.form_rooms = (0..effect.layer_count()).map(|layer| effect.form_kind(layer).map_or(0, |kind| kind.extent().div_ceil(4) * 4)).collect();
         Ok(effect)
     }
 
@@ -553,6 +575,44 @@ impl Effect {
     /// The kind of the shape whose values are at a place.
     pub fn shape_kind(&self, at: usize) -> Option<FormKind> {
         (at + 0x30 <= self.data.len()).then(|| FormKind::from_word(self.u32_at(at))).flatten()
+    }
+
+    /// The bytes that the shape of a layer has in the file, whatever its kind is now: the room of the kind that the file had when it was
+    /// read, so a shape that became smaller can become the first one again while the effect stays open. The file keeps its size.
+    pub fn form_room(&self, layer: usize) -> usize {
+        let used = self.form_kind(layer).map_or(0, |kind| kind.extent().div_ceil(4) * 4);
+        self.form_rooms.get(layer).copied().unwrap_or(used).max(used)
+    }
+
+    /// The shapes that a layer can take: the ones that fit in the room of its shape, because the file keeps its size.
+    pub fn form_choices(&self, layer: usize) -> Vec<FormKind> {
+        let Some(current) = self.form_kind(layer) else { return Vec::new() };
+        let room = self.form_room(layer);
+        FormKind::ALL.into_iter().filter(|kind| *kind == current || kind.extent().div_ceil(4) * 4 <= room).collect()
+    }
+
+    /// Gives a layer another shape. Its numbers start at usual values: a size of 1 on each axis, the whole circle, nothing empty in the
+    /// middle.
+    pub fn set_form_kind(&mut self, layer: usize, kind: FormKind) {
+        if !self.form_choices(layer).contains(&kind) || self.form_kind(layer) == Some(kind) {
+            return;
+        }
+        let Some(at) = self.form_at(layer) else { return };
+        // The numbers of the old shape go: the space of the numbers is the same for all the shapes.
+        let old_end = self.form_kind(layer).map_or(8, FormKind::extent).max(kind.extent());
+        for place in (at + 8..at + old_end.div_ceil(4) * 4).step_by(4) {
+            self.put_u32(place, 0);
+        }
+        self.put_u32(at, kind.word());
+        for field in form_fields(kind) {
+            let value = match (field.name, field.kind) {
+                ("Size", FieldKind::Vec2) => [1.0, 1.0, 0.0],
+                ("Size", _) => [1.0, 1.0, 1.0],
+                ("Arc", _) => [std::f32::consts::TAU, 0.0, 0.0],
+                _ => [0.0; 3],
+            };
+            self.set_form_value(layer, &field, value);
+        }
     }
 
     /// The numbers of the shape: for each field of [`form_fields`], its values (one, two or three numbers; a switch is 0 or 1).
@@ -1266,5 +1326,34 @@ mod test {
         }
         assert!(found[3] == sets && found.iter().all(|&n| n * 10 > sets * 9), "{sets} sets, {found:?}");
         assert!(colours > sets / 3);
+    }
+
+    /// With the dump: the room of a shape is the size of the kind that the file has, so a shape that changes can change back.
+    #[test]
+    fn the_room_of_a_shape_is_the_one_of_its_first_kind() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let dump = sango_core::Dump::open(&root).unwrap();
+        let garc = sango_core::Garc::open(&dump.archive(31)).unwrap();
+        let (mut checked, mut changed) = (0, 0);
+        for file in 1..garc.file_count() {
+            let Some(bytes) = garc.first_file_decompressed(file) else { continue };
+            let Ok(mut effect) = Effect::parse(&bytes) else { continue };
+            for layer in 0..effect.layer_count() {
+                let Some(kind) = effect.form_kind(layer) else { continue };
+                let room = effect.form_room(layer);
+                assert_eq!(room, kind.extent().div_ceil(4) * 4, "the file {file} layer {layer}");
+                checked += 1;
+                // A shape that becomes the smallest other one and then the first one again.
+                if let Some(smaller) = effect.form_choices(layer).into_iter().find(|choice| *choice != kind && *choice != FormKind::Point) {
+                    effect.set_form_kind(layer, smaller);
+                    assert_eq!(effect.form_room(layer), room, "the room stays the same after a change");
+                    assert!(effect.form_choices(layer).contains(&kind), "the file {file} layer {layer} cannot go back to {kind:?}");
+                    effect.set_form_kind(layer, kind);
+                    assert_eq!(effect.form_kind(layer), Some(kind));
+                    changed += 1;
+                }
+            }
+        }
+        assert!(checked > 100 && changed > 50, "{checked} {changed}");
     }
 }

@@ -270,7 +270,7 @@ impl TitlePage {
         } else {
             let screen = self.tab - 2;
             let Some(doc) = &self.doc else { return };
-            let Some(path) = rfd::FileDialog::new().set_title("Export the sequence").set_file_name(format!("title_{}.bin", ["top", "bottom"][screen])).add_filter("Sequence", &["bin"]).save_file() else { return };
+            let Some(path) = rfd::FileDialog::new().set_title("Export the cutscene").set_file_name(format!("title_{}.bin", ["top", "bottom"][screen])).add_filter("Cutscene", &["bin"]).save_file() else { return };
             std::fs::write(&path, doc[screen].to_bytes()).map(|()| path).map_err(|e| e.to_string())
         };
         self.status = Some(match result {
@@ -293,7 +293,7 @@ impl TitlePage {
             });
         } else {
             let screen = self.tab - 2;
-            let Some(path) = rfd::FileDialog::new().set_title("Import a sequence").add_filter("Sequence", &["bin"]).pick_file() else { return };
+            let Some(path) = rfd::FileDialog::new().set_title("Import a cutscene").add_filter("Cutscene", &["bin"]).pick_file() else { return };
             match std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display())).and_then(|bytes| Sequence::parse(&bytes)) {
                 Ok(sequence) => {
                     if let Some(doc) = &mut self.doc {
@@ -395,7 +395,7 @@ impl TitlePage {
                 let card = sd.is_some() && self.store.is_some();
                 let (export, import) = match self.tab {
                     PICTURES => ("Writes the chosen picture in a PNG file.", "Replaces the chosen picture by a PNG file of the same size."),
-                    _ => ("Writes the sequence of this screen in a file.", "Replaces the sequence of this screen by a file."),
+                    _ => ("Writes the cutscene of this screen in a file.", "Replaces the cutscene of this screen by a file."),
                 };
                 clicks = widget::action_bar(
                     ui,

@@ -174,6 +174,29 @@ impl MoveChoreography {
     }
 }
 
+/// The file of the names that the user gave to the new effects: a line for each one, the number, a comma, then the name. The names are
+/// for the pages of the studio only: the game does not read them.
+const EFFECT_NAMES_FILE: &str = "effect_names.csv";
+
+/// The names of the new effects: the number of the file and its name.
+pub fn new_effect_names(sd: &SdCard) -> Vec<(usize, String)> {
+    let Some(bytes) = sd.read(EFFECT_NAMES_FILE) else { return Vec::new() };
+    String::from_utf8_lossy(&bytes).lines().filter_map(|line| line.split_once(',')).filter_map(|(number, name)| Some((number.trim().parse().ok()?, name.trim().to_string()))).collect()
+}
+
+/// Gives a new effect a name. An empty name takes the name away.
+pub fn set_new_effect_name(sd: &SdCard, number: usize, name: &str) -> Result<(), String> {
+    let mut names = new_effect_names(sd);
+    names.retain(|(known, _)| *known != number);
+    let name = name.replace(['\n', '\r', ','], " ").trim().to_string();
+    if !name.is_empty() {
+        names.push((number, name));
+    }
+    names.sort_unstable();
+    let text: String = names.iter().map(|(number, name)| format!("{number},{name}\n")).collect();
+    sd.write(EFFECT_NAMES_FILE, text.as_bytes()).map(|_| ())
+}
+
 /// The key of the memory of the window where the page Choreography is asked to open a file.
 const REQUEST: &str = "choreography_requested_file";
 
