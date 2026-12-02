@@ -24,6 +24,7 @@ pub mod custom_moves;
 pub mod model_export;
 mod model_import;
 mod old_layout;
+mod idle_effect;
 mod model_tab;
 pub use model_tab::{read_game_model, read_pack_model};
 mod mega_tab;

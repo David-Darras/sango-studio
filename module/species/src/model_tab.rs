@@ -4,6 +4,7 @@
 //! a point of view that the user turns with the mouse and zooms with the wheel, and lists the pictures that paint it.
 //! The drawing is made on the processor (see `sango_core::render`): the window shows its result as one picture.
 
+use crate::idle_effect::{self, Entry as IdleEntry, List as IdleList, Played};
 use sango_core::animation::Look;
 use sango_core::model::{first_bone_name, parse_model, parse_textures, Model, Texture};
 use sango_core::motion::{Motion, MotionPack};
@@ -16,6 +17,7 @@ use sango_ui::{egui, widget};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// Where the files of the models come from: the archive 8 of the game, or the folder `species/model` of the SD card (the
 /// models of the packs, and the species of the game that a pack gave more models).
@@ -258,6 +260,14 @@ pub struct ModelTab {
     imported: Option<(usize, usize, bool)>,
     /// Asks the user for the file to import: the file window of the system (the tests give a file without it).
     pick_model_file: fn() -> Option<PathBuf>,
+    /// The idle effects of the species (the file of the SD card), the effect that plays with the model, and the time of that effect.
+    idle_list: Option<IdleList>,
+    idle_played: Option<Rc<Played>>,
+    idle_time: f32,
+    idle_tick: Option<std::time::Instant>,
+    idle_status: Option<(bool, String)>,
+    /// The species that the tab shows.
+    shown_species: usize,
 }
 
 /// Reads a model with its motions, and the motion that the tab starts with (the first motion of the battle file, else of the Pokémon-Amie
@@ -293,7 +303,7 @@ fn pick_model_file() -> Option<PathBuf> {
 
 impl Default for ModelTab {
     fn default() -> Self {
-        ModelTab { archive: None, sd_folder: None, sd_models: None, form: 0, shiny: false, camera: Camera::default(), loaded: None, error: None, picture: None, dirty: true, thumbnails: HashMap::new(), retired: Default::default(), status: None, playing: None, running: false, frame: 0.0, clock: 0.0, last_tick: None, focus: None, slow: false, female: false, shows_own_model: true, top_form: 0, variants: Vec::new(), variants_of: None, job: None, sd_root: None, dump_root: None, import_scale: 1.0, import_for: None, imported: None, pick_model_file }
+        ModelTab { archive: None, sd_folder: None, sd_models: None, form: 0, shiny: false, camera: Camera::default(), loaded: None, error: None, picture: None, dirty: true, thumbnails: HashMap::new(), retired: Default::default(), status: None, playing: None, running: false, frame: 0.0, clock: 0.0, last_tick: None, focus: None, slow: false, female: false, shows_own_model: true, top_form: 0, variants: Vec::new(), variants_of: None, job: None, sd_root: None, dump_root: None, import_scale: 1.0, import_for: None, imported: None, pick_model_file, idle_list: None, idle_played: None, idle_time: 0.0, idle_tick: None, idle_status: None, shown_species: 0 }
     }
 }
 
@@ -409,6 +419,30 @@ fn named(path: &Path) -> Option<(usize, u8)> {
     }
     let (species, slot) = path.file_stem()?.to_str()?.strip_prefix("pm")?.split_once('_')?;
     Some((species.parse().ok()?, slot.parse().ok()?))
+}
+
+/// A number of an idle effect that the card changes as a whole number.
+trait IdleNumber {
+    fn get(&self) -> i32;
+    fn set(&mut self, value: i32);
+}
+
+impl IdleNumber for u16 {
+    fn get(&self) -> i32 {
+        i32::from(*self)
+    }
+    fn set(&mut self, value: i32) {
+        *self = value.clamp(0, i32::from(u16::MAX)) as u16;
+    }
+}
+
+impl IdleNumber for i16 {
+    fn get(&self) -> i32 {
+        i32::from(*self)
+    }
+    fn set(&mut self, value: i32) {
+        *self = value.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+    }
 }
 
 impl ModelTab {
@@ -675,6 +709,8 @@ impl ModelTab {
             self.variants = self.models_of(species);
             self.variants_of = Some(species);
         }
+        self.shown_species = species;
+        self.read_idle_list();
         let available = self.variants.clone();
         if available.is_empty() {
             ui.label(widget::hint("This species has no model in the archive and in the packs."));
@@ -738,10 +774,11 @@ impl ModelTab {
             ui.ctx().request_repaint();
         }
         self.last_tick = Some(now);
+        let idle = self.advance_idle(ui, now);
         if self.dirty || self.picture.is_none() {
             if let Some(loaded) = &self.loaded {
                 let moved = self.playing.as_ref().and_then(|playing| loaded.at(playing, self.frame, self.clock));
-                let pixels = match moved {
+                let (pixels, frame, height) = match moved {
                     Some(moved) => {
                         let start = std::time::Instant::now();
                         let frame = self.focus.unwrap_or_else(|| frame_of(std::slice::from_ref(&moved)));
@@ -749,9 +786,18 @@ impl ModelTab {
                         // A picture that takes more than 90 ms (the gas of Gastly and Koffing) is drawn without smoothing.
                         let took = start.elapsed();
                         self.slow = self.slow || took.as_millis() > 90;
-                        pixels
+                        (pixels, frame, idle_effect::model_height(&moved))
                     }
-                    _ => render(&loaded.model, &loaded.by_name, &self.camera, VIEW_SIZE, VIEW_SIZE),
+                    _ => (render(&loaded.model, &loaded.by_name, &self.camera, VIEW_SIZE, VIEW_SIZE), frame_of(std::slice::from_ref(&loaded.model)), idle_effect::model_height(&loaded.model)),
+                };
+                // The idle effect plays with the model.
+                let pixels = match (&self.idle_played, idle) {
+                    (Some(played), Some(entry)) => {
+                        let at = idle_effect::frame_at(self.idle_time, entry.frames, played.length);
+                        let surface = color::SURFACE;
+                        idle_effect::over_model(&pixels, VIEW_SIZE, &self.camera, frame, height, played, &entry, at, [surface.r(), surface.g(), surface.b()])
+                    }
+                    _ => pixels,
                 };
                 let image = egui::ColorImage::from_rgba_unmultiplied([VIEW_SIZE, VIEW_SIZE], &pixels);
                 if let Some(old) = self.picture.take() {
@@ -793,10 +839,159 @@ impl ModelTab {
             self.actions_row(ui, species);
         });
         ui.add_space(8.0);
+        self.idle_card(ui, species);
+        ui.add_space(8.0);
         self.motions(ui);
         ui.add_space(8.0);
         self.pictures(ui);
     }
+
+    /// Reads the list of the idle effects from the SD card, one time.
+    fn read_idle_list(&mut self) {
+        if self.idle_list.is_some() {
+            return;
+        }
+        let Some(root) = self.sd_root.clone() else { return };
+        let text = sango_core::SdCard::open(&root).ok().and_then(|sd| sd.read(idle_effect::PATH)).map(|bytes| String::from_utf8_lossy(&bytes).to_string());
+        self.idle_list = Some(text.map_or_else(IdleList::default, |text| IdleList::parse(&text)));
+    }
+
+    /// The idle effect of the species and the form that the tab shows.
+    fn idle_entry(&self) -> Option<IdleEntry> {
+        self.idle_list.as_ref()?.find(self.shown_species, self.top_form)
+    }
+
+    /// Loads the effect that plays, and moves its time on. Gives the entry that plays, if any.
+    fn advance_idle(&mut self, ui: &egui::Ui, now: std::time::Instant) -> Option<IdleEntry> {
+        let Some(entry) = self.idle_entry() else {
+            self.idle_played = None;
+            self.idle_tick = None;
+            return None;
+        };
+        if self.idle_played.as_ref().map(|played| played.number) != Some(entry.effect) {
+            self.idle_played = idle_effect::load_effect(self.dump_root.as_deref(), self.sd_root.as_deref(), entry.effect);
+        }
+        let seconds = self.idle_tick.map_or(0.0, |t| now.duration_since(t).as_secs_f32().min(0.25));
+        self.idle_tick = Some(now);
+        if self.idle_played.is_some() {
+            self.idle_time += seconds * 30.0;
+            self.dirty = true;
+            ui.ctx().request_repaint();
+        }
+        Some(entry)
+    }
+
+    /// Writes the list of the idle effects on the SD card.
+    fn save_idle_list(&mut self) {
+        let (Some(root), Some(list)) = (self.sd_root.clone(), self.idle_list.as_ref()) else { return };
+        let result = sango_core::SdCard::open(&root).and_then(|sd| sd.write(idle_effect::PATH, list.text().as_bytes()));
+        self.idle_status = Some(match result {
+            Ok(_) => (true, "Saved. The game reads the list when a battle starts.".to_string()),
+            Err(message) => (false, message),
+        });
+    }
+
+    /// The card of the idle effect: the effect that stays on the Pokémon while it waits in a battle.
+    fn idle_card(&mut self, ui: &mut egui::Ui, species: usize) {
+        let Ok(species_number) = u16::try_from(species) else { return };
+        let form = i16::try_from(self.top_form).unwrap_or(0);
+        let current = self.idle_list.as_ref().and_then(|list| list.find(species, self.top_form));
+        let labels: Vec<String> = sango_choreography::EFFECT_NAMES.iter().map(|(number, name)| format!("{number} {name}")).collect();
+        let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let had = current.is_some();
+        let mut entry = current.unwrap_or(IdleEntry::new(species_number, form, 0, 0));
+        let old = entry;
+        let mut all_forms = entry.form == -1;
+        let mut remove = false;
+        let length = self.idle_played.as_ref().map(|played| played.length);
+        widget::card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(widget::title("Idle effect"));
+                widget::help(ui, "An effect that stays on this Pokémon while it waits in a battle: when you choose a move, look in the bag or choose another Pokémon. It is hidden while a move plays. The plugin needs the setting Idle effects.");
+            });
+            if !had {
+                if widget::button(ui, "Add an effect") {
+                    // Thunderbolt is a first choice that the user changes.
+                    entry.effect = 723;
+                    entry.frames = 120;
+                    entry.size = 200;
+                }
+            } else {
+                ui.horizontal(|ui| {
+                    ui.label("Effect");
+                    let mut place = sango_choreography::EFFECT_NAMES.iter().position(|(number, _)| *number == i32::from(entry.effect)).map_or(0, |at| at + 1);
+                    let before = place;
+                    sango_species_base::searchable_picker(ui, "idle_effect_pick", &mut place, &label_refs, 250.0);
+                    if place != before {
+                        if let Some((number, _)) = place.checked_sub(1).and_then(|at| sango_choreography::EFFECT_NAMES.get(at)) {
+                            entry.effect = u16::try_from(*number).unwrap_or(0);
+                            if let Some(length) = length {
+                                entry.frames = length.round() as u16;
+                            }
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Number");
+                    let mut number = i32::from(entry.effect);
+                    if widget::value_bar_sized(ui, &mut number, 0, 4095, 120.0) {
+                        entry.effect = number as u16;
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Starts again after");
+                    let mut frames = i32::from(entry.frames);
+                    if widget::value_bar_sized(ui, &mut frames, 0, 3600, 120.0) {
+                        entry.frames = frames as u16;
+                    }
+                    ui.label(widget::hint("frames (0: 90 frames)"));
+                });
+                for (name, hint, value, low, high) in [
+                    ("Size", "percent", &mut entry.size as &mut dyn IdleNumber, 5, 1500),
+                    ("Left or right", "percent of the height", &mut entry.x, -300, 300),
+                    ("Up or down", "percent of the height", &mut entry.y, -300, 300),
+                    ("Front or back", "percent of the height", &mut entry.z, -300, 300),
+                ] {
+                    ui.horizontal(|ui| {
+                        ui.label(name);
+                        let mut number = value.get();
+                        if widget::value_bar_sized(ui, &mut number, low, high, 120.0) {
+                            value.set(number);
+                        }
+                        ui.label(widget::hint(hint));
+                    });
+                }
+                widget::checkbox(ui, &mut all_forms, "All the forms").on_hover_text("The effect is for all the forms of the species.");
+                if let Some(length) = length {
+                    ui.label(widget::hint(&format!("The effect lasts {} frames.", length.round() as i32)));
+                }
+                if widget::button(ui, "Remove the effect") {
+                    remove = true;
+                }
+            }
+        });
+        entry.form = if all_forms { -1 } else { form };
+        let Some(list) = self.idle_list.as_mut() else { return };
+        if remove {
+            list.remove(old.species, old.form);
+            self.idle_played = None;
+            self.dirty = true;
+            self.save_idle_list();
+        } else if entry != old {
+            list.remove(old.species, old.form);
+            if list.set(entry) {
+                self.idle_time = 0.0;
+                self.dirty = true;
+                self.save_idle_list();
+            } else {
+                self.idle_status = Some((false, format!("The list holds {} effects at most.", idle_effect::MAX_ENTRIES)));
+            }
+        }
+        if let Some((good, message)) = &self.idle_status {
+            ui.label(egui::RichText::new(message).color(if *good { color::GREEN } else { color::ROSE }));
+        }
+    }
+
 
     /// What an import replaces: a model of a species of the game (its species and slot), or the model of a species or a form of a
     /// pack. The second value is the name of the model in the files, which must differ from the names of the models of the game.
