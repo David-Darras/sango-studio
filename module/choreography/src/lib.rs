@@ -50,7 +50,7 @@ const ARCHIVE: usize = 34;
 /// The folder of the SD card.
 const FOLDER: &str = "choreography";
 /// The width of the names of the steps, at the left of the timeline.
-const LABEL_WIDTH: f32 = 250.0;
+const LABEL_WIDTH: f32 = 110.0;
 /// The height of a row of the timeline.
 const ROW: f32 = 22.0;
 /// From this width of the page, the preview goes at the left of the steps.
@@ -99,6 +99,92 @@ impl Default for Choreography {
 
 fn path(file: usize) -> String {
     format!("{FOLDER}/{file}.bin")
+}
+
+/// The tracks of the timeline, from the top: what a step acts on.
+const TRACKS: [&str; 7] = ["Pokémon", "Camera", "Effects", "Models", "Sounds", "Screen", "Other"];
+
+/// The track of a step, from the name of its type.
+fn track_of(name: &str) -> &'static str {
+    match name.split(' ').next().unwrap_or("") {
+        "Pokemon" => TRACKS[0],
+        "Camera" => TRACKS[1],
+        "Effect" => TRACKS[2],
+        "Model" | "Debris" => TRACKS[3],
+        "Sound" | "Sound3d" => TRACKS[4],
+        "Overlay" | "Screen" | "Backdrop" => TRACKS[5],
+        _ => TRACKS[6],
+    }
+}
+
+/// A row of the timeline: a track and the steps on this row, none over another.
+struct Lane {
+    track: &'static str,
+    /// True for the first row of a track: it shows the name of the track.
+    first: bool,
+    steps: Vec<usize>,
+}
+
+/// The rows of the timeline for the steps of a choreography: each track has as many rows as it needs so that no bar covers another.
+fn lanes_of(steps: &[move_choreography::Step]) -> Vec<Lane> {
+    let mut lanes = Vec::new();
+    for track in TRACKS {
+        // For each row of the track: the last frame that its bars reach, and the steps.
+        let mut rows: Vec<(i32, Vec<usize>)> = Vec::new();
+        for (place, step) in steps.iter().enumerate() {
+            let name = move_choreography::kind_of(step.kind).map_or("", |kind| kind.name);
+            if track_of(name) != track {
+                continue;
+            }
+            let end = step.end.max(step.start);
+            match rows.iter_mut().find(|(last, _)| *last < step.start) {
+                Some((last, list)) => {
+                    *last = end;
+                    list.push(place);
+                }
+                None => rows.push((end, vec![place])),
+            }
+        }
+        for (at, (_, list)) in rows.into_iter().enumerate() {
+            lanes.push(Lane { track, first: at == 0, steps: list });
+        }
+    }
+    lanes
+}
+
+/// What a mouse drag on a bar does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Grip {
+    /// The whole step moves.
+    Move,
+    /// The first frame moves.
+    Start,
+    /// The last frame moves.
+    End,
+}
+
+/// A drag that is on: the step, what the mouse holds, the frames of the step when the drag started, and where the mouse was.
+#[derive(Clone, Copy, Debug)]
+struct Grab {
+    place: usize,
+    grip: Grip,
+    start: i32,
+    end: i32,
+    x: f32,
+}
+
+/// The frames of a step after a drag of `delta` frames: a step that moves keeps its length, a first frame stops at the last one,
+/// and a last frame stops at the first one.
+fn dragged(grip: Grip, start: i32, end: i32, delta: i32) -> (i32, i32) {
+    let last = end.max(start);
+    match grip {
+        Grip::Move => {
+            let delta = delta.max(-start);
+            (start + delta, end + delta)
+        }
+        Grip::Start => ((start + delta).clamp(0, last), end),
+        Grip::End => (start, (end + delta).max(start)),
+    }
 }
 
 /// The colour of a step on the timeline, by the family of its type (the first word of the name).
@@ -325,11 +411,15 @@ impl Choreography {
     /// The timeline: a row for each step, with a bar from its first to its last frame. With the keys, Up and Down choose
     /// a step, and Left and Right move the frame of the viewer.
     fn timeline(&mut self, ui: &mut egui::Ui) {
+        self.move_step_with_keys(ui);
         let Some(choreography) = self.choreography.as_ref() else { return };
         let length = choreography.length().max(choreography.last_frame()).max(30);
         let width = length as f32 * self.zoom + 40.0;
         let frame = self.viewer.as_ref().map(|viewer| viewer.frame());
         let mut go_to = None;
+        // What the bars ask: a new first and last frame for a step, and the step that the mouse let go.
+        let mut edit: Option<(usize, i32, i32)> = None;
+        let mut released: Option<usize> = None;
         widget::card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(widget::title("Timeline"));
@@ -340,11 +430,15 @@ impl Choreography {
             ui.add_space(4.0);
             let steps = choreography.steps.clone();
             // Half of the room at most: the settings of the chosen step stay in sight under the timeline.
-            let height = (steps.len() as f32 * ROW + 24.0).min((ui.ctx().screen_rect().height() * 0.42).clamp(180.0, 420.0));
+            let lanes = lanes_of(&steps);
+            // A timeline has room for its rows, and never less than the room of a video editor: the keys reach it from the top bar.
+            let height = (lanes.len() as f32 * ROW + 24.0).max(360.0).min((ui.ctx().screen_rect().height() * 0.42).clamp(180.0, 420.0));
             let keys = egui::Id::new("choreography_timeline_keys");
             let mut moved = false;
+            let grab_key = egui::Id::new("choreography_grab");
             let area = egui::ScrollArea::both().id_salt("choreography_timeline").max_height(height + 8.0).auto_shrink([false, true]).show(ui, |ui| {
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(LABEL_WIDTH + width, steps.len() as f32 * ROW + 20.0), egui::Sense::hover());
+                // The area has the whole room of the timeline, with empty tracks under the last row, like a video editor.
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(LABEL_WIDTH + width, (lanes.len() as f32 * ROW + 20.0).max(height - 8.0)), egui::Sense::hover());
                 // The frames at the top: a click or a drag shows one.
                 let ruler = egui::Rect::from_min_size(rect.min + egui::vec2(LABEL_WIDTH, 0.0), egui::vec2(width, 18.0));
                 let scrub = ui.interact(ruler, ui.id().with("choreography_ruler"), egui::Sense::click_and_drag());
@@ -352,7 +446,7 @@ impl Choreography {
                     go_to = Some((((at.x - ruler.left()) / self.zoom).round() as i32).clamp(0, length));
                     widget::set_active_id(ui, keys);
                 }
-                if focus::focus(ui, keys, ui.clip_rect(), false, true, None) {
+                if focus::focus(ui, keys, rect.intersect(ui.clip_rect()), false, true, None) {
                     ui.ctx().data_mut(|d| d.insert_temp(keys.with("handles_left"), true));
                     if let Some(place) = focus::stepped(self.selected.unwrap_or(0), focus::steps(ui, false), steps.len()) {
                         self.selected = Some(place);
@@ -375,27 +469,71 @@ impl Choreography {
                         painter.text(egui::pos2(x + 2.0, rect.top()), egui::Align2::LEFT_TOP, frame.to_string(), egui::FontId::proportional(11.0), color::MUTED);
                     }
                 }
-                for (place, step) in steps.iter().enumerate() {
-                    let top = rect.top() + 20.0 + place as f32 * ROW;
+                for (row_at, lane) in lanes.iter().enumerate() {
+                    let top = rect.top() + 20.0 + row_at as f32 * ROW;
                     let row = egui::Rect::from_min_size(egui::pos2(rect.left(), top), egui::vec2(LABEL_WIDTH + width, ROW));
-                    let response = ui.interact(row, ui.id().with(("choreography_step", place)), egui::Sense::click());
-                    let chosen = self.selected == Some(place);
-                    if chosen {
-                        painter.rect_filled(row, 3.0, color::ACCENT_SOFT);
-                    } else if response.hovered() {
-                        painter.rect_filled(row, 3.0, color::SURFACE);
+                    if lane.first {
+                        painter.line_segment([egui::pos2(rect.left(), top), egui::pos2(row.right(), top)], egui::Stroke::new(1.0_f32, color::BORDER));
+                        painter.text(egui::pos2(rect.left() + 4.0, top + ROW / 2.0), egui::Align2::LEFT_CENTER, lane.track, egui::FontId::proportional(12.5), color::TEXT);
                     }
-                    let name = move_choreography::kind_of(step.kind).map_or(format!("Step {}", step.kind), |k| k.name.to_string());
-                    let label = if step.group != 0 { format!("{name}  (object {})", step.group) } else { name.clone() };
-                    painter.text(egui::pos2(rect.left() + 4.0, top + ROW / 2.0), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(12.5), if chosen { color::ACCENT } else { color::TEXT });
-                    let (x0, x1) = (origin.x + step.start as f32 * self.zoom, origin.x + step.end.max(step.start) as f32 * self.zoom);
-                    let bar = egui::Rect::from_min_max(egui::pos2(x0, top + 4.0), egui::pos2(x1.max(x0 + 4.0), top + ROW - 4.0));
-                    painter.rect_filled(bar, 3.0, family_color(&name).gamma_multiply(if step.condition != 0 { 0.55 } else { 1.0 }));
-                    if response.clicked() {
-                        self.selected = Some(place);
-                        widget::set_active_id(ui, keys);
+                    for &place in &lane.steps {
+                        let step = &steps[place];
+                        let name = move_choreography::kind_of(step.kind).map_or(format!("Step {}", step.kind), |k| k.name.to_string());
+                        let chosen = self.selected == Some(place);
+                        let (x0, x1) = (origin.x + step.start as f32 * self.zoom, origin.x + step.end.max(step.start) as f32 * self.zoom);
+                        let bar = egui::Rect::from_min_max(egui::pos2(x0, top + 3.0), egui::pos2(x1.max(x0 + 4.0), top + ROW - 3.0));
+                        // A bar that is very short is still easy to catch.
+                        let hit = bar.expand2(egui::vec2(((10.0 - bar.width()) / 2.0).max(0.0), 0.0));
+                        let response = ui.interact(hit, ui.id().with(("choreography_bar", place)), egui::Sense::click_and_drag());
+                        let edge = (hit.width() / 3.0).min(7.0);
+                        let grip_at = |at: egui::Pos2| if hit.width() < 14.0 || (at.x > hit.left() + edge && at.x < hit.right() - edge) { Grip::Move } else if at.x <= hit.left() + edge { Grip::Start } else { Grip::End };
+                        if let Some(at) = response.hover_pos() {
+                            ui.ctx().set_cursor_icon(match grip_at(at) {
+                                Grip::Move => egui::CursorIcon::Grab,
+                                _ => egui::CursorIcon::ResizeHorizontal,
+                            });
+                        }
+                        if response.drag_started() {
+                            if let Some(at) = response.interact_pointer_pos() {
+                                ui.data_mut(|d| d.insert_temp(grab_key, Grab { place, grip: grip_at(at), start: step.start, end: step.end, x: at.x }));
+                                self.selected = Some(place);
+                                widget::set_active_id(ui, keys);
+                            }
+                        }
+                        let grab = ui.data(|d| d.get_temp::<Grab>(grab_key)).filter(|grab| grab.place == place);
+                        if let (Some(grab), true, Some(at)) = (grab, response.dragged(), response.interact_pointer_pos()) {
+                            let delta = ((at.x - grab.x) / self.zoom).round() as i32;
+                            let (start, end) = dragged(grab.grip, grab.start, grab.end, delta);
+                            if (start, end) != (step.start, step.end) {
+                                edit = Some((place, start, end));
+                            }
+                        }
+                        if response.drag_stopped() {
+                            released = Some(place);
+                            ui.data_mut(|d| d.remove::<Grab>(grab_key));
+                        }
+                        if response.clicked() {
+                            self.selected = Some(place);
+                            widget::set_active_id(ui, keys);
+                        }
+                        let colour = family_color(&name).gamma_multiply(if step.condition != 0 { 0.55 } else { 1.0 });
+                        painter.rect_filled(bar, 3.0, colour);
+                        if chosen {
+                            painter.rect_stroke(bar.expand(1.0), 3.0, egui::Stroke::new(2.0_f32, color::TEXT));
+                        }
+                        // The ends of the bar show where to hold it to stretch it.
+                        if bar.width() >= 16.0 && (chosen || response.hovered()) {
+                            for x in [bar.left() + 2.5, bar.right() - 2.5] {
+                                painter.line_segment([egui::pos2(x, bar.top() + 4.0), egui::pos2(x, bar.bottom() - 4.0)], egui::Stroke::new(2.0_f32, egui::Color32::from_white_alpha(170)));
+                            }
+                        }
+                        // The name of the step, without the word of its track.
+                        let short = name.split_once(' ').map_or(name.as_str(), |(_, rest)| rest);
+                        painter.with_clip_rect(bar).text(egui::pos2(bar.left() + 8.0, bar.center().y), egui::Align2::LEFT_CENTER, short, egui::FontId::proportional(11.5), egui::Color32::WHITE);
+                        let label = if step.group != 0 { format!("{name}  (object {})\nFrames {} to {}", step.group, step.start, step.end) } else { format!("{name}\nFrames {} to {}", step.start, step.end) };
+                        let response = response.on_hover_text(label);
+                        widget::scroll_to_chosen(ui, &response, moved && self.selected == Some(place));
                     }
-                    widget::scroll_to_chosen(ui, &response, moved && self.selected == Some(place));
                 }
                 // The frame that the viewer shows.
                 if let Some(frame) = frame {
@@ -406,8 +544,44 @@ impl Choreography {
             let _ = area;
             self.shown_step = self.selected;
         });
+        if let Some(choreography) = self.choreography.as_mut() {
+            if let Some((place, start, end)) = edit.filter(|(place, ..)| *place < choreography.steps.len()) {
+                choreography.steps[place].start = start;
+                choreography.steps[place].end = end;
+            }
+            // The steps stay in the order of their first frames when the mouse lets go: the game reads them in that order.
+            if let Some(place) = released.filter(|place| *place < choreography.steps.len()) {
+                choreography.fit_header();
+                self.selected = Some(choreography.put_in_order(place));
+            }
+        }
         if let (Some(frame), Some(viewer)) = (go_to, self.viewer.as_mut()) {
             viewer.go_to(frame);
+        }
+    }
+
+    /// The keys that move the chosen step on the timeline: Alt and the arrows left and right move it by one frame, with Shift they move
+    /// its last frame.
+    fn move_step_with_keys(&mut self, ui: &egui::Ui) {
+        let (Some(choreography), Some(place)) = (self.choreography.as_mut(), self.selected) else { return };
+        if place >= choreography.steps.len() || !widget::page_has_focus(ui) {
+            return;
+        }
+        let mut change = None;
+        ui.input_mut(|input| {
+            for (modifiers, grip) in [(egui::Modifiers::ALT | egui::Modifiers::SHIFT, Grip::End), (egui::Modifiers::ALT, Grip::Move)] {
+                for (key, delta) in [(egui::Key::ArrowLeft, -1), (egui::Key::ArrowRight, 1)] {
+                    if change.is_none() && input.consume_key(modifiers, key) {
+                        change = Some((grip, delta));
+                    }
+                }
+            }
+        });
+        if let Some((grip, delta)) = change {
+            let step = &mut choreography.steps[place];
+            (step.start, step.end) = dragged(grip, step.start, step.end, delta);
+            choreography.fit_header();
+            self.selected = Some(choreography.put_in_order(place));
         }
     }
 
@@ -1042,6 +1216,50 @@ mod order_test {
             }
         }
         assert!(added && later && earlier, "added {added}, later {later}, earlier {earlier}");
+    }
+
+    fn step(kind_name: &str, start: i32, end: i32) -> move_choreography::Step {
+        let kind = schema::KINDS.iter().find(|kind| kind.name == kind_name).expect("a type of step of this name");
+        move_choreography::MoveChoreography::new_step(kind.number, start, end).unwrap()
+    }
+
+    /// The bars that touch or cover each other go to other rows of the same track, and each track has its own rows.
+    #[test]
+    fn the_tracks_have_a_row_for_each_bar_that_covers_another() {
+        let steps = vec![step("Effect Spawn", 0, 10), step("Camera Jump", 0, 20), step("Effect Spawn", 5, 30), step("Effect Spawn", 11, 15)];
+        let lanes = lanes_of(&steps);
+        let rows: Vec<(&str, bool, Vec<usize>)> = lanes.iter().map(|lane| (lane.track, lane.first, lane.steps.clone())).collect();
+        assert_eq!(rows, vec![("Camera", true, vec![1]), ("Effects", true, vec![0, 3]), ("Effects", false, vec![2])]);
+    }
+
+    /// The mouse holds the middle of a bar to move it, an end to stretch it. Nothing goes before the first frame or crosses the other end.
+    #[test]
+    fn a_drag_moves_or_stretches_a_step() {
+        assert_eq!(dragged(Grip::Move, 10, 20, 5), (15, 25));
+        assert_eq!(dragged(Grip::Move, 10, 20, -50), (0, 10));
+        assert_eq!(dragged(Grip::Start, 10, 20, -50), (0, 20));
+        assert_eq!(dragged(Grip::Start, 10, 20, 50), (20, 20));
+        assert_eq!(dragged(Grip::End, 10, 20, -50), (10, 10));
+        assert_eq!(dragged(Grip::End, 10, 20, 7), (10, 27));
+    }
+
+    /// With the dump: Alt and the arrows move the chosen step by one frame, Alt and Shift stretch it, and the steps stay in order.
+    #[test]
+    fn the_keys_move_and_stretch_the_chosen_step() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let mut page = Page::new(&root);
+        let chosen = page.page.selected.unwrap();
+        let before = page.steps()[chosen].clone();
+        page.ctx.data_mut(|d| d.insert_temp(egui::Id::new("choreography_timeline_keys"), true));
+        page.draw(Some((egui::Key::ArrowRight, egui::Modifiers::ALT)));
+        page.draw(None);
+        let now = page.page.selected.map(|place| page.steps()[place].clone()).unwrap();
+        assert_eq!((now.start, now.end, now.kind), (before.start + 1, before.end + 1, before.kind));
+        page.draw(Some((egui::Key::ArrowRight, egui::Modifiers::ALT | egui::Modifiers::SHIFT)));
+        page.draw(None);
+        let now = page.page.selected.map(|place| page.steps()[place].clone()).unwrap();
+        assert_eq!((now.start, now.end), (before.start + 1, before.end + 2));
+        assert!(page.steps().windows(2).all(|pair| pair[0].start <= pair[1].start));
     }
 }
 
