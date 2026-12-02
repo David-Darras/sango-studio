@@ -8,10 +8,14 @@
 
 use sango_core::camera_file::{CameraFile, Track, ANGLE_TRACK, TRACK_NAMES, TWIST_TRACK};
 use sango_core::{Garc, SdCard};
-use sango_stage::CameraClip;
+use sango_stage::{CameraClip, CameraPreview};
 use sango_ui::theme::color;
-use sango_ui::{egui, widget, Module, Session};
+use sango_ui::{egui, widget, Session};
 use std::path::PathBuf;
+
+mod page;
+mod rest;
+pub use page::CameraPage;
 
 /// The archive of the camera animations.
 const ARCHIVE: usize = 3;
@@ -24,8 +28,8 @@ const PLOT_MIN: f32 = 150.0;
 /// The groups of the numbers that an animation moves: the name and the places in `TRACK_NAMES`.
 const GROUPS: [(&str, std::ops::Range<usize>); 5] = [("Position", 0..3), ("Target", 3..6), ("Up", 6..9), ("Twist", 9..10), ("Angle", 10..11)];
 
-/// The Camera page.
-pub struct CameraPage {
+/// The cameras that move: the camera animations of the battles.
+pub(crate) struct Dynamic {
     opened_for: Option<(PathBuf, PathBuf)>,
     archive: Option<Garc>,
     /// The files that are cameras, with the text that the list shows.
@@ -40,12 +44,13 @@ pub struct CameraPage {
     history: sango_ui::history::History<Option<CameraFile>>,
     frame: i32,
     tab: usize,
+    preview: CameraPreview,
     status: Option<(bool, String)>,
 }
 
-impl Default for CameraPage {
+impl Default for Dynamic {
     fn default() -> Self {
-        CameraPage { opened_for: None, archive: None, entries: Vec::new(), chosen: 0, loaded: None, game: Vec::new(), file: None, saved: None, from_card: false, history: Default::default(), frame: 0, tab: 0, status: None }
+        Dynamic { opened_for: None, archive: None, entries: Vec::new(), chosen: 0, loaded: None, game: Vec::new(), file: None, saved: None, from_card: false, history: Default::default(), frame: 0, tab: 0, preview: CameraPreview::default(), status: None }
     }
 }
 
@@ -56,7 +61,7 @@ fn describe(id: usize, bytes: &[u8]) -> Option<String> {
     Some(format!("{id}  ·  {} frames  ·  starts at {:.0}, {:.0}, {:.0}", clip.frames.round() as i32, start[0], start[1], start[2]))
 }
 
-impl CameraPage {
+impl Dynamic {
     fn open(&mut self, session: &Session) {
         let (Some(dump), Some(sd)) = (session.dump.as_ref(), session.sd.as_ref()) else { return };
         self.opened_for = Some((dump.root().to_path_buf(), sd.root().to_path_buf()));
@@ -171,7 +176,8 @@ impl CameraPage {
         widget::card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(widget::title("Path"));
-                widget::help(ui, "Green: where the camera is. Red: what it looks at. The dot is the frame below, the cross is the middle of the battle. Left: from above (x across, z down). Right: from the side (z across, y up).");
+                legend(ui);
+                widget::help(ui, "The lines are the path of the whole animation. The dots are the frame below, the cross is the middle of the battle. Left: from above (x across, z down). Right: from the side (z across, y up).");
             });
             let size = ((ui.available_width() - 24.0) / 2.0).clamp(PLOT_MIN, PLOT);
             ui.horizontal(|ui| {
@@ -186,6 +192,16 @@ impl CameraPage {
                     now.position[0], now.position[1], now.position[2], now.target[0], now.target[1], now.target[2], now.angle
                 )));
             });
+        });
+    }
+
+    /// The two Pokémon seen from the camera at the frame of the page.
+    fn preview_card(&mut self, ui: &mut egui::Ui, session: &Session) {
+        let Some(clip) = self.file.as_ref().and_then(|file| CameraClip::parse(file.bytes())) else { return };
+        let shot = clip.at(self.frame as f32);
+        widget::card(ui, |ui| {
+            ui.label(widget::title("Preview"));
+            self.preview.ui(ui, session, shot, 380.0);
         });
     }
 
@@ -261,6 +277,12 @@ impl CameraPage {
     }
 }
 
+/// The meaning of the colours of the pictures of a path.
+pub(crate) fn legend(ui: &mut egui::Ui) {
+    ui.label(egui::RichText::new("● Camera").color(color::GREEN));
+    ui.label(egui::RichText::new("● What it looks at").color(color::ROSE));
+}
+
 /// A number of the file: shown multiplied by `scale` (degrees for an angle), changed with the keys by `step`.
 fn edit(ui: &mut egui::Ui, file: &mut CameraFile, at: usize, scale: f32, step: f32) {
     let mut value = file.get(at) * scale;
@@ -270,7 +292,7 @@ fn edit(ui: &mut egui::Ui, file: &mut CameraFile, at: usize, scale: f32, step: f
 }
 
 /// One picture of the path: the position and the target of every frame, on two axes.
-fn plot(ui: &mut egui::Ui, title: &str, shots: &[sango_stage::Shot], now: sango_stage::Shot, across: usize, up: usize, flip: bool, size: f32) {
+pub(crate) fn plot(ui: &mut egui::Ui, title: &str, shots: &[sango_stage::Shot], now: sango_stage::Shot, across: usize, up: usize, flip: bool, size: f32) {
     ui.vertical(|ui| {
         ui.label(widget::hint(title));
         let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size * 0.75), egui::Sense::hover());
@@ -312,34 +334,22 @@ fn plot(ui: &mut egui::Ui, title: &str, shots: &[sango_stage::Shot], now: sango_
     });
 }
 
-impl Module for CameraPage {
-    fn title(&self) -> &str {
-        "Camera"
-    }
-
-    fn icon(&self) -> &str {
-        "🎥"
-    }
-
-    fn unsaved(&self) -> bool {
+impl Dynamic {
+    pub(crate) fn unsaved(&self) -> bool {
         self.file != self.saved
     }
 
-    fn save_changes(&mut self, _ctx: &egui::Context, session: &mut Session) {
+    pub(crate) fn save_changes(&mut self, session: &mut Session) {
         if let Some(sd) = session.sd.as_ref() {
             self.save(sd);
         }
     }
 
-    fn discard_changes(&mut self) -> bool {
+    pub(crate) fn discard_changes(&mut self) {
         self.file = self.saved.clone();
-        true
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, session: &mut Session) {
-        ui.add_space(4.0);
-        ui.heading("Camera");
-        ui.add_space(4.0);
+    pub(crate) fn ui(&mut self, ui: &mut egui::Ui, session: &mut Session) {
         let (Some(dump), Some(sd)) = (session.dump.as_ref(), session.sd.clone()) else {
             widget::missing_card(ui, "Choose the dump and the SD card on the Home page to change the cameras.");
             return;
@@ -361,6 +371,8 @@ impl Module for CameraPage {
             self.paths(&mut columns[0]);
             columns[0].add_space(6.0);
             self.start(&mut columns[0]);
+            self.preview_card(&mut columns[1], session);
+            columns[1].add_space(6.0);
             self.moves(&mut columns[1]);
         });
         self.history.track(ui, u64::from(self.chosen), &mut self.file);
@@ -389,7 +401,7 @@ mod test {
         std::fs::create_dir_all(folder.join("sdmc/sango-studio")).unwrap();
         let sd = SdCard::open_with(folder.join("sdmc/sango-studio").to_str().unwrap(), None).unwrap();
         let mut session = Session { dump: sango_core::Dump::open(&root).ok(), sd: Some(sd), save_file: None, focus_page: false };
-        let mut page = CameraPage::default();
+        let mut page = Dynamic::default();
         let ctx = egui::Context::default();
         let mut bottom = 0.0_f32;
         for _ in 0..3 {
@@ -415,7 +427,7 @@ mod test {
         std::fs::create_dir_all(folder.join("sdmc/sango-studio")).unwrap();
         let sd = SdCard::open_with(folder.join("sdmc/sango-studio").to_str().unwrap(), None).unwrap();
         let mut session = Session { dump: sango_core::Dump::open(&root).ok(), sd: Some(sd.clone()), save_file: None, focus_page: false };
-        let mut page = CameraPage::default();
+        let mut page = Dynamic::default();
         let ctx = egui::Context::default();
         for _ in 0..3 {
             let _ = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1300.0, 900.0))), ..Default::default() }, |ctx| {
@@ -435,7 +447,7 @@ mod test {
         assert!(sd.read(&format!("{FOLDER}/index.bin")).is_some(), "the list for the plugin");
         // The page reads the file of the card the next time.
         page.loaded = None;
-        let mut again = CameraPage::default();
+        let mut again = Dynamic::default();
         again.open(&session);
         again.chosen = id;
         again.load(&sd);

@@ -324,7 +324,7 @@ impl StageViewer {
         });
     }
 
-    fn pokemon_row(ui: &mut egui::Ui, title: &str, names: &[&str], choice: &mut Choice) {
+    pub(crate) fn pokemon_row(ui: &mut egui::Ui, title: &str, names: &[&str], choice: &mut Choice) {
         ui.label(title);
         let before = choice.species;
         let mut species = choice.species;
