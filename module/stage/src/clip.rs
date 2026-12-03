@@ -14,6 +14,8 @@ const CAMERA_ANIMATIONS: usize = 12;
 const LISTS: usize = 0x1C;
 /// A view that looks at a point and turns around its look, and one that has an upward direction.
 const AIM_VIEW: u32 = 0x8000_0000;
+/// A view that is turned by three angles (in radians) instead of looking at a point.
+const ROTATE_VIEW: u32 = 0x2000_0000;
 /// The kinds of the members of an animation.
 const NUMBER: u32 = 0;
 const VECTOR: u32 = 4;
@@ -65,11 +67,13 @@ pub struct CameraClip {
     up: V3,
     twist: f32,
     angle: f32,
+    /// True when the view is turned by angles (kept in `target`) and does not look at a point.
+    rotated: bool,
     /// The number of frames.
     pub frames: f32,
     /// True when the animation starts again at its end.
     pub repeat: bool,
-    moves: [Option<Curve>; 11],
+    moves: [Option<Curve>; 14],
 }
 
 /// The places of the curves in `CameraClip::moves`.
@@ -78,6 +82,7 @@ const MOVE_TARGET: usize = 3;
 const MOVE_UP: usize = 6;
 const MOVE_TWIST: usize = 9;
 const MOVE_ANGLE: usize = 10;
+const MOVE_ROTATE: usize = 11;
 
 struct File<'a>(&'a [u8]);
 
@@ -154,9 +159,12 @@ impl CameraClip {
         let target = file.vector(view + 8)?;
         let (up, twist) = if file.word(view)? == AIM_VIEW { ([0.0, 1.0, 0.0], file.number(view + 0x14)?) } else { (file.vector(view + 0x14)?, 0.0) };
         let angle = file.number(projection + 0x10)?;
-        let mut clip = CameraClip { position, target, up, twist, angle, frames: file.number(animation + 0x14)?, repeat: file.word(animation + 0x10)? == 1, moves: Default::default() };
-        let (count, members) = (file.word(animation + 0x18)? as usize, file.follow(animation + 0x1C)?);
-        for number in 0..count.min(16) {
+        let rotated = file.word(view)? == ROTATE_VIEW;
+        let mut clip = CameraClip { position, target, up, twist, angle, rotated, frames: file.number(animation + 0x14)?, repeat: file.word(animation + 0x10)? == 1, moves: Default::default() };
+        // A camera with no moving member stays where it is.
+        let count = file.word(animation + 0x18)? as usize;
+        let members = file.follow(animation + 0x1C).unwrap_or(0);
+        for number in 0..if members == 0 { 0 } else { count.min(16) } {
             let member = file.entry(members, number)?;
             let (flags, name, kind) = (file.word(member)?, file.text(file.follow(member + 4)?)?, file.word(member + 8)?);
             // The numbers of a member: the place of the first curve, how many they are, the place of the first number in
@@ -164,6 +172,7 @@ impl CameraClip {
             let (first, numbers, slot, fixed, absent) = match (name, kind) {
                 // Only the three last numbers of a placement move a camera: its place.
                 ("Transform", PLACEMENT) => (MOVE_POSITION, 3, 7, 6, 16),
+                ("ViewUpdater.ViewRotate", VECTOR) => (MOVE_ROTATE, 3, 0, 0, 3),
                 ("ViewUpdater.TargetPosition", VECTOR) => (MOVE_TARGET, 3, 0, 0, 3),
                 ("ViewUpdater.UpwardVector", VECTOR) => (MOVE_UP, 3, 0, 0, 3),
                 ("ViewUpdater.Twist", NUMBER) => (MOVE_TWIST, 1, 0, 0, 1),
@@ -189,6 +198,22 @@ impl CameraClip {
         let moved = |curve: usize, value: f32| self.moves[curve].as_ref().map_or(value, |c| c.at(frame));
         let vector = |curve: usize, value: V3| std::array::from_fn(|k| moved(curve + k, value[k]));
         let position: V3 = vector(MOVE_POSITION, self.position);
+        if self.rotated {
+            // The camera looks along its own -Z after the turn by the angles (the turns around Z, then X, then Y order of the game).
+            let a = vector(MOVE_ROTATE, self.target);
+            let turn = |v: V3| {
+                let (sx, cx) = a[0].sin_cos();
+                let (sy, cy) = a[1].sin_cos();
+                let (sz, cz) = a[2].sin_cos();
+                let v = [v[0] * cz - v[1] * sz, v[0] * sz + v[1] * cz, v[2]];
+                let v = [v[0], v[1] * cx - v[2] * sx, v[1] * sx + v[2] * cx];
+                [v[0] * cy + v[2] * sy, v[1], -v[0] * sy + v[2] * cy]
+            };
+            let look = turn([0.0, 0.0, -1.0]);
+            let twist = moved(MOVE_TWIST, self.twist);
+            let _ = twist;
+            return Shot { position, target: std::array::from_fn(|k| position[k] + look[k]), up: turn([0.0, 1.0, 0.0]), angle: moved(MOVE_ANGLE, self.angle).to_degrees() };
+        }
         let target: V3 = vector(MOVE_TARGET, self.target);
         let mut up: V3 = vector(MOVE_UP, self.up);
         let twist = moved(MOVE_TWIST, self.twist);

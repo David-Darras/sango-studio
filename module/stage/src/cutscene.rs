@@ -455,7 +455,7 @@ impl Viewer for CutsceneViewer {
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(width as f32 * scale, height as f32 * scale), egui::Sense::hover());
                 ui.painter().image(texture.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
             }
-            ui.label(widget::hint(&format!("{steps_in_view} steps. A preview, not the game: it draws the camera, the models with the animation of their bones and materials, the Pokémon, the particles, the fades, and the pictures of the logo and the menus with their animations. The text of the menus and the lights are not drawn.")));
+            ui.label(widget::hint(&format!("{steps_in_view} steps.")));
             let _ = color::MUTED;
         });
     }

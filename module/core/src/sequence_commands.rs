@@ -59,7 +59,7 @@ pub const COMMANDS: &[Command] = &[
     Command { number: 14, name: "Model: size", values: &[("Size", Vec3)] },
     Command { number: 15, name: "Model: visible", values: &[("Visible", Bool)] },
     Command { number: 21, name: "Pokémon: show", values: &[("Species", Int), ("Form", Int), ("Gender", Int), ("Load before", Bool), ("Motions", Choice(MOTION_SETS)), ("Draw group", Int), ("Shader", Bool)] },
-    Command { number: 23, name: "Pokémon: show (video memory)", values: &[("Species", Int), ("Form", Int), ("Gender", Int), ("Motions", Choice(MOTION_SETS)), ("Motion file", Int), ("Draw group", Int)] },
+    Command { number: 23, name: "Pokémon: show (with motion file)", values: &[("Species", Int), ("Form", Int), ("Gender", Int), ("Motions", Choice(MOTION_SETS)), ("Motion file", Int), ("Draw group", Int)] },
     Command { number: 24, name: "Pokémon: place", values: &[("Position", Vec3)] },
     Command { number: 27, name: "Pokémon: turn", values: &[("Degrees", Vec3)] },
     Command { number: 28, name: "Pokémon: size", values: &[("Size", Vec3)] },
