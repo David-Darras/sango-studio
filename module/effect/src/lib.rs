@@ -36,8 +36,80 @@ const ARCHIVE: usize = 31;
 /// The folder of the SD card.
 const FOLDER: &str = "effect";
 
+/// Where the effects of a page come from. The Effect page uses the archive of the particle effects; the Weather page uses two other places
+/// that hold effects (the weather of the battles, the weather of the overworld).
+#[derive(Clone, Debug)]
+pub struct Source {
+    pub title: &'static str,
+    /// The number of the archive of the game.
+    pub archive: usize,
+    /// The folder of the SD card.
+    pub folder: &'static str,
+    /// The files that the page lists (the number and the name of each). `None`: every effect of the archive, and the new effects.
+    pub files: Option<Vec<(usize, String)>>,
+    /// The file is a pack with the effect in its first part (the weather of the overworld), not an effect alone.
+    pub packed: bool,
+    /// The files of the SD card are compressed, as the files of the archive.
+    pub compressed: bool,
+}
+
+impl Source {
+    /// The particle effects of the battles.
+    pub fn effects() -> Source {
+        Source { title: "Effect", archive: ARCHIVE, folder: FOLDER, files: None, packed: false, compressed: true }
+    }
+}
+
+/// The start and the end of each part of a pack (`WE`, the number of parts, the offset of each part and the end).
+pub fn pack_parts(pack: &[u8]) -> Option<Vec<(usize, usize)>> {
+    if pack.get(..2)? != b"WE" {
+        return None;
+    }
+    let count = u16::from_le_bytes([*pack.get(2)?, *pack.get(3)?]) as usize;
+    let at = |n: usize| pack.get(4 + 4 * n..8 + 4 * n).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    let offsets: Option<Vec<usize>> = (0..=count).map(at).collect();
+    let offsets = offsets?;
+    let parts: Vec<(usize, usize)> = offsets.windows(2).map(|w| (w[0], w[1])).collect();
+    (count >= 1 && parts.iter().all(|&(a, b)| a < b && b <= pack.len())).then_some(parts)
+}
+
+/// The start and the end of the first part of a pack.
+fn first_part(pack: &[u8]) -> Option<(usize, usize)> {
+    pack_parts(pack)?.first().copied()
+}
+
+/// The pack with a new first part. The other parts stay as they are; the parts keep their places on a multiple of 128 bytes.
+pub fn with_first_part(pack: &[u8], part: &[u8]) -> Option<Vec<u8>> {
+    let (start, end) = first_part(pack)?;
+    if part.len() == end - start {
+        let mut bytes = pack.to_vec();
+        bytes[start..end].copy_from_slice(part);
+        return Some(bytes);
+    }
+    let count = u16::from_le_bytes([pack[2], pack[3]]) as usize;
+    let mut offsets: Vec<usize> = (0..=count).map(|n| u32::from_le_bytes(pack[4 + 4 * n..8 + 4 * n].try_into().unwrap()) as usize).collect();
+    let padded = part.len().div_ceil(128) * 128;
+    let moved = padded as isize - (end - start) as isize;
+    let mut bytes = pack[..start].to_vec();
+    bytes.extend_from_slice(part);
+    bytes.resize(start + padded, 0);
+    bytes.extend_from_slice(&pack[end..]);
+    for offset in offsets.iter_mut().skip(1) {
+        *offset = (*offset as isize + moved) as usize;
+    }
+    for (n, offset) in offsets.iter().enumerate() {
+        bytes[4 + 4 * n..8 + 4 * n].copy_from_slice(&(*offset as u32).to_le_bytes());
+    }
+    Some(bytes)
+}
+
 /// The page.
 pub struct EffectPage {
+    source: Source,
+    /// The whole file that is open (the pack, for a source with packs).
+    container: Vec<u8>,
+    /// True when a part of the pack other than the effect changed (a picture of a 3D part).
+    container_changed: bool,
     /// The window of the button Reset.
     reset_open: bool,
     /// The file that the user chose while the open effect had changes that were not saved: the window asks first.
@@ -73,7 +145,22 @@ pub struct EffectPage {
 
 impl Default for EffectPage {
     fn default() -> Self {
-        EffectPage { reset_open: false, garc: None, root: None, error: None, names: Vec::new(), extra: Vec::new(), extra_for: None, new_window: None, new_name: String::new(), new_name_for: None, file: 723, effect: None, baseline: Vec::new(), layer: 0, status: None, textures: Vec::new(), retired: Default::default(), view: PreviewState::default(), places: Default::default(), pending_file: None, history: Default::default() }
+        Self::with_source(Source::effects())
+    }
+}
+
+impl EffectPage {
+    /// A page for the effects of a source.
+    pub fn with_source(source: Source) -> Self {
+        let first = source.files.as_ref().and_then(|files| files.first().map(|(file, _)| *file)).unwrap_or(723);
+        let mut page = EffectPage::blank();
+        page.source = source;
+        page.file = first;
+        page
+    }
+
+    fn blank() -> Self {
+        EffectPage { source: Source::effects(), container: Vec::new(), container_changed: false, reset_open: false, garc: None, root: None, error: None, names: Vec::new(), extra: Vec::new(), extra_for: None, new_window: None, new_name: String::new(), new_name_for: None, file: 723, effect: None, baseline: Vec::new(), layer: 0, status: None, textures: Vec::new(), retired: Default::default(), view: PreviewState::default(), places: Default::default(), pending_file: None, history: Default::default() }
     }
 }
 
@@ -133,8 +220,14 @@ const FREE: usize = 1;
 /// The frames each second.
 const FRAMES_PER_SECOND: f32 = 30.0;
 
+#[cfg(test)]
 fn path(file: usize) -> String {
     format!("{FOLDER}/{file}.bin")
+}
+
+/// The bytes of a file of the SD card, decompressed when they are compressed.
+fn plain(bytes: Vec<u8>) -> Vec<u8> {
+    if sango_core::lz::is_compressed(&bytes) { sango_core::lz::decompress(&bytes).unwrap_or_default() } else { bytes }
 }
 
 /// A white box with an outline, like the number boxes of the other pages: the user sees that it can be edited.
@@ -208,14 +301,18 @@ fn life_strip(ui: &mut egui::Ui, color_curve: Option<&ColorCurve>, alpha_curve: 
 impl EffectPage {
     fn open(&mut self, dump: &Dump) {
         self.error = None;
-        match Garc::open(&dump.archive(ARCHIVE)) {
+        match Garc::open(&dump.archive(self.source.archive)) {
             Ok(garc) => {
-                self.names = (1..garc.file_count()).map(|id| sango_choreography::EFFECT_NAMES.iter().find(|(number, _)| *number as usize == id).map_or_else(|| format!("Effect {id}"), |(_, name)| name.to_string())).collect();
+                self.names = match &self.source.files {
+                    Some(files) => files.iter().map(|(_, name)| name.clone()).collect(),
+                    None => (1..garc.file_count()).map(|id| sango_choreography::EFFECT_NAMES.iter().find(|(number, _)| *number as usize == id).map_or_else(|| format!("Effect {id}"), |(_, name)| name.to_string())).collect(),
+                };
                 self.garc = Some(garc);
             }
             Err(message) => self.error = Some(message),
         }
-        self.places = sango_choreography::screen_placements(dump);
+        // The places on the top screen come from the choreographies: only the effects of the battles have some.
+        self.places = if self.source.files.is_none() { sango_choreography::screen_placements(dump) } else { Default::default() };
         self.view.viewed = None;
         self.effect = None;
         self.history.clear();
@@ -223,10 +320,17 @@ impl EffectPage {
 
     fn load(&mut self, sd: Option<&SdCard>) {
         let Some(garc) = self.garc.as_ref() else { return };
-        let bytes = sd.and_then(|sd| sd.read(&path(self.file))).map(|b| if sango_core::lz::is_compressed(&b) { sango_core::lz::decompress(&b).unwrap_or_default() } else { b }).or_else(|| garc.first_file_decompressed(self.file));
+        let whole = sd.and_then(|sd| sd.read(&self.sd_path(self.file))).map(plain).or_else(|| garc.first_file_decompressed(self.file));
+        // A pack holds the effect in its first part.
+        let bytes = match (&whole, self.source.packed) {
+            (Some(whole), true) => first_part(whole).map(|(start, end)| whole[start..end].to_vec()),
+            (whole, _) => whole.clone(),
+        };
         match bytes.map(|b| (Effect::parse(&b), b)) {
             Some((Ok(effect), bytes)) => {
                 self.effect = Some(effect);
+                self.container = whole.unwrap_or_default();
+                self.container_changed = false;
                 self.baseline = bytes;
                 self.layer = 0;
                 self.status = None;
@@ -243,6 +347,50 @@ impl EffectPage {
         }
     }
 
+    /// The path of a file on the SD card.
+    fn sd_path(&self, file: usize) -> String {
+        format!("{}/{file}.bin", self.source.folder)
+    }
+
+    /// Opens another file of the archive. The changes of the open file are asked about first.
+    pub fn choose(&mut self, file: usize) {
+        if file == self.file {
+            return;
+        }
+        if self.dirty() {
+            self.pending_file = Some(file);
+        } else {
+            self.file = file;
+            self.effect = None;
+            self.status = None;
+            self.history.clear();
+        }
+    }
+
+    /// The file that is open.
+    pub fn file(&self) -> usize {
+        self.file
+    }
+
+    /// The parts of the open pack after the effect: the 3D parts (the bytes of each). Empty when the source has no pack.
+    pub fn other_parts(&self) -> Vec<(usize, &[u8])> {
+        if !self.source.packed {
+            return Vec::new();
+        }
+        pack_parts(&self.container).map_or_else(Vec::new, |parts| parts.into_iter().enumerate().skip(1).map(|(n, (a, b))| (n, &self.container[a..b])).collect())
+    }
+
+    /// Replaces a part of the pack (a 3D part with a new picture) by bytes of the same size. Save keeps it.
+    pub fn set_part(&mut self, part: usize, bytes: &[u8]) -> Result<(), String> {
+        let (start, end) = pack_parts(&self.container).and_then(|parts| parts.get(part).copied()).ok_or("This part is not in the pack.")?;
+        if bytes.len() != end - start {
+            return Err("The new part has another size.".to_string());
+        }
+        self.container[start..end].copy_from_slice(bytes);
+        self.container_changed = true;
+        Ok(())
+    }
+
     /// The textures of the pictures are made again at the next frame.
     fn forget_textures(&mut self) {
         for texture in self.textures.drain(..).flatten() {
@@ -251,14 +399,28 @@ impl EffectPage {
     }
 
     fn dirty(&self) -> bool {
-        self.effect.as_ref().is_some_and(|e| e.bytes() != self.baseline.as_slice())
+        self.container_changed || self.effect.as_ref().is_some_and(|e| e.bytes() != self.baseline.as_slice())
     }
 
     fn save(&mut self, sd: &SdCard) {
         let Some(effect) = self.effect.as_ref() else { return };
         let bytes = effect.bytes().to_vec();
-        match sd.write(&path(self.file), &sango_core::lz::compress_lz11(&bytes)) {
+        let whole = if self.source.packed {
+            match with_first_part(&self.container, &bytes) {
+                Some(whole) => whole,
+                None => {
+                    self.status = Some((false, "The pack of this weather could not be made.".to_string()));
+                    return;
+                }
+            }
+        } else {
+            bytes.clone()
+        };
+        let stored = if self.source.compressed { sango_core::lz::compress_lz11(&whole) } else { whole.clone() };
+        match sd.write(&self.sd_path(self.file), &stored) {
             Ok(_) => {
+                self.container = whole;
+                self.container_changed = false;
                 self.baseline = bytes;
                 self.status = Some((true, "Saved. Restart the game to see the effect.".to_string()));
             }
@@ -267,7 +429,7 @@ impl EffectPage {
     }
 
     fn reset(&mut self, sd: &SdCard) {
-        match sd.remove(&path(self.file)) {
+        match sd.remove(&self.sd_path(self.file)) {
             Ok(_) => {
                 self.load(Some(sd));
                 self.status = Some((true, "The effect of the game is back. Restart the game to see it.".to_string()));
@@ -278,6 +440,9 @@ impl EffectPage {
 
     /// Reads the new effects again when the files of the studio changed.
     fn read_new_files(&mut self, session: &Session) {
+        if self.source.files.is_some() {
+            return;
+        }
         let (Some(sd), Some(garc)) = (session.sd.as_ref(), self.garc.as_ref()) else { return };
         let stamp = sango_core::change_count();
         if self.extra_for == Some(stamp) {
@@ -319,9 +484,9 @@ impl EffectPage {
         });
         if make {
             // The bytes of the effect that it starts from: the SD card first, then the game.
-            let bytes = sd.read(&path(from)).map(|b| if sango_core::lz::is_compressed(&b) { sango_core::lz::decompress(&b).unwrap_or_default() } else { b }).or_else(|| self.garc.as_ref().and_then(|garc| garc.first_file_decompressed(from)));
+            let bytes = sd.read(&self.sd_path(from)).map(plain).or_else(|| self.garc.as_ref().and_then(|garc| garc.first_file_decompressed(from)));
             match bytes {
-                Some(bytes) => match sd.write(&path(number), &sango_core::lz::compress_lz11(&bytes)) {
+                Some(bytes) => match sd.write(&self.sd_path(number), &sango_core::lz::compress_lz11(&bytes)) {
                     Ok(_) => {
                         self.file = number;
                         self.extra_for = None;
@@ -473,18 +638,21 @@ impl EffectPage {
             }
         }
         let dirty = self.dirty();
-        let from_card = session.sd.as_ref().is_some_and(|sd| sd.read(&path(self.file)).is_some());
+        let from_card = session.sd.as_ref().is_some_and(|sd| sd.read(&self.sd_path(self.file)).is_some());
+        let limited = self.source.files.is_some();
         self.read_new_files(session);
         widget::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                // The effects of the archive, then the new effects.
+                // The effects of the archive, then the new effects. A page of the weather has no list: its own page chooses the file.
                 let count = self.names.len();
                 let mut names: Vec<&str> = self.names.iter().map(String::as_str).collect();
                 names.extend(self.extra.iter().map(|(_, label)| label.as_str()));
                 let mut place = if self.file <= count { self.file } else { self.extra.iter().position(|(file, _)| *file == self.file).map_or(self.file, |at| count + 1 + at) };
-                sango_species_base::searchable_picker(ui, "effect_file", &mut place, &names, 320.0);
+                if !limited {
+                    sango_species_base::searchable_picker(ui, "effect_file", &mut place, &names, 320.0);
+                }
                 let file = if place <= count { place } else { self.extra.get(place - count - 1).map_or(place, |(file, _)| *file) };
-                if file != self.file && place >= 1 && place <= names.len() {
+                if !limited && file != self.file && place >= 1 && place <= names.len() {
                     if dirty {
                         // The changes of the open file would be lost: the window asks first.
                         self.pending_file = Some(file);
@@ -496,13 +664,14 @@ impl EffectPage {
                 let has_card = session.sd.is_some();
                 let notes = widget::ActionNotes { new: "Makes a new effect: a copy of an effect that you change. A choreography can use it.", ..Default::default() };
                 let is_new = self.file >= count && self.file >= 1;
-                let clicks = widget::action_bar(ui, widget::ActionBar { new: Some(("+ New", has_card)), delete: is_new.then_some(has_card), export: Some(self.effect.is_some()), import: Some(true), reset: Some(has_card && from_card), save: Some(has_card && dirty), notes, ..Default::default() });
+                let is_new = is_new && !limited;
+                let clicks = widget::action_bar(ui, widget::ActionBar { new: (!limited).then_some(("+ New", has_card)), delete: is_new.then_some(has_card), export: Some(self.effect.is_some()), import: Some(true), reset: Some(has_card && from_card), save: Some(has_card && dirty), notes, ..Default::default() });
                 if clicks.new {
                     self.new_window = Some(self.file);
                 }
                 if let (true, Some(sd)) = (clicks.delete, session.sd.as_ref()) {
                     // A new effect goes away with its name. A choreography that uses it keeps its number: it shows nothing.
-                    let _ = sd.remove(&path(self.file));
+                    let _ = sd.remove(&self.sd_path(self.file));
                     let _ = sango_choreography::set_new_effect_name(sd, self.file, "");
                     self.status = Some((true, format!("The new effect {} is deleted.", self.file)));
                     self.file = 1;
@@ -1152,7 +1321,7 @@ impl Module for EffectPage {
     }
 
     fn title(&self) -> &str {
-        "Effect"
+        self.source.title
     }
 
     fn icon(&self) -> &str {
@@ -1160,8 +1329,17 @@ impl Module for EffectPage {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, session: &mut Session) {
+        self.show(ui, session, true);
+    }
+}
+
+impl EffectPage {
+    /// Draws the page. `heading` is false when another page holds this one.
+    pub fn show(&mut self, ui: &mut egui::Ui, session: &mut Session, heading: bool) {
         self.retired.tick(ui.ctx());
-        ui.heading("Effect");
+        if heading {
+            ui.heading(self.source.title);
+        }
         let Some(dump) = session.dump.as_ref() else {
             widget::missing_card(ui, session.missing().unwrap_or("Choose the dump of the game on the Home page."));
             return;
@@ -1413,6 +1591,35 @@ mod test {
             }
             assert!(!page.dirty(), "the page changed the file by itself (layer {layer})");
         }
+    }
+
+    /// A pack gets a new first part: another size moves the other parts on a multiple of 128 bytes and keeps them as they are.
+    #[test]
+    fn a_pack_gets_a_new_first_part() {
+        let mut pack = Vec::new();
+        pack.extend_from_slice(b"WE");
+        pack.extend_from_slice(&3u16.to_le_bytes());
+        for offset in [128u32, 256, 384, 512] {
+            pack.extend_from_slice(&offset.to_le_bytes());
+        }
+        pack.resize(128, 0);
+        for part in 0..3u8 {
+            pack.extend(std::iter::repeat(part + 1).take(128));
+        }
+        assert_eq!(pack_parts(&pack).unwrap(), vec![(128, 256), (256, 384), (384, 512)]);
+        // The same size: only the bytes of the part change.
+        let same = with_first_part(&pack, &[9; 128]).unwrap();
+        assert_eq!(same.len(), pack.len());
+        assert_eq!(&same[128..256], &[9u8; 128][..]);
+        assert_eq!(&same[256..], &pack[256..]);
+        // A longer part: the parts after it move.
+        let longer = with_first_part(&pack, &[7; 200]).unwrap();
+        assert_eq!(pack_parts(&longer).unwrap(), vec![(128, 384), (384, 512), (512, 640)]);
+        assert!(longer[384..512].iter().all(|b| *b == 2) && longer[512..640].iter().all(|b| *b == 3));
+        // A shorter part.
+        let shorter = with_first_part(&pack, &[5; 40]).unwrap();
+        assert_eq!(pack_parts(&shorter).unwrap(), vec![(128, 256), (256, 384), (384, 512)]);
+        assert_eq!(&shorter[128..168], &[5u8; 40][..]);
     }
 }
 

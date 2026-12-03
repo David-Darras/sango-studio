@@ -3135,6 +3135,7 @@ dependencies = [
  "sango-trainer",
  "sango-type",
  "sango-ui",
+ "sango-weather",
  "sango-zone",
 ]
 
@@ -3183,6 +3184,18 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "sango-core",
+]
+
+[[package]]
+name = "sango-weather"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "rfd",
+ "sango-core",
+ "sango-effect",
+ "sango-rules",
+ "sango-ui",
 ]
 
 [[package]]
