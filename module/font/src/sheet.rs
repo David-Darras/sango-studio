@@ -1,3 +1,18 @@
+// Copyright (C) 2026  David Darras
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
 //! The sheet of glyphs: a picture of a font that the user can draw over, and the file of the widths that goes with it.
 //!
 //! The sheet is a grid of blocks, 10 on a line, one block for each glyph in the order of the font. A block has:

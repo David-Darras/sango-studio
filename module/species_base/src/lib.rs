@@ -1,3 +1,18 @@
+// Copyright (C) 2026  David Darras
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
 //! The small parts of the species that the other pages use: the names, the data of a species, the icons, the menus of
 //! types and the search list. They are in their own crate so that a change of the Species page does not compile the
 //! other pages again.

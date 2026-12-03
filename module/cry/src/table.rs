@@ -1,3 +1,18 @@
+// Copyright (C) 2026  David Darras
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
 //! Which files of the archive 100 hold the cry of a species and of a form: for each row, the first row of its forms and the voice of the
 //! four kinds of cries. A voice is the number of the file of the wave archive in the high 16 bits and the number of the file of the
 //! sequence in the low 16 bits. Generated from the data of the game: do not edit by hand.

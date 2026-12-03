@@ -139,3 +139,7 @@ More documents: [species packs](docs/species-packs.md) · [trainers](docs/traine
 
 This repository has no data of the game. You need your own copy of Alpha Sapphire and your own dump. Pokémon is a trademark of
 Nintendo, Creatures and Game Freak. Sango Studio is a fan project and is not linked to them.
+
+## License
+
+Sango Studio is free software under the [GNU General Public License v3.0 or later](LICENSE).

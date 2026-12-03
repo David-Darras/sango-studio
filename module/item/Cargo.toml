@@ -2,6 +2,7 @@
 name = "sango-item"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "The item editor of Sango Studio."
 
 [dependencies]

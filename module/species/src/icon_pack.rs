@@ -1,3 +1,18 @@
+// Copyright (C) 2026  David Darras
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
 //! Puts icons in a pack: PNG pictures of 40 × 30 pixels with a `manifest.json` (the folder that `home-icons` made).
 //!
 //! Studio writes the icons of the active packs on the SD card when it installs the packs (see `Library::write_icons`).

@@ -2,6 +2,7 @@
 name = "sango-packs"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "The Packs page of Sango Studio: install and remove species packs."
 
 [dependencies]

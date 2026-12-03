@@ -2,6 +2,7 @@
 name = "sango-trainer"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "The trainer editor of Sango Studio: the data, the teams, the classes and the names of all the trainers."
 
 [dependencies]

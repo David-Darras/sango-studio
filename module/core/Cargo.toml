@@ -2,6 +2,7 @@
 name = "sango-core"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "Shared base of Sango Studio: name, version, common types."
 
 [dependencies]

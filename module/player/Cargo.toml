@@ -2,6 +2,7 @@
 name = "sango-player"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "The Player page of Sango Studio: the pictures and the 3D models of the two player characters."
 
 [dependencies]

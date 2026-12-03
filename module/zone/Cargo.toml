@@ -2,6 +2,7 @@
 name = "sango-zone"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "The Map Data page of Sango Studio: the settings of each map, its name, its water and its cameras."
 
 [dependencies]

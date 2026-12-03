@@ -2,6 +2,7 @@
 name = "sango-stage"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "The viewer of the choreographies of Sango Studio: a battle with its two Pokémon, its camera and its effects."
 
 [dependencies]

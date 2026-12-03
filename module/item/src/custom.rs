@@ -1,3 +1,18 @@
+// Copyright (C) 2026  David Darras
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
 //! The new items: the Item page lists them with the items of the game and edits their data and their texts with the same menus. Only
 //! the reactions have their own tab: what the item does when a Pokémon holds it in a battle (rules, see the crate `sango-rules`) and
 //! what it does when the player uses it in the Bag (actions). The page writes one file for each item on the SD card.

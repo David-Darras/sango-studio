@@ -2,6 +2,7 @@
 name = "sango-pack"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "Species packs: the format, the registry of numbers and the files that the plugin reads."
 
 [dependencies]
