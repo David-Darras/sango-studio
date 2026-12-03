@@ -3086,6 +3086,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sango-status"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "rfd",
+ "sango-core",
+ "sango-species-base",
+ "sango-ui",
+]
+
+[[package]]
 name = "sango-studio"
 version = "0.1.0"
 dependencies = [
@@ -3118,6 +3129,7 @@ dependencies = [
  "sango-species",
  "sango-species-base",
  "sango-stage",
+ "sango-status",
  "sango-title",
  "sango-trainer",
  "sango-type",

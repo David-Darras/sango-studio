@@ -23,7 +23,7 @@ use sango_ui::{widget, Module, Session};
 const SIDE_BAR_WIDTH: f32 = 184.0;
 
 /// The sections of the side bar: the place of their first page in [`App::pages`], and their title.
-const SECTIONS: [(usize, &str); 5] = [(2, "Pokémon"), (9, "Battle"), (15, "World"), (21, "Look and sound"), (26, "Tools")];
+const SECTIONS: [(usize, &str); 5] = [(2, "Pokémon"), (10, "Battle"), (16, "World"), (22, "Look and sound"), (27, "Tools")];
 
 struct App {
     modules: Vec<Box<dyn Module>>,
@@ -89,6 +89,7 @@ impl App {
             // Pokémon.
             Box::new(sango_species::Species::default()),
             Box::new(sango_type::Type::default()),
+            Box::new(sango_status::StatusPage::default()),
             Box::new(sango_leveling_rate::LevelingRate::default()),
             Box::new(sango_nature::Nature::default()),
             Box::new(sango_ability::Ability::default()),

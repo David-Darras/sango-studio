@@ -24,6 +24,7 @@ sango-move = { path = "module/move" }
 sango-ability = { path = "module/ability" }
 sango-rules = { path = "module/rules" }
 sango-type = { path = "module/type" }
+sango-status = { path = "module/status" }
 sango-pack = { path = "module/pack" }
 sango-packs = { path = "module/packs" }
 sango-modelport = { path = "module/modelport" }

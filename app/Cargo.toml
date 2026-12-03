@@ -18,6 +18,7 @@ sango-item.workspace = true
 sango-move.workspace = true
 sango-ability.workspace = true
 sango-type.workspace = true
+sango-status.workspace = true
 sango-packs.workspace = true
 sango-music.workspace = true
 sango-overworld.workspace = true

@@ -1,0 +1,13 @@
+[package]
+name = "sango-status"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The Status Condition page of Sango Studio: the icons of the status conditions."
+
+[dependencies]
+sango-core.workspace = true
+sango-species-base.workspace = true
+sango-ui.workspace = true
+rfd.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }

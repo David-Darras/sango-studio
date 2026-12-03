@@ -31,6 +31,9 @@ const ENGLISH: usize = 2;
 /// The archive of the icons of the categories.
 const CATEGORY_ARCHIVE: usize = 93;
 
+/// The number of icons of status conditions in the game.
+pub const STATUS_ICONS: usize = 6;
+
 /// A picture: 4 bytes for each pixel.
 #[derive(Clone)]
 struct Image {
@@ -45,6 +48,8 @@ struct Icons {
     types_by_language: Vec<Vec<Option<Image>>>,
     /// Status, Physical, Special.
     categories: Vec<Option<Image>>,
+    /// The icons of the status conditions (paralysis, sleep, freeze, burn, poison, bad poison) in each language.
+    status_by_language: Vec<Vec<Option<Image>>>,
     /// Changes when the icons are read again, so that the pictures that the windows keep are made again.
     generation: u32,
 }
@@ -98,12 +103,18 @@ pub fn load(dump: &Dump) {
             (0..18).map(|k| named(&list, &format!("type_icon_{k:02}_"))).collect()
         })
         .collect();
+    let status_by_language: Vec<Vec<Option<Image>>> = (0..8)
+        .map(|language| {
+            let list = pictures_in(dump, TYPE_ARCHIVE, language);
+            (1..=STATUS_ICONS).map(|k| named(&list, &format!("sick_icon_{k:02}_"))).collect()
+        })
+        .collect();
     let list = pictures(dump, CATEGORY_ARCHIVE);
     let categories: Vec<Option<Image>> = (0..3).map(|k| named(&list, &format!("damage_type_icon_{k:02}_"))).collect();
     let previous = ICONS.read().ok().and_then(|icons| icons.as_ref().map(|i| i.generation)).unwrap_or(0);
     if let Ok(mut icons) = ICONS.write() {
         let complete = |list: Vec<Option<Image>>| if list.iter().all(|i| i.is_some()) { list } else { Vec::new() };
-        *icons = Some(Icons { types: complete(types), types_by_language: by_language.into_iter().map(|list| if list.iter().all(|i| i.is_some()) { list } else { Vec::new() }).collect(), categories: complete(categories), generation: previous + 1 });
+        *icons = Some(Icons { types: complete(types), types_by_language: by_language.into_iter().map(|list| if list.iter().all(|i| i.is_some()) { list } else { Vec::new() }).collect(), categories: complete(categories), status_by_language, generation: previous + 1 });
     }
 }
 
@@ -193,6 +204,16 @@ pub fn type_rgba_in(kind: u8, language: usize) -> Option<(usize, usize, Vec<u8>)
     let icons = ICONS.read().ok()?;
     let icons = icons.as_ref()?;
     let image = icons.types_by_language.get(language).and_then(|list| list.get(kind as usize)).and_then(|image| image.as_ref()).or_else(|| icons.types.get(kind as usize)?.as_ref())?;
+    Some((image.width, image.height, image.rgba.clone()))
+}
+
+/// The pixels of the icon of a status condition of the game (1 to 6: paralysis, sleep, freeze, burn, poison, bad poison) in a
+/// language (the place of the language in the archives), when the dump has it. A language without icons gives the English icon.
+pub fn status_rgba_in(number: usize, language: usize) -> Option<(usize, usize, Vec<u8>)> {
+    let icons = ICONS.read().ok()?;
+    let icons = icons.as_ref()?;
+    let find = |language: usize| icons.status_by_language.get(language)?.get(number.checked_sub(1)?)?.as_ref();
+    let image = find(language).or_else(|| find(ENGLISH))?;
     Some((image.width, image.height, image.rgba.clone()))
 }
 
