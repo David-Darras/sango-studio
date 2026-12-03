@@ -49,40 +49,31 @@ enum Kind {
     Model,
 }
 
-/// A weather: its name, what the game does with it, and its files.
+/// A weather of a battle: its name and its files.
 struct Weather {
     name: &'static str,
-    /// What the game does, in short sentences. Each one was checked in the files or in the code of the game.
-    notes: &'static [&'static str],
     /// The files: the number in the archive, what the file is, and its kind.
     files: &'static [(usize, &'static str, Kind)],
 }
 
 /// The weathers of a battle, in the order of the rules of the abilities (the number of the weather is the place + 1).
 const BATTLE: [Weather; 7] = [
-    Weather { name: "Harsh sunlight", notes: &["The sun has one effect. The game plays no sound for it."], files: &[(20, "Sunlight", Kind::Effect)] },
-    Weather { name: "Rain", notes: &["The rain has one effect (the streaks and their material). The game plays the sound of the rain."], files: &[(22, "Rain", Kind::Effect)] },
+    Weather { name: "Harsh sunlight", files: &[(20, "Sunlight", Kind::Effect)] },
+    Weather { name: "Rain", files: &[(22, "Rain", Kind::Effect)] },
     Weather {
         name: "Hail",
-        notes: &[
-            "The hail is a 3D model (the ice chunk) with a material animation. The game makes the chunks itself: how many, how fast and how they fall is in the code.",
-            "Change the picture of the chunk on the Environment page (the files 0 and 1 of the battle backgrounds).",
-            "The game plays the sound of the hail.",
-        ],
         files: &[(0, "Ice chunk (model)", Kind::Model), (1, "Ice chunk (material)", Kind::Model)],
     },
-    Weather { name: "Sandstorm", notes: &["The sandstorm has one effect. The game plays the sound of the sandstorm."], files: &[(21, "Sandstorm", Kind::Effect)] },
+    Weather { name: "Sandstorm", files: &[(21, "Sandstorm", Kind::Effect)] },
     Weather {
         name: "Heavy rain",
-        notes: &["Five files: the rain, a lightning for each size of Pokémon (small, medium, large), and a dark layer over the screen. The game plays the sound of the heavy rain."],
         files: &[(23, "Rain", Kind::Effect), (29, "Lightning (small)", Kind::Effect), (30, "Lightning (medium)", Kind::Effect), (31, "Lightning (large)", Kind::Effect), (33, "Dark layer", Kind::Effect)],
     },
     Weather {
         name: "Extremely harsh sunlight",
-        notes: &["Five files: the sunlight, a fire for each size of Pokémon (small, medium, large), and a light layer over the screen. The game plays no sound for it."],
         files: &[(25, "Sunlight", Kind::Effect), (26, "Fire (small)", Kind::Effect), (27, "Fire (medium)", Kind::Effect), (28, "Fire (large)", Kind::Effect), (32, "Light layer", Kind::Effect)],
     },
-    Weather { name: "Strong winds", notes: &["The strong winds have one effect (wind and sand). The game plays the sound of the sandstorm."], files: &[(24, "Wind and sand", Kind::Effect)] },
+    Weather { name: "Strong winds", files: &[(24, "Wind and sand", Kind::Effect)] },
 ];
 
 /// A weather of the world: its name is the one of the Zone page. The pack of the weather is a file of the archive `a/0/6/0`.
@@ -90,20 +81,19 @@ struct WorldWeather {
     name: &'static str,
     /// The number of the file in the archive, when the weather has one.
     file: Option<usize>,
-    notes: &'static [&'static str],
 }
 
 /// The weathers of the world, in the order of the Zone page (the number of the weather is the place).
 const WORLD: [WorldWeather; 9] = [
-    WorldWeather { name: "Sunny", file: None, notes: &["This weather has no effect in the game: nothing to change here."] },
-    WorldWeather { name: "Rain", file: Some(4), notes: &["Rain streaks over the screen, drops and splashes on the ground. The game plays the sound of the rain."] },
-    WorldWeather { name: "Thunderstorm", file: Some(7), notes: &["Like the rain, with lightning. The game plays the sound of the rain."] },
-    WorldWeather { name: "Fog", file: Some(3), notes: &["A mist over the screen. No sound."] },
-    WorldWeather { name: "Volcanic ash", file: Some(0), notes: &["Ash that falls. No sound."] },
-    WorldWeather { name: "Sandstorm", file: Some(5), notes: &["Sand that crosses the screen. The game plays the sound of the sandstorm."] },
-    WorldWeather { name: "Clouds", file: Some(1), notes: &["The effect of the clouds has one dummy emitter: the clouds themselves are part of the sky, which has its colours in the code."] },
-    WorldWeather { name: "Downpour", file: Some(6), notes: &["A hard rain, with its splashes. The game plays the sound of the heavy rain."] },
-    WorldWeather { name: "Harsh sunlight", file: Some(2), notes: &["Bands of light and heat over the screen. No sound."] },
+    WorldWeather { name: "Sunny", file: None },
+    WorldWeather { name: "Rain", file: Some(4) },
+    WorldWeather { name: "Thunderstorm", file: Some(7) },
+    WorldWeather { name: "Fog", file: Some(3) },
+    WorldWeather { name: "Volcanic ash", file: Some(0) },
+    WorldWeather { name: "Sandstorm", file: Some(5) },
+    WorldWeather { name: "Clouds", file: Some(1) },
+    WorldWeather { name: "Downpour", file: Some(6) },
+    WorldWeather { name: "Harsh sunlight", file: Some(2) },
 ];
 
 /// What each part of a pack of the world weather is, from the part 1 (the part 0 is the effect).
@@ -128,13 +118,37 @@ struct Pictures {
     status: Option<(bool, String)>,
 }
 
+/// One line of the list of the page: a file of a weather, in the battles (0) or in the world (1).
+struct Entry {
+    system: usize,
+    file: usize,
+    label: String,
+}
+
+/// The files of the weather that the page edits, in the order of the list.
+fn entries() -> Vec<Entry> {
+    let mut list = Vec::new();
+    for weather in &BATTLE {
+        let effects: Vec<_> = weather.files.iter().filter(|f| f.2 == Kind::Effect).collect();
+        for &&(file, what, _) in &effects {
+            let label = if effects.len() > 1 { format!("Battle: {} - {what}", weather.name) } else { format!("Battle: {}", weather.name) };
+            list.push(Entry { system: 0, file, label });
+        }
+    }
+    for weather in &WORLD {
+        if let Some(file) = weather.file {
+            list.push(Entry { system: 1, file, label: format!("World: {}", weather.name) });
+        }
+    }
+    list
+}
+
 /// The Weather page.
 pub struct WeatherPage {
-    /// 0 for the battles, 1 for the world.
-    tab: usize,
-    chosen: [usize; 2],
-    /// The file that is open, in the files of the weather (a battle weather has up to five).
-    file: usize,
+    entries: Vec<Entry>,
+    /// The line of the list that is chosen, and the one that the open file was chosen for.
+    selected: usize,
+    applied: Option<usize>,
     battle: EffectPage,
     world: EffectPage,
     pictures: Pictures,
@@ -143,12 +157,13 @@ pub struct WeatherPage {
 
 impl Default for WeatherPage {
     fn default() -> Self {
-        let battle_files: Vec<(usize, String)> = BATTLE.iter().flat_map(|w| w.files.iter().filter(|f| f.2 == Kind::Effect).map(|f| (f.0, format!("{} - {}", w.name, f.1)))).collect();
-        let world_files: Vec<(usize, String)> = WORLD.iter().filter_map(|w| w.file.map(|file| (file, w.name.to_string()))).collect();
+        let entries = entries();
+        let files = |system: usize| -> Vec<(usize, String)> { entries.iter().filter(|e| e.system == system).map(|e| (e.file, e.label.clone())).collect() };
+        let (battle_files, world_files) = (files(0), files(1));
         WeatherPage {
-            tab: 0,
-            chosen: [0, 1],
-            file: 0,
+            entries,
+            selected: 0,
+            applied: None,
             battle: EffectPage::with_source(Source { title: "Weather", archive: BATTLE_ARCHIVE, folder: BATTLE_FOLDER, files: Some(battle_files), packed: false, compressed: false }),
             world: EffectPage::with_source(Source { title: "Weather", archive: WORLD_ARCHIVE, folder: WORLD_FOLDER, files: Some(world_files), packed: true, compressed: true }),
             pictures: Pictures::default(),
@@ -169,7 +184,7 @@ fn sum(parts: &[(usize, &[u8])]) -> u64 {
 
 impl WeatherPage {
     fn active(&mut self) -> &mut EffectPage {
-        if self.tab == 0 { &mut self.battle } else { &mut self.world }
+        if self.entries[self.selected].system == 0 { &mut self.battle } else { &mut self.world }
     }
 
     /// The pictures of the 3D parts of the open pack: they are read again when the parts or the file change.
@@ -186,7 +201,7 @@ impl WeatherPage {
                 for texture in list {
                     let rgba = flip_rows(&texture.rgba, texture.width);
                     let image = egui::ColorImage::from_rgba_unmultiplied([texture.width, texture.height], &rgba);
-                    let handle = ctx.load_texture(format!("weather/{file}/{part}/{}", texture.name), image, egui::TextureOptions::LINEAR);
+                    let handle = sango_ui::textures::load(ctx, format!("weather/{file}/{part}/{}", texture.name), image, egui::TextureOptions::LINEAR);
                     rows.push(Row { part: *part, name: texture.name, width: texture.width, height: texture.height, rgba, texture: handle });
                 }
             }
@@ -198,44 +213,8 @@ impl WeatherPage {
         self.pictures.made_for = Some(stamp);
     }
 
-    /// The card with the pictures of the 3D parts of the world weather: each one can be saved as a PNG and replaced by a PNG of the same size.
-    fn pictures_card(&mut self, ui: &mut egui::Ui) {
-        self.refresh_pictures(ui.ctx());
-        let mut export: Option<usize> = None;
-        let mut import: Option<usize> = None;
-        let count = self.pictures.rows.len();
-        widget::card(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.label(widget::title(&format!("Pictures of the 3D parts ({count})")));
-            if count == 0 {
-                ui.label(widget::hint("The 3D parts of this weather have no picture that can be read."));
-                return;
-            }
-            ui.label(widget::hint("The layer that covers the screen and the splashes use these pictures. A new picture needs the same size."));
-            for (at, row) in self.pictures.rows.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    let side = 72.0;
-                    let scale = (side / row.width as f32).min(side / row.height as f32).min(4.0);
-                    ui.allocate_ui(egui::vec2(side, side), |ui| {
-                        ui.centered_and_justified(|ui| {
-                            ui.add(egui::Image::new((row.texture.id(), egui::vec2(row.width as f32 * scale, row.height as f32 * scale))));
-                        });
-                    });
-                    ui.vertical(|ui| {
-                        ui.label(egui::RichText::new(&row.name).strong());
-                        ui.label(widget::hint(&format!("{} - {} x {} pixels", WORLD_PARTS.get(row.part - 1).copied().unwrap_or("3D part"), row.width, row.height)));
-                        ui.horizontal(|ui| {
-                            if widget::button(ui, "Export") {
-                                export = Some(at);
-                            }
-                            if widget::button(ui, "Import") {
-                                import = Some(at);
-                            }
-                        });
-                    });
-                });
-            }
-        });
+    /// Saves a picture of a 3D part as a PNG, or replaces it by a PNG of the same size.
+    fn picture_request(&mut self, export: Option<usize>, import: Option<usize>) {
         if let Some(at) = export {
             let row = &self.pictures.rows[at];
             if let Some(path) = rfd::FileDialog::new().set_file_name(format!("{}.png", row.name)).add_filter("PNG picture", &["png"]).save_file() {
@@ -261,10 +240,43 @@ impl WeatherPage {
                 });
             }
         }
-        if let Some((good, message)) = &self.pictures.status {
+    }
+}
+
+/// The pictures of the 3D parts of the world weather, with a button to save and a button to replace each one. Gives the one that was asked
+/// to be saved and the one that was asked to be replaced.
+fn pictures_card(pictures: &Pictures, ui: &mut egui::Ui) -> (Option<usize>, Option<usize>) {
+    let mut export: Option<usize> = None;
+    let mut import: Option<usize> = None;
+    egui::CollapsingHeader::new(format!("3D parts ({})", pictures.rows.len())).id_salt("weather_pictures").show(ui, |ui| {
+        for (at, row) in pictures.rows.iter().enumerate() {
+            ui.horizontal(|ui| {
+                let side = 72.0;
+                let scale = (side / row.width as f32).min(side / row.height as f32).min(4.0);
+                ui.allocate_ui(egui::vec2(side, side), |ui| {
+                    ui.centered_and_justified(|ui| {
+                        ui.add(egui::Image::new((row.texture.id(), egui::vec2(row.width as f32 * scale, row.height as f32 * scale))));
+                    });
+                });
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new(&row.name).strong());
+                    ui.label(widget::hint(&format!("{} - {} x {} pixels", WORLD_PARTS.get(row.part - 1).copied().unwrap_or("3D part"), row.width, row.height)));
+                    ui.horizontal(|ui| {
+                        if widget::button(ui, "Export") {
+                            export = Some(at);
+                        }
+                        if widget::button(ui, "Import") {
+                            import = Some(at);
+                        }
+                    });
+                });
+            });
+        }
+        if let Some((good, message)) = &pictures.status {
             ui.label(egui::RichText::new(message).color(if *good { color::GREEN } else { color::ROSE }));
         }
-    }
+    });
+    (export, import)
 }
 
 impl Module for WeatherPage {
@@ -292,51 +304,37 @@ impl Module for WeatherPage {
             widget::missing_card(ui, session.missing().unwrap_or("Choose the dump of the game on the Home page."));
             return;
         }
-        widget::tabs(ui, "weather_system", &["Battle", "World"], &mut self.tab);
-        let tab = self.tab;
-        let names: Vec<&str> = if tab == 0 { BATTLE.iter().map(|w| w.name).collect() } else { WORLD.iter().map(|w| w.name).collect() };
-        let mut chosen = self.chosen[tab];
-        if widget::tabs(ui, if tab == 0 { "weather_battle" } else { "weather_world" }, &names, &mut chosen) {
-            self.file = 0;
+        let (system, file) = (self.entries[self.selected].system, self.entries[self.selected].file);
+        if self.applied != Some(self.selected) {
+            self.active().choose(file);
+            self.applied = Some(self.selected);
         }
-        self.chosen[tab] = chosen;
-        // What the game does with this weather.
-        let (notes, files): (&[&str], Vec<(usize, &str, Kind)>) = if tab == 0 {
-            (BATTLE[chosen].notes, BATTLE[chosen].files.to_vec())
-        } else {
-            let weather = &WORLD[chosen];
-            (weather.notes, weather.file.map(|file| (file, weather.name, Kind::Effect)).into_iter().collect())
-        };
-        widget::card(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            for note in notes {
-                ui.label(widget::hint(note));
-            }
-            if tab == 1 {
-                ui.label(widget::hint("The weather of a map is chosen on the Zone page. The game changes it itself on some routes (a story event, a flag): that is in the code."));
-            } else {
-                ui.label(widget::hint("The rules of the weather (what it does to the Pokémon) are on the Ability page and in the code."));
-            }
-            if files.len() > 1 {
-                self.file = self.file.min(files.len() - 1);
-                let labels: Vec<&str> = files.iter().map(|f| f.1).collect();
-                widget::tabs(ui, "weather_file", &labels, &mut self.file);
+        let names: Vec<String> = self.entries.iter().map(|e| e.label.clone()).collect();
+        let selected = self.selected;
+        if system == 1 {
+            self.refresh_pictures(ui.ctx());
+        }
+        let (mut export, mut import) = (None, None);
+        let page = if system == 0 { &mut self.battle } else { &mut self.world };
+        page.set_picker(&names, selected + 1);
+        let pictures = &self.pictures;
+        page.show_with(ui, session, false, &mut |ui| {
+            if system == 1 && !pictures.rows.is_empty() {
+                (export, import) = pictures_card(pictures, ui);
             }
         });
-        let Some(&(number, _, kind)) = files.get(self.file.min(files.len().saturating_sub(1))) else {
-            return;
-        };
-        match kind {
-            Kind::Model => {
-                widget::card(ui, |ui| ui.label(widget::hint("This file is a 3D model, not an effect. Its pictures are on the Environment page.")));
-            }
-            Kind::Effect => {
-                let page = self.active();
-                page.choose(number);
-                if tab == 1 {
-                    egui::CollapsingHeader::new("3D parts").id_salt("weather_pictures").show(ui, |ui| self.pictures_card(ui));
-                }
-                self.active().show(ui, session, false);
+        let (picked, asking, open) = (page.picked(), page.asking(), page.file());
+        if export.is_some() || import.is_some() {
+            self.picture_request(export, import);
+        }
+        if let Some(picked) = picked.filter(|p| (1..=self.entries.len()).contains(p)) {
+            self.selected = picked - 1;
+        }
+        // The window of the changes was answered with Stay: the list shows the file that is still open.
+        if !asking && self.applied == Some(self.selected) && open != self.entries[self.selected].file {
+            if let Some(at) = self.entries.iter().position(|e| e.system == system && e.file == open) {
+                self.selected = at;
+                self.applied = Some(at);
             }
         }
     }
@@ -395,9 +393,9 @@ mod test {
         assert_eq!(checked, 8, "the eight packs of the world weather were checked");
     }
 
-    /// With the dump: with the keys alone, the tabs of the systems, of the weathers and of the files open.
+    /// With the dump: with the keys alone, the list of the weathers opens the files of the battles and of the world.
     #[test]
-    fn the_keys_reach_the_tabs() {
+    fn the_keys_reach_the_list() {
         let Ok(root) = std::env::var("SANGO_DUMP") else { return };
         let folder = std::env::temp_dir().join(format!("sango_weather_keys_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
@@ -418,46 +416,27 @@ mod test {
             });
         };
         let active = || ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("sango_active_widget")));
-        let right = (egui::Key::ArrowRight, egui::Modifiers::NONE);
-        let jump = (egui::Key::ArrowDown, egui::Modifiers::CTRL);
+        let down = (egui::Key::ArrowDown, egui::Modifiers::NONE);
         for _ in 0..3 {
             frame(&mut page, None);
         }
-        // The focus starts on the tabs of the systems; Right opens the world.
-        assert_eq!(active(), Some(widget::tab_id("weather_system", 0)));
-        frame(&mut page, Some(right));
+        // The focus starts on the list of the weathers; Down chooses the next one and opens its file.
+        assert!(active().is_some(), "the list has the focus");
+        assert_eq!(page.selected, 0);
+        frame(&mut page, Some(down));
         frame(&mut page, None);
-        assert_eq!(page.tab, 1);
-        // The next row of tabs: the weathers of the world; Right chooses the next weather.
-        for _ in 0..3 {
-            if active() == Some(widget::tab_id("weather_world", page.chosen[1])) {
-                break;
-            }
-            frame(&mut page, Some(jump));
+        assert_eq!(page.selected, 1);
+        assert_eq!(page.battle.file(), page.entries[1].file);
+        // The weathers of the world are in the same list.
+        let first_world = page.entries.iter().position(|e| e.system == 1).unwrap();
+        for _ in first_world - 1..first_world {
+            frame(&mut page, Some(down));
             frame(&mut page, None);
         }
-        assert_eq!(active(), Some(widget::tab_id("weather_world", page.chosen[1])), "the tabs of the weathers are reached");
-        let before = page.chosen[1];
-        frame(&mut page, Some(right));
-        frame(&mut page, None);
-        assert_eq!(page.chosen[1], before + 1);
-        // The battle weather with five files: its tabs of files change the file.
-        page.tab = 0;
-        page.chosen[0] = 4;
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new("sango_active_widget"), widget::tab_id("weather_battle", 4)));
+        page.selected = first_world;
         frame(&mut page, None);
         frame(&mut page, None);
-        for _ in 0..3 {
-            if active() == Some(widget::tab_id("weather_file", page.file)) {
-                break;
-            }
-            frame(&mut page, Some(jump));
-            frame(&mut page, None);
-        }
-        assert_eq!(active(), Some(widget::tab_id("weather_file", page.file)), "the tabs of the files are reached");
-        frame(&mut page, Some(right));
-        frame(&mut page, None);
-        assert_eq!(page.file, 1);
+        assert_eq!(page.world.file(), page.entries[first_world].file);
         assert!(!page.unsaved(), "the keys that choose change nothing");
         let _ = std::fs::remove_dir_all(&folder);
     }

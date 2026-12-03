@@ -110,6 +110,8 @@ pub struct EffectPage {
     container: Vec<u8>,
     /// True when a part of the pack other than the effect changed (a picture of a 3D part).
     container_changed: bool,
+    /// The list that a page with a limited source shows before the buttons: the names and the place of the chosen one (from 1).
+    picker: Option<(Vec<String>, usize)>,
     /// The window of the button Reset.
     reset_open: bool,
     /// The file that the user chose while the open effect had changes that were not saved: the window asks first.
@@ -160,7 +162,7 @@ impl EffectPage {
     }
 
     fn blank() -> Self {
-        EffectPage { source: Source::effects(), container: Vec::new(), container_changed: false, reset_open: false, garc: None, root: None, error: None, names: Vec::new(), extra: Vec::new(), extra_for: None, new_window: None, new_name: String::new(), new_name_for: None, file: 723, effect: None, baseline: Vec::new(), layer: 0, status: None, textures: Vec::new(), retired: Default::default(), view: PreviewState::default(), places: Default::default(), pending_file: None, history: Default::default() }
+        EffectPage { source: Source::effects(), container: Vec::new(), container_changed: false, picker: None, reset_open: false, garc: None, root: None, error: None, names: Vec::new(), extra: Vec::new(), extra_for: None, new_window: None, new_name: String::new(), new_name_for: None, file: 723, effect: None, baseline: Vec::new(), layer: 0, status: None, textures: Vec::new(), retired: Default::default(), view: PreviewState::default(), places: Default::default(), pending_file: None, history: Default::default() }
     }
 }
 
@@ -364,7 +366,26 @@ impl EffectPage {
             self.effect = None;
             self.status = None;
             self.history.clear();
+            self.forget_textures();
         }
+    }
+
+    /// Sets the list that a page with a limited source shows before the buttons.
+    pub fn set_picker(&mut self, names: &[String], chosen: usize) {
+        match &mut self.picker {
+            Some((old, value)) if old == names => *value = chosen,
+            other => *other = Some((names.to_vec(), chosen)),
+        }
+    }
+
+    /// The place (from 1) that the user chose in the list.
+    pub fn picked(&self) -> Option<usize> {
+        self.picker.as_ref().map(|(_, value)| *value)
+    }
+
+    /// True while the window that asks about the changes of the open file is shown.
+    pub fn asking(&self) -> bool {
+        self.pending_file.is_some()
     }
 
     /// The file that is open.
@@ -650,6 +671,9 @@ impl EffectPage {
                 let mut place = if self.file <= count { self.file } else { self.extra.iter().position(|(file, _)| *file == self.file).map_or(self.file, |at| count + 1 + at) };
                 if !limited {
                     sango_species_base::searchable_picker(ui, "effect_file", &mut place, &names, 320.0);
+                } else if let Some((list, value)) = self.picker.as_mut() {
+                    let list: Vec<&str> = list.iter().map(String::as_str).collect();
+                    sango_species_base::searchable_picker(ui, "effect_choice", value, &list, 320.0);
                 }
                 let file = if place <= count { place } else { self.extra.get(place - count - 1).map_or(place, |(file, _)| *file) };
                 if !limited && file != self.file && place >= 1 && place <= names.len() {
@@ -1336,6 +1360,11 @@ impl Module for EffectPage {
 impl EffectPage {
     /// Draws the page. `heading` is false when another page holds this one.
     pub fn show(&mut self, ui: &mut egui::Ui, session: &mut Session, heading: bool) {
+        self.show_with(ui, session, heading, &mut |_| {});
+    }
+
+    /// Like `show`, with something that the caller draws under the buttons.
+    pub fn show_with(&mut self, ui: &mut egui::Ui, session: &mut Session, heading: bool, under: &mut dyn FnMut(&mut egui::Ui)) {
         self.retired.tick(ui.ctx());
         if heading {
             ui.heading(self.source.title);
@@ -1357,6 +1386,7 @@ impl EffectPage {
             self.load(session.sd.as_ref());
         }
         self.tool_bar(ui, session);
+        under(ui);
         ui.add_space(8.0);
         let room = ui.available_size();
         if room.x >= TWO_COLUMNS {

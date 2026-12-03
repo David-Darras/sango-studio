@@ -906,7 +906,13 @@ pub fn looks(effect: &Effect) -> Vec<Look> {
             let material = effect.group_material(group);
             let picture = material.as_ref().and_then(|m| m.picture).and_then(|index| {
                 let info = effect.pictures().get(index)?;
-                Some(Picture { width: info.width, height: info.height, rgba: effect.picture_rgba(index)? })
+                let mut rgba = effect.picture_rgba(index)?;
+                // A picture that holds only an opacity (8 bits or 4 bits) gives black to the steps of the material: its colour
+                // comes from the other sources.
+                if matches!(info.format, 8 | 0xB) {
+                    rgba.chunks_exact_mut(4).for_each(|pixel| pixel[..3].fill(0));
+                }
+                Some(Picture { width: info.width, height: info.height, rgba })
             });
             let mut stages = material.as_ref().map_or_else(Vec::new, |m| m.stages.clone());
             // The steps at the end that keep what they receive are not run: the drawing is faster.
@@ -1574,7 +1580,8 @@ mod test {
     fn write_some_pictures_to_look_at() {
         let (Ok(root), Ok(out)) = (std::env::var("SANGO_DUMP"), std::env::var("SANGO_PREVIEW_OUT")) else { return };
         let dump = Dump::open(&root).unwrap();
-        let garc = Garc::open(&dump.archive(31)).unwrap();
+        let archive: usize = std::env::var("SANGO_PREVIEW_ARCHIVE").ok().and_then(|v| v.parse().ok()).unwrap_or(31);
+        let garc = Garc::open(&dump.archive(archive)).unwrap();
         let ids: Vec<usize> = std::env::var("SANGO_PREVIEW_IDS").ok().map(|v| v.split(',').filter_map(|n| n.trim().parse().ok()).collect()).unwrap_or_else(|| vec![0, 5, 100, 250, 723]);
         for id in ids {
             let Some(bytes) = garc.first_file_decompressed(id) else { continue };
