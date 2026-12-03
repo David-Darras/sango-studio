@@ -142,7 +142,7 @@ pub const WILD_STYLES: [&str; 2] = ["Each place has its own species", "A species
 pub const TABS: [&str; 9] = ["Graphics", "Start", "Battle", "Overworld", "Weather and time", "Maps", "Pokémon", "System", "Randomizer"];
 
 /// Every setting, in the order of the page.
-pub const SETTINGS: [Setting; 133] = [
+pub const SETTINGS: [Setting; 136] = [
     setting(0, "Outlines", "graphics.outlines", "Outlines", "The dark line around the 3D models. The game has it.", Kind::Switch(true)),
     setting(0, "Outlines", "graphics.outline_width", "Width of the outlines", "0: the width of the game.", Kind::Decimal { default: 0.0, min: 0.0, max: 10.0, step: 0.1 }),
     setting(0, "Outlines", "graphics.use_outline_color", "Another colour for the outlines", "", Kind::Switch(false)),
@@ -256,6 +256,9 @@ pub const SETTINGS: [Setting; 133] = [
     setting(7, "Speed", "system.frame_rate", "Frames each second", "At 60, some animations and scripts run too fast.", Kind::Choice { default: 0, names: &FRAME_RATES }),
     setting(7, "Sound", "system.music_files", "Music from the SD card", "The music files that you put on the SD card. Without a file, the game stays the same.", Kind::Switch(true)),
     setting(7, "Sound", "system.music_lock", "Music lock", "The music does not change in battles and between maps.", Kind::Switch(false)),
+    setting(7, "Sound", "system.music_volume", "Music volume", "1: the volume of the game. 0: silent. A value above 1 can distort the sound.", Kind::Decimal { default: 1.0, min: 0.0, max: 2.0, step: 0.1 }),
+    setting(7, "Sound", "system.effects_volume", "Sound effects volume", "1: the volume of the game. 0: silent. A value above 1 can distort the sound.", Kind::Decimal { default: 1.0, min: 0.0, max: 2.0, step: 0.1 }),
+    setting(7, "Sound", "system.cries_volume", "Pokemon cries volume", "1: the volume of the game. 0: silent. A value above 1 can distort the sound.", Kind::Decimal { default: 1.0, min: 0.0, max: 2.0, step: 0.1 }),
     setting(7, "System", "system.free_keyboard", "Free keyboard", "L and R turn the pages of all the characters; the keyboard takes every word.", Kind::Switch(false)),
     setting(7, "System", "system.performance", "Speed and memory on the screen", "", Kind::Switch(false)),
     setting(7, "System", "system.change_message", "Message after a change", "The game shows what it read again from Sango Studio.", Kind::Switch(false)),
