@@ -3092,6 +3092,7 @@ dependencies = [
  "image",
  "rfd",
  "sango-core",
+ "sango-rules",
  "sango-species-base",
  "sango-ui",
 ]

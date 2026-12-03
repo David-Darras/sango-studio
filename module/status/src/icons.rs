@@ -33,7 +33,7 @@ pub const ENGLISH: usize = 2;
 /// The number of icons.
 pub const COUNT: usize = battle_icons::STATUS_ICONS;
 
-/// Where an icon is on the SD card: the number is 1 to 6, the language is its place in `LANGUAGES`.
+/// Where an icon is on the SD card: the number is 1 to 7 (7 is the new condition), the language is its place in `LANGUAGES`.
 pub fn sd_path(number: usize, language: usize) -> String {
     match LANGUAGES.get(language) {
         Some(other) if language != ENGLISH => format!("{SD_FOLDER}/{}/{number}.bclim", other.folder),
@@ -43,7 +43,7 @@ pub fn sd_path(number: usize, language: usize) -> String {
 
 fn parse_path(path: &str) -> Option<(usize, usize)> {
     let parts: Vec<&str> = path.strip_prefix(SD_FOLDER)?.trim_start_matches('/').split('/').collect();
-    let number = |name: &str| name.strip_suffix(".bclim").and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=COUNT).contains(n));
+    let number = |name: &str| name.strip_suffix(".bclim").and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=crate::custom::ICON).contains(n));
     match parts.as_slice() {
         [file] => number(file).map(|n| (n, ENGLISH)),
         [folder, file] => Some((number(file)?, LANGUAGES.iter().position(|language| language.folder == *folder)?)),
@@ -66,6 +66,9 @@ pub struct StatusIcons {
 
 /// The size of an icon of the game: the pictures of the user must have it.
 pub fn game_size(number: usize) -> Option<(usize, usize)> {
+    if number == crate::custom::ICON {
+        return Some((crate::draw::WIDTH, crate::draw::HEIGHT));
+    }
     battle_icons::status_rgba_in(number, ENGLISH).map(|(w, h, _)| (w, h))
 }
 
@@ -137,6 +140,14 @@ impl StatusIcons {
         Ok(())
     }
 
+    /// Gives an icon a picture in every language (the new condition has no icon in the game: every language needs the file).
+    pub fn import_rgba_everywhere(&mut self, number: usize, pixels: &[u8]) -> Result<(), String> {
+        for language in 0..LANGUAGES.len() {
+            self.import_rgba(number, language, pixels)?;
+        }
+        Ok(())
+    }
+
     /// Gives an icon a PNG file.
     pub fn import(&mut self, number: usize, language: usize, path: &std::path::Path) -> Result<(), String> {
         let (width, height) = game_size(number).ok_or("The icons of the game are not loaded.")?;
@@ -201,7 +212,8 @@ mod test {
         for (number, language) in [(1, ENGLISH), (6, spanish)] {
             assert_eq!(parse_path(&sd_path(number, language)), Some((number, language)));
         }
-        assert_eq!(parse_path("status/icon/7.bclim"), None);
+        assert_eq!(parse_path("status/icon/7.bclim"), Some((7, ENGLISH)));
+        assert_eq!(parse_path("status/icon/8.bclim"), None);
         assert_eq!(parse_path("status/icon/0.bclim"), None);
     }
 
