@@ -11,6 +11,7 @@
 // GNU General Public License for more details.
 //
 // You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 //! The icons of the status conditions.
 //!
@@ -31,8 +32,6 @@ pub const SD_FOLDER: &str = "status/icon";
 pub const ENGLISH: usize = 2;
 /// The number of icons.
 pub const COUNT: usize = battle_icons::STATUS_ICONS;
-/// The names of the conditions that have an icon, in the order of the numbers 1 to 6.
-pub const NAMES: [&str; COUNT] = ["Paralysis", "Sleep", "Freeze", "Burn", "Poison", "Bad poison"];
 
 /// Where an icon is on the SD card: the number is 1 to 6, the language is its place in `LANGUAGES`.
 pub fn sd_path(number: usize, language: usize) -> String {
