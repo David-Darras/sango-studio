@@ -1,0 +1,13 @@
+[package]
+name = "sango-fixed"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The Static Pokémon page of Sango Studio: the starters, the gift Pokémon and the static encounters of the game."
+
+[dependencies]
+sango-core.workspace = true
+sango-species-base.workspace = true
+sango-species.workspace = true
+sango-ui.workspace = true
+rfd.workspace = true

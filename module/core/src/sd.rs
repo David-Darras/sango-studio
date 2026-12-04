@@ -31,7 +31,7 @@ const RECENT_SIGNATURE: &[u8; 4] = b"SLST";
 const RECENT_MAX: usize = 16;
 
 /// The paths in the folder of the studio that the plugin reads: the other files stay on the computer. A folder ends with `/`.
-const PUBLISHED: [&str; 42] = [
+const PUBLISHED: [&str; 47] = [
     "reload.bin",
     "names/",
     "font/",
@@ -48,6 +48,8 @@ const PUBLISHED: [&str; 42] = [
     "species/level_up_moves/",
     "species/egg_moves/",
     "species/evolution/",
+    "species/evolution_form/",
+    "species/mega_evolution/",
     "leveling_rate/",
     "trainer/",
     "choreography/",
@@ -59,8 +61,10 @@ const PUBLISHED: [&str; 42] = [
     "ability/",
     "move/data/",
     "move/custom/",
+    "move/rules/",
     "item/data/",
     "item/custom/",
+    "item/rules/",
     "item/icon/",
     "type/",
     "status/",
@@ -73,6 +77,7 @@ const PUBLISHED: [&str; 42] = [
     "shop/",
     "machine/",
     "story_text/",
+    "static/",
     "features.ini",
 ];
 
@@ -631,6 +636,43 @@ impl SdCard {
 
 #[cfg(test)]
 mod test {
+    /// With `SANGO_PLUGIN` set to the folder of the plugin: every file that the plugin reads in the folder of the studio is published, or
+    /// stays on the card on purpose. A file that the studio writes but that is not published never reaches the SD card.
+    #[test]
+    fn every_path_that_the_plugin_reads_is_published() {
+        fn sources(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    sources(&path, found);
+                } else if matches!(path.extension().and_then(|e| e.to_str()), Some("cc" | "h" | "inc")) {
+                    found.push(path);
+                }
+            }
+        }
+        let Ok(plugin) = std::env::var("SANGO_PLUGIN") else { return };
+        let mut files = Vec::new();
+        sources(&std::path::Path::new(&plugin).join("lib"), &mut files);
+        assert!(!files.is_empty(), "no source in {plugin}");
+        // Paths that the plugin writes or that a page of the studio keeps on the card only.
+        let allowed = ["saves", "save/", "overworld", "music/", "species/model", "species/icon.", "species/picture."];
+        let mut missing = std::collections::BTreeSet::new();
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap_or_default();
+            for part in text.split("sango-studio/").skip(1) {
+                let path: String = part.chars().take_while(|c| c.is_ascii_alphanumeric() || "_./%".contains(*c)).collect();
+                let path = path.replace("%d", "1").replace("%lu", "1").replace("%u", "1");
+                if path.is_empty() || allowed.iter().any(|prefix| path.starts_with(prefix)) {
+                    continue;
+                }
+                if !super::SdCard::published(&path) {
+                    missing.insert(path);
+                }
+            }
+        }
+        assert!(missing.is_empty(), "the plugin reads these paths, which the studio does not publish: {missing:?}");
+    }
+
     use super::*;
     use std::fs;
 

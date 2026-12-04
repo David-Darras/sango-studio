@@ -2861,6 +2861,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sango-fixed"
+version = "0.1.0"
+dependencies = [
+ "rfd",
+ "sango-core",
+ "sango-species",
+ "sango-species-base",
+ "sango-ui",
+]
+
+[[package]]
 name = "sango-font"
 version = "0.1.0"
 dependencies = [
@@ -3161,6 +3172,7 @@ dependencies = [
  "sango-effect",
  "sango-encounter",
  "sango-feature",
+ "sango-fixed",
  "sango-font",
  "sango-formula",
  "sango-home",
