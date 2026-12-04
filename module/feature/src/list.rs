@@ -142,7 +142,7 @@ pub const WILD_STYLES: [&str; 2] = ["Each place has its own species", "A species
 pub const TABS: [&str; 9] = ["Graphics", "Start", "Battle", "Overworld", "Weather and time", "Maps", "Pokémon", "System", "Randomizer"];
 
 /// Every setting, in the order of the page.
-pub const SETTINGS: [Setting; 140] = [
+pub const SETTINGS: [Setting; 154] = [
     setting(0, "Outlines", "graphics.outlines", "Outlines", "The dark line around the 3D models. The game has it.", Kind::Switch(true)),
     setting(0, "Outlines", "graphics.outline_width", "Width of the outlines", "0: the width of the game.", Kind::Decimal { default: 0.0, min: 0.0, max: 10.0, step: 0.1 }),
     setting(0, "Outlines", "graphics.use_outline_color", "Another colour for the outlines", "", Kind::Switch(false)),
@@ -161,6 +161,10 @@ pub const SETTINGS: [Setting; 140] = [
     setting(1, "Title screen", "title.skip_to_frame", "Start at the frame", "0: the start.", Kind::Whole { default: 0, min: 0, max: 3000 }),
     setting(1, "New game", "new_game.skip_intro", "Skip the introduction", "", Kind::Switch(false)),
     setting(1, "New game", "new_game.player_gender", "Player of a new game", "With Skip the introduction.", Kind::Choice { default: 0, names: &GENDERS }),
+    setting(1, "New game", "new_game.start_zone", "First zone", "With Skip the introduction. 65535: the first zone of the game.", Kind::Whole { default: 65535, min: 0, max: 65535 }),
+    setting(1, "New game", "new_game.start_tile_x", "First tile, across", "-1: the tile of the game.", Kind::Whole { default: -1, min: -1, max: 2000 }),
+    setting(1, "New game", "new_game.start_tile_z", "First tile, down", "-1: the tile of the game.", Kind::Whole { default: -1, min: -1, max: 2000 }),
+    setting(1, "New game", "new_game.start_facing", "First facing", "0 up, 1 down, 2 left, 3 right. 9: the facing of the game.", Kind::Whole { default: 9, min: 0, max: 9 }),
     setting(2, "Rewards", "battle.exp_multiplier", "Experience", "1: the experience of the game.", Kind::Decimal { default: 1.0, min: 0.0, max: 20.0, step: 0.5 }),
     setting(2, "Rewards", "battle.catch_multiplier", "Catch rate", "", Kind::Decimal { default: 1.0, min: 0.0, max: 20.0, step: 0.5 }),
     setting(2, "Rewards", "battle.money_multiplier", "Money", "", Kind::Decimal { default: 1.0, min: 0.0, max: 20.0, step: 0.5 }),
@@ -199,10 +203,19 @@ pub const SETTINGS: [Setting; 140] = [
     setting(3, "Walk", "overworld.no_collision", "Walk through walls", "", Kind::Switch(false)),
     setting(3, "Walk", "overworld.noclip", "Noclip", "Walk through walls; L and R go down and up.", Kind::Switch(false)),
     setting(3, "Walk", "overworld.walk_frames", "Frames for a tile when walking", "Fewer frames is faster. The game uses 7.", Kind::Choice { default: 6, names: &FRAMES }),
+    setting(3, "Camera", "camera.distance", "Third person: distance", "", Kind::Decimal { default: 152.0, min: 0.0, max: 1000.0, step: 5.0 }),
+    setting(3, "Camera", "camera.height", "Third person: height", "", Kind::Decimal { default: 32.0, min: -500.0, max: 1000.0, step: 5.0 }),
+    setting(3, "Camera", "camera.shoulder", "Third person: shoulder", "", Kind::Decimal { default: 30.0, min: -500.0, max: 500.0, step: 5.0 }),
+    setting(3, "Camera", "camera.eye_height", "First person: eye height", "", Kind::Decimal { default: 30.0, min: -500.0, max: 500.0, step: 1.0 }),
+    setting(3, "Camera", "camera.eye_offset", "First person: eye offset", "", Kind::Decimal { default: 24.0, min: -500.0, max: 500.0, step: 1.0 }),
+    setting(3, "Camera", "camera.orbit_radius", "Orbit: radius", "", Kind::Decimal { default: 320.0, min: 0.0, max: 2000.0, step: 10.0 }),
+    setting(3, "Camera", "camera.orbit_height", "Orbit: height", "", Kind::Decimal { default: 200.0, min: -500.0, max: 2000.0, step: 10.0 }),
+    setting(3, "Camera", "camera.orbit_speed", "Orbit: speed", "", Kind::Decimal { default: 0.005, min: 0.0, max: 0.1, step: 0.001 }),
     setting(3, "Walk", "overworld.run_frames", "Frames for a tile when running", "The game uses 4.", Kind::Choice { default: 3, names: &FRAMES }),
     setting(3, "People", "overworld.following_pokemon", "Pokémon that follows the player", "", Kind::Switch(false)),
     setting(3, "People", "overworld.nurse_follower", "Nurse that follows the player", "", Kind::Switch(false)),
     setting(3, "People", "overworld.swarm", "People that circle the player", "", Kind::Switch(false)),
+    setting(6, "Pokémon", "pokemon.shop", "Pokémon in the shops", "The Poké Marts sell Pokémon.", Kind::Switch(false)),
     setting(3, "People", "overworld.other_players", "Other players on the map", "", Kind::Switch(false)),
     setting(3, "Sango Studio", "overworld.reload_changed_map", "Reload the map after a change", "When you save the events or the wild Pokémon of the current map, the map loads again at your next step.", Kind::Switch(false)),
     setting(3, "People", "overworld.whos_that_pokemon", "Who's that Pokémon? game", "A character of Littleroot Town asks to name a Pokémon from its shape.", Kind::Switch(false)),
@@ -261,6 +274,7 @@ pub const SETTINGS: [Setting; 140] = [
     setting(7, "Sound", "system.cries_volume", "Pokemon cries volume", "1: the volume of the game. 0: silent. A value above 1 can distort the sound.", Kind::Decimal { default: 1.0, min: 0.0, max: 2.0, step: 0.1 }),
     setting(7, "System", "system.free_keyboard", "Free keyboard", "L and R turn the pages of all the characters; the keyboard takes every word.", Kind::Switch(false)),
     setting(7, "System", "system.performance", "Speed and memory on the screen", "", Kind::Switch(false)),
+    setting(7, "System", "system.black_box", "Black box", "Writes frame_trace.txt while the menu is open, to find a crash. It can make the game stutter.", Kind::Switch(false)),
     setting(7, "System", "system.flag_watcher", "Flag watcher", "Shows the event flags and the script variables that change, at the top-left of the top screen.", Kind::Switch(false)),
     setting(7, "System", "system.script_log", "Script log", "Shows the scripts that start, with their number and their zone, at the top-right of the top screen.", Kind::Switch(false)),
     setting(7, "System", "system.tile_info", "Tile info", "Shows the zone, the tile, the event and the weather under the player, at the bottom-left of the top screen.", Kind::Switch(false)),
