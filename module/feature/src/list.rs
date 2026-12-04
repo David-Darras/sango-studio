@@ -203,6 +203,7 @@ pub const SETTINGS: [Setting; 154] = [
     setting(3, "Walk", "overworld.no_collision", "Walk through walls", "", Kind::Switch(false)),
     setting(3, "Walk", "overworld.noclip", "Noclip", "Walk through walls; L and R go down and up.", Kind::Switch(false)),
     setting(3, "Walk", "overworld.walk_frames", "Frames for a tile when walking", "Fewer frames is faster. The game uses 7.", Kind::Choice { default: 6, names: &FRAMES }),
+    setting(3, "Walk", "overworld.run_frames", "Frames for a tile when running", "The game uses 4.", Kind::Choice { default: 3, names: &FRAMES }),
     setting(3, "Camera", "camera.distance", "Third person: distance", "", Kind::Decimal { default: 152.0, min: 0.0, max: 1000.0, step: 5.0 }),
     setting(3, "Camera", "camera.height", "Third person: height", "", Kind::Decimal { default: 32.0, min: -500.0, max: 1000.0, step: 5.0 }),
     setting(3, "Camera", "camera.shoulder", "Third person: shoulder", "", Kind::Decimal { default: 30.0, min: -500.0, max: 500.0, step: 5.0 }),
@@ -211,15 +212,13 @@ pub const SETTINGS: [Setting; 154] = [
     setting(3, "Camera", "camera.orbit_radius", "Orbit: radius", "", Kind::Decimal { default: 320.0, min: 0.0, max: 2000.0, step: 10.0 }),
     setting(3, "Camera", "camera.orbit_height", "Orbit: height", "", Kind::Decimal { default: 200.0, min: -500.0, max: 2000.0, step: 10.0 }),
     setting(3, "Camera", "camera.orbit_speed", "Orbit: speed", "", Kind::Decimal { default: 0.005, min: 0.0, max: 0.1, step: 0.001 }),
-    setting(3, "Walk", "overworld.run_frames", "Frames for a tile when running", "The game uses 4.", Kind::Choice { default: 3, names: &FRAMES }),
     setting(3, "People", "overworld.following_pokemon", "Pokémon that follows the player", "", Kind::Switch(false)),
     setting(3, "People", "overworld.nurse_follower", "Nurse that follows the player", "", Kind::Switch(false)),
     setting(3, "People", "overworld.swarm", "People that circle the player", "", Kind::Switch(false)),
-    setting(6, "Pokémon", "pokemon.shop", "Pokémon in the shops", "The Poké Marts sell Pokémon.", Kind::Switch(false)),
     setting(3, "People", "overworld.other_players", "Other players on the map", "", Kind::Switch(false)),
-    setting(3, "Sango Studio", "overworld.reload_changed_map", "Reload the map after a change", "When you save the events or the wild Pokémon of the current map, the map loads again at your next step.", Kind::Switch(false)),
     setting(3, "People", "overworld.whos_that_pokemon", "Who's that Pokémon? game", "A character of Littleroot Town asks to name a Pokémon from its shape.", Kind::Switch(false)),
     setting(3, "People", "overworld.example_characters", "Example characters of the plugin", "", Kind::Switch(false)),
+    setting(3, "Sango Studio", "overworld.reload_changed_map", "Reload the map after a change", "When you save the events or the wild Pokémon of the current map, the map loads again at your next step.", Kind::Switch(false)),
     setting(3, "Fly on a Pokémon", "flight.enabled", "Fly on a Pokémon", "", Kind::Switch(false)),
     setting(3, "Fly on a Pokémon", "flight.species", "Flying Pokémon", "", Kind::Species(398)),
     setting(3, "Fly on a Pokémon", "flight.size", "Its size", "", Kind::Decimal { default: 0.5, min: 0.1, max: 3.0, step: 0.1 }),
@@ -260,6 +259,7 @@ pub const SETTINGS: [Setting; 154] = [
     setting(6, "Pokémon", "pokemon.summary_editor", "Pokémon editor in the Summary", "Press Y in the Summary screen.", Kind::Switch(false)),
     setting(6, "Pokémon", "pokemon.no_ev_limit", "No limit of the base points", "", Kind::Switch(false)),
     setting(6, "Pokémon", "pokemon.mega_mime_jr", "Mega Evolution of Mime Jr.", "With the Life Orb. It needs its model.", Kind::Switch(false)),
+    setting(6, "Pokémon", "pokemon.shop", "Pokémon in the shops", "The Poké Marts sell Pokémon.", Kind::Switch(false)),
     setting(6, "Day Care", "pokemon.instant_egg_hatch", "Eggs hatch at once", "", Kind::Switch(false)),
     setting(6, "Day Care", "pokemon.instant_max_exp", "Day Care gives the highest level", "", Kind::Switch(false)),
     setting(6, "Random", "pokemon.random_gifts", "Random gift Pokémon", "", Kind::Switch(false)),
@@ -347,6 +347,21 @@ pub fn format(choices: &Choices) -> String {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    /// A group of a tab is one run of lines: a line of another group in the middle would make the page draw the group two times.
+    #[test]
+    fn every_group_is_in_one_run() {
+        let mut seen: Vec<(usize, &str)> = Vec::new();
+        let mut last: Option<(usize, &str)> = None;
+        for setting in SETTINGS.iter() {
+            let now = (setting.tab, setting.group);
+            if last != Some(now) {
+                assert!(!seen.contains(&now), "the group {:?} of the tab {} is cut in two at {}", now.1, now.0, setting.key);
+                seen.push(now);
+                last = Some(now);
+            }
+        }
+    }
 
     #[test]
     fn the_file_is_read_back() {
