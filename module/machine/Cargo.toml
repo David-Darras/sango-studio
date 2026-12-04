@@ -1,0 +1,13 @@
+[package]
+name = "sango-machine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The TM/HM page of Sango Studio: the move that each TM and HM teaches, and the Pokémon that can learn it."
+
+[dependencies]
+sango-core.workspace = true
+sango-species-base.workspace = true
+sango-species.workspace = true
+sango-ui.workspace = true
+rfd.workspace = true

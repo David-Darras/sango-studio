@@ -51,6 +51,7 @@ static REGISTRY: RwLock<Option<Registry>> = RwLock::new(None);
 
 /// Reads the new moves of the SD card again, at most one time each second. Call it at the start of a page that has a menu of moves.
 pub fn refresh(sd: Option<&SdCard>) {
+    crate::machines::refresh(sd);
     let due = REGISTRY.read().map_or(false, |r| r.as_ref().and_then(|r| r.read_at).map_or(true, |at| at.elapsed() >= Duration::from_secs(1)));
     if !due {
         return;

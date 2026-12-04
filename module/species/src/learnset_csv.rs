@@ -42,7 +42,7 @@
 
 use crate::data::SpeciesData;
 use crate::learnset::{machine_is_set, move_name, set_machine, Slot};
-use crate::machines::MACHINES;
+use crate::machines::{moves as machine_moves, MACHINES};
 use crate::move_names::MOVE;
 use crate::{file_index, sd_path, SPECIES_COUNT};
 use sango_core::learnset::{self, EggMoves, LevelUp, LevelUpMove, MAX_LEVEL_UP_MOVES};
@@ -159,7 +159,7 @@ pub fn export(library: &Library) -> String {
             }
             if let Some(data) = library.data(species, form) {
                 for bit in (0..MACHINES.len()).filter(|&bit| machine_is_set(&data, bit)) {
-                    line(&mut out, species, form, Group::Machine, None, MACHINES[bit]);
+                    line(&mut out, species, form, Group::Machine, None, machine_moves()[bit]);
                 }
                 for (_, id) in Slot::all().into_iter().filter(|(slot, _)| slot.is_set(&data)) {
                     line(&mut out, species, form, Group::Tutor, None, id);
@@ -285,7 +285,7 @@ pub fn apply(rows: &[Row], library: &Library, sd: &SdCard) -> Result<Report, Str
             Group::Machine => {
                 let bits = entry.machines.get_or_insert_with(Vec::new);
                 if id != 0 {
-                    match MACHINES.iter().position(|&m| m == id) {
+                    match machine_moves().iter().position(|&m| m == id) {
                         Some(bit) if seen.insert((species, form, row.group, id)) => bits.push(bit),
                         Some(_) => errors.push(format!("the species {species} form {form} has the TM or HM {} two times", move_name(id))),
                         None => errors.push(format!("{} is not the move of a TM or an HM", move_name(id))),

@@ -142,7 +142,7 @@ pub const WILD_STYLES: [&str; 2] = ["Each place has its own species", "A species
 pub const TABS: [&str; 9] = ["Graphics", "Start", "Battle", "Overworld", "Weather and time", "Maps", "Pokémon", "System", "Randomizer"];
 
 /// Every setting, in the order of the page.
-pub const SETTINGS: [Setting; 154] = [
+pub const SETTINGS: [Setting; 156] = [
     setting(0, "Outlines", "graphics.outlines", "Outlines", "The dark line around the 3D models. The game has it.", Kind::Switch(true)),
     setting(0, "Outlines", "graphics.outline_width", "Width of the outlines", "0: the width of the game.", Kind::Decimal { default: 0.0, min: 0.0, max: 10.0, step: 0.1 }),
     setting(0, "Outlines", "graphics.use_outline_color", "Another colour for the outlines", "", Kind::Switch(false)),
@@ -204,6 +204,8 @@ pub const SETTINGS: [Setting; 154] = [
     setting(3, "Walk", "overworld.noclip", "Noclip", "Walk through walls; L and R go down and up.", Kind::Switch(false)),
     setting(3, "Walk", "overworld.walk_frames", "Frames for a tile when walking", "Fewer frames is faster. The game uses 7.", Kind::Choice { default: 6, names: &FRAMES }),
     setting(3, "Walk", "overworld.run_frames", "Frames for a tile when running", "The game uses 4.", Kind::Choice { default: 3, names: &FRAMES }),
+    setting(3, "Fishing", "overworld.fishing_instant_bite", "Instant bite", "The fish bites at once after the cast. The game still decides if a Pokémon comes.", Kind::Switch(false)),
+    setting(3, "Fishing", "overworld.fishing_no_escape", "The fish never escapes", "You have all the time to pull the rod when the fish bites.", Kind::Switch(false)),
     setting(3, "Camera", "camera.distance", "Third person: distance", "", Kind::Decimal { default: 152.0, min: 0.0, max: 1000.0, step: 5.0 }),
     setting(3, "Camera", "camera.height", "Third person: height", "", Kind::Decimal { default: 32.0, min: -500.0, max: 1000.0, step: 5.0 }),
     setting(3, "Camera", "camera.shoulder", "Third person: shoulder", "", Kind::Decimal { default: 30.0, min: -500.0, max: 500.0, step: 5.0 }),

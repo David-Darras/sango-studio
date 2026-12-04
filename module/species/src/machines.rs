@@ -38,6 +38,68 @@ pub const MACHINES: [u16; 107] = [
 /// The number of TMs. The next bits are the HMs.
 pub const TM_COUNT: usize = 100;
 
+/// The file of the SD card that gives a TM or an HM another move: a line `number,move` for each machine that changed. The number is
+/// 1 to 100 for TM01 to TM100, then 101 to 107 for HM01 to HM07.
+pub const PATH: &str = "machine/moves.csv";
+
+/// The text of the file for these moves: the machines that are not the ones of the game.
+pub fn moves_text(moves: &[u16; 107]) -> String {
+    let mut text = String::from("# machine,move
+");
+    for (bit, (&now, &game)) in moves.iter().zip(MACHINES.iter()).enumerate() {
+        if now != game {
+            text.push_str(&format!("{},{}
+", bit + 1, now));
+        }
+    }
+    text
+}
+
+/// The moves that a text gives: a machine that the text does not name keeps the move of the game. A bad line is skipped.
+pub fn read_moves(text: &str) -> [u16; 107] {
+    let mut moves = MACHINES;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut part = line.split(',').map(|word| word.trim().parse::<u32>());
+        if let (Some(Ok(number)), Some(Ok(id))) = (part.next(), part.next()) {
+            if (1..=107).contains(&number) && (1..=u16::MAX as u32).contains(&id) {
+                moves[number as usize - 1] = id as u16;
+            }
+        }
+    }
+    moves
+}
+
+/// The moves of the machines as the SD card has them.
+pub fn load_moves(sd: Option<&sango_core::SdCard>) -> [u16; 107] {
+    sd.and_then(|sd| sd.read(PATH)).map_or(MACHINES, |bytes| read_moves(&String::from_utf8_lossy(&bytes)))
+}
+
+static CURRENT: std::sync::RwLock<Option<([u16; 107], std::time::Instant)>> = std::sync::RwLock::new(None);
+
+/// The move of each machine now: the SD card first, then the game. Call [`refresh`] before, or [`set_moves`] after a change.
+pub fn moves() -> [u16; 107] {
+    CURRENT.read().ok().and_then(|guard| guard.map(|(moves, _)| moves)).unwrap_or(MACHINES)
+}
+
+/// Reads the file of the SD card again, at most one time each second.
+pub fn refresh(sd: Option<&sango_core::SdCard>) {
+    let due = CURRENT.read().map_or(false, |guard| guard.map_or(true, |(_, at)| at.elapsed() >= std::time::Duration::from_secs(1)));
+    if due {
+        set_moves(load_moves(sd));
+    }
+}
+
+/// Gives the moves that the lists show now.
+pub fn set_moves(moves: [u16; 107]) {
+    if let Ok(mut guard) = CURRENT.write() {
+        *guard = Some((moves, std::time::Instant::now()));
+    }
+}
+
 /// The name of the machine of a bit: "TM06", "HM01".
 pub fn machine_name(bit: usize) -> String {
     if bit < TM_COUNT {
@@ -63,6 +125,30 @@ mod test {
 
     fn name(id: u16) -> &'static str {
         MOVE[id as usize - 1]
+    }
+
+    #[test]
+    fn the_moves_of_the_machines_go_through_a_text() {
+        assert_eq!(moves_text(&MACHINES), "# machine,move
+");
+        assert_eq!(read_moves(&moves_text(&MACHINES)), MACHINES);
+        let mut moves = MACHINES;
+        moves[5] = 33;
+        moves[106] = 1;
+        let text = moves_text(&moves);
+        assert_eq!(text, "# machine,move
+6,33
+107,1
+");
+        assert_eq!(read_moves(&text), moves);
+        // A bad line, a number out of range and a comment are skipped.
+        assert_eq!(read_moves("# note
+x,3
+0,5
+108,5
+7,0
+7
+"), MACHINES);
     }
 
     #[test]

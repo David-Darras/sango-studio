@@ -36,7 +36,7 @@ pub struct Change {
 const EXAMPLES: usize = 6;
 
 /// The groups: the start of the folder, and what the files are. The first group that fits is used: the long starts come first.
-const AREAS: [(&str, &str); 38] = [
+const AREAS: [(&str, &str); 39] = [
     ("species/cry", "Cries of the species"),
     ("species/icon", "Icons of the species"),
     ("species/picture", "Pictures of the Pokédex"),
@@ -74,6 +74,7 @@ const AREAS: [(&str, &str); 38] = [
     ("title", "Title screen"),
     ("camera", "Cameras"),
     ("shop", "Shop"),
+    ("machine", "TMs and HMs"),
     ("features.ini", "Settings of the plugin"),
 ];
 

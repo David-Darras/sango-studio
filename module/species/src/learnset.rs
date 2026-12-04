@@ -28,7 +28,7 @@
 
 use crate::data::SpeciesData;
 use crate::learnset_csv;
-use crate::machines::{machine_name, BP_TUTORS, MACHINES};
+use crate::machines::{machine_name, moves as machine_moves, BP_TUTORS, MACHINES};
 use crate::move_names::MOVE;
 use sango_core::learnset::{self, EggMoves, LevelUp, LevelUpMove, MAX_LEVEL_UP_MOVES};
 use sango_core::moves::{Category, MoveTable};
@@ -1170,13 +1170,14 @@ impl Learnset {
 
     /// The TMs and HMs that the species can learn.
     fn machine_table(&mut self, ui: &mut egui::Ui, data: &mut SpeciesData) {
+        let machines = machine_moves();
         let learned_count = (0..MACHINES.len()).filter(|&bit| machine_is_set(data, bit)).count();
         ui.horizontal(|ui| {
             let add = ui.add(egui::Button::new(egui::RichText::new("+ Add a TM or HM").color(color::WHITE)).fill(color::ACCENT));
             let choices: Vec<Choice> = if ui.memory(|m| m.any_popup_open()) {
                 (0..MACHINES.len())
                     .filter(|&bit| !machine_is_set(data, bit))
-                    .map(|bit| Choice { label: format!("{} {}", machine_name(bit), move_name(MACHINES[bit])), kind: self.moves.as_ref().and_then(|t| t.get(MACHINES[bit] as usize)).map(|m| m.kind), value: bit })
+                    .map(|bit| Choice { label: format!("{} {}", machine_name(bit), move_name(machines[bit])), kind: self.moves.as_ref().and_then(|t| t.get(machines[bit] as usize)).map(|m| m.kind), value: bit })
                     .collect()
             } else {
                 Vec::new()
@@ -1194,8 +1195,8 @@ impl Learnset {
         let (sort_col, sort_desc) = self.sort[3];
         let mut learned: Vec<usize> = (0..MACHINES.len()).filter(|&bit| machine_is_set(data, bit)).collect();
         learned.sort_by(|&bit_a, &bit_b| {
-            let id_a = MACHINES[bit_a];
-            let id_b = MACHINES[bit_b];
+            let id_a = machines[bit_a];
+            let id_b = machines[bit_b];
             let name_a = machine_name(bit_a);
             let name_b = machine_name(bit_b);
             compare_moves(
@@ -1217,8 +1218,8 @@ impl Learnset {
             let row = Self::row(ui);
             ui.painter().rect_filled(egui::Rect::from_center_size(column(row, 0).left_center() + egui::vec2(31.0, 0.0), egui::vec2(62.0, 24.0)), egui::Rounding::same(12.0), color::SURFACE_STRONG);
             ui.painter().text(column(row, 0).left_center() + egui::vec2(31.0, 0.0), egui::Align2::CENTER_CENTER, machine_name(bit), egui::FontId::proportional(12.5), color::TEXT);
-            self.move_cell(ui, row, MACHINES[bit], None);
-            self.move_columns(ui, row, MACHINES[bit]);
+            self.move_cell(ui, row, machines[bit], None);
+            self.move_columns(ui, row, machines[bit]);
             if trash_button(ui, column(row, 7)) {
                 remove = Some(bit);
             }

@@ -75,7 +75,8 @@ pub const ARCHIVE: usize = 195;
 pub use extras::{is_species, max_species, species_ids, species_name};
 pub use names::{is_unused_rate, LEVELING_RATE, SPECIES};
 pub use sango_species_base::{rate_names, set_rate_name};
-pub use learners::{move_learners, Learners, WAYS as LEARNING_WAYS};
+pub use learners::{machine_learners, move_learners, Learners, WAYS as LEARNING_WAYS};
+pub use machines::{load_moves as load_machine_moves, machine_name, moves_text as machine_moves_text, set_moves as set_machine_moves, read_moves as read_machine_moves, MACHINES as GAME_MACHINES, PATH as MACHINE_PATH, TM_COUNT};
 pub use table::SpeciesTable;
 
 /// A GLB file of a model of the game that is a plain BCH with its textures (the models of the trainers): the skeleton, the meshes and

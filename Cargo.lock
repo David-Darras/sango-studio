@@ -2922,6 +2922,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sango-machine"
+version = "0.1.0"
+dependencies = [
+ "rfd",
+ "sango-core",
+ "sango-species",
+ "sango-species-base",
+ "sango-ui",
+]
+
+[[package]]
 name = "sango-modelport"
 version = "0.1.0"
 dependencies = [
@@ -3145,6 +3156,7 @@ dependencies = [
  "sango-item",
  "sango-layout",
  "sango-leveling-rate",
+ "sango-machine",
  "sango-move",
  "sango-music",
  "sango-nature",
