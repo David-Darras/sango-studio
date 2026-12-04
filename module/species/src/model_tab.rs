@@ -19,6 +19,7 @@
 //! a point of view that the user turns with the mouse and zooms with the wheel, and lists the pictures that paint it.
 //! The drawing is made on the processor (see `sango_core::render`): the window shows its result as one picture.
 
+use crate::egg_design::{self, Entry as EggEntry, List as EggList};
 use crate::idle_effect::{self, Entry as IdleEntry, List as IdleList, Played};
 use sango_core::animation::Look;
 use sango_core::model::{first_bone_name, parse_model, parse_textures, Model, Texture};
@@ -281,6 +282,8 @@ pub struct ModelTab {
     idle_time: f32,
     idle_tick: Option<std::time::Instant>,
     idle_status: Option<(bool, String)>,
+    egg_list: Option<EggList>,
+    egg_status: Option<(bool, String)>,
     /// The glow card: the species and the model, the attack that lights a part (none: no card), and whether the glow stays on.
     glow: Option<(usize, u8, Option<usize>, bool)>,
     /// The glow of the model that is shown, to draw it on the waiting motions when it stays on.
@@ -322,7 +325,7 @@ fn pick_model_file() -> Option<PathBuf> {
 
 impl Default for ModelTab {
     fn default() -> Self {
-        ModelTab { archive: None, sd_folder: None, sd_models: None, form: 0, shiny: false, camera: Camera::default(), loaded: None, error: None, picture: None, dirty: true, thumbnails: HashMap::new(), retired: Default::default(), status: None, playing: None, running: false, frame: 0.0, clock: 0.0, last_tick: None, focus: None, slow: false, female: false, shows_own_model: true, top_form: 0, variants: Vec::new(), variants_of: None, job: None, sd_root: None, dump_root: None, import_scale: 1.0, import_for: None, imported: None, pick_model_file, idle_list: None, idle_played: None, idle_time: 0.0, idle_tick: None, idle_status: None, glow: None, glow_plan: None, shown_species: 0 }
+        ModelTab { archive: None, sd_folder: None, sd_models: None, form: 0, shiny: false, camera: Camera::default(), loaded: None, error: None, picture: None, dirty: true, thumbnails: HashMap::new(), retired: Default::default(), status: None, playing: None, running: false, frame: 0.0, clock: 0.0, last_tick: None, focus: None, slow: false, female: false, shows_own_model: true, top_form: 0, variants: Vec::new(), variants_of: None, job: None, sd_root: None, dump_root: None, import_scale: 1.0, import_for: None, imported: None, pick_model_file, idle_list: None, idle_played: None, idle_time: 0.0, idle_tick: None, idle_status: None, egg_list: None, egg_status: None, glow: None, glow_plan: None, shown_species: 0 }
     }
 }
 
@@ -874,6 +877,8 @@ impl ModelTab {
         ui.add_space(8.0);
         self.idle_card(ui, species);
         ui.add_space(8.0);
+        self.egg_card(ui, species);
+        ui.add_space(8.0);
         self.glow_card(ui, species);
         self.motions(ui);
         ui.add_space(8.0);
@@ -929,6 +934,98 @@ impl ModelTab {
             self.status = None;
         }
         ui.add_space(8.0);
+    }
+
+    /// Reads the list of the egg designs from the SD card, one time.
+    fn read_egg_list(&mut self) {
+        if self.egg_list.is_some() {
+            return;
+        }
+        let Some(root) = self.sd_root.clone() else { return };
+        let text = sango_core::SdCard::open(&root).ok().and_then(|sd| sd.read(egg_design::PATH)).map(|bytes| String::from_utf8_lossy(&bytes).to_string());
+        self.egg_list = Some(text.map_or_else(EggList::default, |text| EggList::parse(&text)));
+    }
+
+    /// Writes the list of the egg designs on the SD card.
+    fn save_egg_list(&mut self) {
+        let (Some(root), Some(list)) = (self.sd_root.clone(), self.egg_list.as_ref()) else { return };
+        let result = sango_core::SdCard::open(&root).and_then(|sd| sd.write(egg_design::PATH, list.text().as_bytes()));
+        self.egg_status = Some(match result {
+            Ok(_) => (true, "Saved. The game reads the list when it starts.".to_string()),
+            Err(message) => (false, message),
+        });
+    }
+
+    /// Writes the file of the Egg of the hatching sequence for a design: the model of the design in place of the Egg of the sequence.
+    fn write_hatch_file(&self, design_species: u16, design_form: u8) -> Result<(), String> {
+        let root = self.sd_root.clone().ok_or("The SD card of Studio is not set.")?;
+        let dump_root = self.dump_root.clone().ok_or("The dump of the game is not set.")?;
+        let dump = Dump::open(&dump_root)?;
+        let archive_152 = Garc::open(&dump.archive(152))?;
+        let original = crate::hatch_egg::original(&archive_152)?;
+        let glb = self
+            .glb(usize::from(design_species), design_form)
+            .or_else(|| self.glb(usize::from(design_species), 0))
+            .ok_or("This species has no model.")??;
+        let file = crate::hatch_egg::build(&glb, &original)?;
+        sango_core::SdCard::open(&root)?.write(&crate::hatch_egg::path(design_species, design_form), &file).map(|_| ())
+    }
+
+    /// The card of the egg design: the model and the icon that the Egg of this species shows.
+    fn egg_card(&mut self, ui: &mut egui::Ui, species: usize) {
+        self.read_egg_list();
+        let Ok(species_number) = u16::try_from(species) else { return };
+        let form = i16::try_from(self.top_form).unwrap_or(0);
+        let current = self.egg_list.as_ref().and_then(|list| list.find(species, self.top_form));
+        let had = current.is_some();
+        let mut entry = current.unwrap_or(EggEntry { species: species_number, form, design_species: 0, design_form: 0 });
+        let old = entry;
+        let mut all_forms = entry.form == -1;
+        let mut remove = false;
+        let mut write_again = false;
+        widget::card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(widget::title("Egg design"));
+                widget::help(ui, "The model and the icon that the Egg of this species shows, in place of the Egg of the game, also when it hatches. It can be the model of any species, or an Egg model that a pack added. The plugin needs the setting Egg designs. The button Write the hatching Egg makes the file of the hatching sequence again, after the model of the design changed.");
+            });
+            let mut design = (usize::from(entry.design_species), usize::from(entry.design_form));
+            if crate::menus::pokemon_menu(ui, "egg_design_pick", &mut design, 260.0, None, Some("Egg of the game")) {
+                entry.design_species = u16::try_from(design.0).unwrap_or(0);
+                entry.design_form = u8::try_from(design.1).unwrap_or(0);
+            }
+            if had {
+                widget::checkbox(ui, &mut all_forms, "All the forms").on_hover_text("The design is for the Egg of all the forms of the species.");
+                if entry.design_species != 0 && widget::button(ui, "Write the hatching Egg") {
+                    write_again = true;
+                }
+            }
+        });
+        entry.form = if all_forms { -1 } else { form };
+        // No design chosen: the Egg keeps the look of the game.
+        remove |= had && entry.design_species == 0;
+        let wanted_file = ((entry != old || write_again) && entry.design_species != 0).then_some((entry.design_species, entry.design_form));
+        let Some(list) = self.egg_list.as_mut() else { return };
+        if remove {
+            list.remove(old.species, old.form);
+            self.save_egg_list();
+        } else if entry != old && entry.design_species != 0 {
+            list.remove(old.species, old.form);
+            if list.set(entry) {
+                self.save_egg_list();
+            } else {
+                self.egg_status = Some((false, format!("The list holds {} designs at most.", egg_design::MAX_ENTRIES)));
+            }
+        }
+        // The Egg of the hatching sequence is a model of its own: it gets the model of the design too.
+        if let Some((species, form)) = wanted_file {
+            self.egg_status = Some(match self.write_hatch_file(species, form) {
+                Ok(()) => (true, "Saved. The game reads the list when it starts.".to_string()),
+                Err(message) => (false, format!("The hatching Egg was not written: {message}")),
+            });
+        }
+        if let Some((good, message)) = &self.egg_status {
+            ui.label(egui::RichText::new(message).color(if *good { color::GREEN } else { color::ROSE }));
+        }
     }
 
     /// Reads the list of the idle effects from the SD card, one time.
