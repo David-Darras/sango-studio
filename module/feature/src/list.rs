@@ -142,7 +142,7 @@ pub const WILD_STYLES: [&str; 2] = ["Each place has its own species", "A species
 pub const TABS: [&str; 9] = ["Graphics", "Start", "Battle", "Overworld", "Weather and time", "Maps", "Pokémon", "System", "Randomizer"];
 
 /// Every setting, in the order of the page.
-pub const SETTINGS: [Setting; 136] = [
+pub const SETTINGS: [Setting; 140] = [
     setting(0, "Outlines", "graphics.outlines", "Outlines", "The dark line around the 3D models. The game has it.", Kind::Switch(true)),
     setting(0, "Outlines", "graphics.outline_width", "Width of the outlines", "0: the width of the game.", Kind::Decimal { default: 0.0, min: 0.0, max: 10.0, step: 0.1 }),
     setting(0, "Outlines", "graphics.use_outline_color", "Another colour for the outlines", "", Kind::Switch(false)),
@@ -261,6 +261,10 @@ pub const SETTINGS: [Setting; 136] = [
     setting(7, "Sound", "system.cries_volume", "Pokemon cries volume", "1: the volume of the game. 0: silent. A value above 1 can distort the sound.", Kind::Decimal { default: 1.0, min: 0.0, max: 2.0, step: 0.1 }),
     setting(7, "System", "system.free_keyboard", "Free keyboard", "L and R turn the pages of all the characters; the keyboard takes every word.", Kind::Switch(false)),
     setting(7, "System", "system.performance", "Speed and memory on the screen", "", Kind::Switch(false)),
+    setting(7, "System", "system.flag_watcher", "Flag watcher", "Shows the event flags and the script variables that change, at the top-left of the top screen.", Kind::Switch(false)),
+    setting(7, "System", "system.script_log", "Script log", "Shows the scripts that start, with their number and their zone, at the top-right of the top screen.", Kind::Switch(false)),
+    setting(7, "System", "system.tile_info", "Tile info", "Shows the zone, the tile, the event and the weather under the player, at the bottom-left of the top screen.", Kind::Switch(false)),
+    setting(7, "System", "system.crash_report", "Crash report", "Keeps the last scripts, the zone and the process in the file crash_report.txt on the SD card, to read after a crash or a freeze.", Kind::Switch(false)),
     setting(7, "System", "system.change_message", "Message after a change", "The game shows what it read again from Sango Studio.", Kind::Switch(false)),
     setting(8, "Seed", "random.seed", "Seed of the fixed values", "The same seed gives the same game. Used by every setting set to Fixed seed.", Kind::Whole { default: 1, min: 0, max: 999999999 }),
     setting(8, "Species", "random.stats", "Base stats", "The six base stats of every species. The values with a fixed seed are the same every time; with new values, they change at each start of the game. The total of the stats keeps the limits 5 to 255 for each stat; Shedinja keeps its HP.", Kind::Choice { default: 0, names: &RANDOM_MODES }),

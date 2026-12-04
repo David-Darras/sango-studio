@@ -50,6 +50,7 @@ sango-save = { path = "module/save" }
 sango-layout = { path = "module/layout" }
 sango-battle = { path = "module/battle" }
 sango-stage = { path = "module/stage" }
+sango-check = { path = "module/check" }
 
 # The code of the studio compiles fast with few optimizations. The libraries (egui, wgpu, image, the decoders) change
 # rarely: they are optimized fully once, so the 3D views and the decoding stay fast. The debug information keeps only

@@ -119,6 +119,8 @@ impl App {
             // Tools.
             Box::new(sango_packs::Packs::default()),
             Box::new(sango_feature::FeaturePage::default()),
+            Box::new(sango_check::CheckPage::default()),
+            Box::new(sango_check::ChangesPage::default()),
             Box::new(sango_archive::Archive::default()),
         ]
     }
