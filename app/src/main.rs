@@ -106,6 +106,7 @@ impl App {
             Box::new(sango_overworld::Overworld::default()),
             Box::new(sango_zone::ZonePage::default()),
             Box::new(sango_weather::WeatherPage::default()),
+            Box::new(sango_shop::ShopPage::default()),
             Box::new(sango_encounter::EncounterPage::default()),
             Box::new(sango_player::PlayerPage::default()),
             Box::new(sango_character::Character::default()),

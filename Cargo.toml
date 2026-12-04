@@ -35,6 +35,7 @@ sango-trainer = { path = "module/trainer" }
 sango-choreography = { path = "module/choreography" }
 sango-effect = { path = "module/effect" }
 sango-weather = { path = "module/weather" }
+sango-shop = { path = "module/shop" }
 sango-script = { path = "module/script" }
 sango-encounter = { path = "module/encounter" }
 sango-formula = { path = "module/formula" }

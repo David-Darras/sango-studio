@@ -31,7 +31,7 @@ const RECENT_SIGNATURE: &[u8; 4] = b"SLST";
 const RECENT_MAX: usize = 16;
 
 /// The paths in the folder of the studio that the plugin reads: the other files stay on the computer. A folder ends with `/`.
-const PUBLISHED: [&str; 39] = [
+const PUBLISHED: [&str; 40] = [
     "reload.bin",
     "names/",
     "font/",
@@ -70,6 +70,7 @@ const PUBLISHED: [&str; 39] = [
     "player/",
     "title/",
     "weather/",
+    "shop/",
     "features.ini",
 ];
 
