@@ -142,7 +142,7 @@ pub const WILD_STYLES: [&str; 2] = ["Each place has its own species", "A species
 pub const TABS: [&str; 9] = ["Graphics", "Start", "Battle", "Overworld", "Weather and time", "Maps", "Pokémon", "System", "Randomizer"];
 
 /// Every setting, in the order of the page.
-pub const SETTINGS: [Setting; 156] = [
+pub const SETTINGS: [Setting; 159] = [
     setting(0, "Outlines", "graphics.outlines", "Outlines", "The dark line around the 3D models. The game has it.", Kind::Switch(true)),
     setting(0, "Outlines", "graphics.outline_width", "Width of the outlines", "0: the width of the game.", Kind::Decimal { default: 0.0, min: 0.0, max: 10.0, step: 0.1 }),
     setting(0, "Outlines", "graphics.use_outline_color", "Another colour for the outlines", "", Kind::Switch(false)),
@@ -175,6 +175,8 @@ pub const SETTINGS: [Setting; 156] = [
     setting(2, "Rules", "battle.inverse_stats", "Physical and special stats swapped", "", Kind::Switch(false)),
     setting(2, "Rules", "battle.metronome_only", "Every move is Metronome", "", Kind::Switch(false)),
     setting(2, "Rules", "battle.shared_team_hp", "The team faints together", "", Kind::Switch(false)),
+    setting(2, "Rules", "battle.always_escape_wild", "Always run away from a wild Pokémon", "Run never fails in a wild battle, and no trapping ability or move stops it. A battle of the story that forbids it still forbids it.", Kind::Switch(false)),
+    setting(2, "Rules", "battle.escape_from_trainers", "Run away from a trainer", "The Run command works in a trainer battle.", Kind::Switch(false)),
     setting(2, "Screen", "battle.type_helper", "Effectiveness of the moves", "", Kind::Switch(false)),
     setting(2, "Screen", "battle.hp_gradient", "Colour gradient of the HP bar", "", Kind::Switch(false)),
     setting(2, "Screen", "battle.real_sizes", "Pokémon at their real sizes", "", Kind::Switch(false)),
@@ -262,6 +264,7 @@ pub const SETTINGS: [Setting; 156] = [
     setting(6, "Pokémon", "pokemon.no_ev_limit", "No limit of the base points", "", Kind::Switch(false)),
     setting(6, "Pokémon", "pokemon.mega_mime_jr", "Mega Evolution of Mime Jr.", "With the Life Orb. It needs its model.", Kind::Switch(false)),
     setting(6, "Pokémon", "pokemon.shop", "Pokémon in the shops", "The Poké Marts sell Pokémon.", Kind::Switch(false)),
+    setting(6, "Pokémon", "pokemon.starter_preview", "Real starters on the choice screen", "The starter choice screen shows the Pokémon that the game gives: shiny, form, gender and the random choices.", Kind::Switch(false)),
     setting(6, "Day Care", "pokemon.instant_egg_hatch", "Eggs hatch at once", "", Kind::Switch(false)),
     setting(6, "Day Care", "pokemon.instant_max_exp", "Day Care gives the highest level", "", Kind::Switch(false)),
     setting(6, "Random", "pokemon.random_gifts", "Random gift Pokémon", "", Kind::Switch(false)),
