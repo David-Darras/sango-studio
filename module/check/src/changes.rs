@@ -73,7 +73,7 @@ const AREAS: [(&str, &str); 38] = [
     ("player", "Player"),
     ("title", "Title screen"),
     ("camera", "Cameras"),
-    ("shop", "Shops"),
+    ("shop", "Shop"),
     ("features.ini", "Settings of the plugin"),
 ];
 

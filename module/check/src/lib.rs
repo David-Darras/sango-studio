@@ -224,7 +224,9 @@ mod test {
     use super::*;
 
     fn card() -> (SdCard, std::path::PathBuf) {
-        let folder = std::env::temp_dir().join(format!("sango_check_{}", std::process::id()));
+        static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let number = COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let folder = std::env::temp_dir().join(format!("sango_check_{}_{number}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         (SdCard::open(&folder.to_string_lossy()).unwrap(), folder)

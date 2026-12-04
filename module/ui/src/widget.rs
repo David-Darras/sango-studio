@@ -1504,7 +1504,7 @@ pub struct ActionBar<'a> {
     pub notes: ActionNotes<'a>,
 }
 
-/// The texts over the buttons of [`ActionBar`]. An empty text: only the shortcut shows (nothing for `delete` and `reset`).
+/// The texts over the buttons of [`ActionBar`]. An empty text: only the shortcut shows (nothing for `delete`).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ActionNotes<'a> {
     pub new: &'a str,
@@ -1525,11 +1525,12 @@ pub struct ActionClicks {
     pub save: bool,
 }
 
-/// The keyboard shortcuts of the top bar: Ctrl+N (+ New), Ctrl+E (Export), Ctrl+I (Import), Ctrl+S (Save).
+/// The keyboard shortcuts of the top bar: Ctrl+N (+ New), Ctrl+E (Export), Ctrl+I (Import), Ctrl+R (Reset), Ctrl+S (Save).
 pub const SHORTCUT_NEW: &str = "Ctrl+N";
 pub const SHORTCUT_EXPORT: &str = "Ctrl+E";
 pub const SHORTCUT_IMPORT: &str = "Ctrl+I";
 pub const SHORTCUT_SAVE: &str = "Ctrl+S";
+pub const SHORTCUT_RESET: &str = "Ctrl+R";
 
 /// True when the shortcut Ctrl (or Cmd) + `key` was pressed in this frame. The key is used. Nothing while a window of the page (or a
 /// menu) is open over the page.
@@ -1538,7 +1539,7 @@ pub fn shortcut(ui: &egui::Ui, key: egui::Key) -> bool {
 }
 
 /// Draws the buttons of the top bar (see [`ActionBar`]) in the current row. Gives the buttons that were clicked, or whose shortcut was
-/// pressed (Ctrl+N, Ctrl+E, Ctrl+I, Ctrl+S: the text over a button gives its shortcut).
+/// pressed (Ctrl+N, Ctrl+E, Ctrl+I, Ctrl+R, Ctrl+S: the text over a button gives its shortcut).
 pub fn action_bar(ui: &mut egui::Ui, bar: ActionBar) -> ActionClicks {
     let mut clicks = ActionClicks::default();
     let (export_text, import_text) = if bar.all { ("Export all", "Import all") } else { ("Export", "Import") };
@@ -1588,8 +1589,8 @@ pub fn action_bar(ui: &mut egui::Ui, bar: ActionBar) -> ActionClicks {
     if let Some(enabled) = bar.reset {
         room(ui);
         let (response, clicked) = ui.add_enabled_ui(enabled, |ui| button_response(ui, "Reset", None)).inner;
-        tip(response, bar.notes.reset);
-        clicks.reset = clicked;
+        tip(response, &with(bar.notes.reset, SHORTCUT_RESET));
+        clicks.reset = clicked || (enabled && shortcut(ui, egui::Key::R));
     }
     if let Some(changed) = bar.save {
         room(ui);

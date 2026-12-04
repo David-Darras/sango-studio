@@ -574,7 +574,7 @@ impl ShopPage {
 
 impl Module for ShopPage {
     fn title(&self) -> &str {
-        "Shops"
+        "Shop"
     }
 
     fn icon(&self) -> &str {
@@ -598,9 +598,9 @@ impl Module for ShopPage {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, session: &mut Session) {
-        ui.heading("Shops");
+        ui.heading("Shop");
         let Some(sd) = session.sd.clone() else {
-            widget::missing_card(ui, "Choose the SD card on the Home page to change the shops.");
+            widget::missing_card(ui, "Choose the SD card on the Home page to change the shop.");
             return;
         };
         sango_species_base::live::refresh(session);
