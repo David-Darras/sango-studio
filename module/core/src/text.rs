@@ -78,6 +78,18 @@ pub fn sd_path(language: usize, file: usize) -> String {
     format!("game_text/{}/{file}.bin", LANGUAGES[language].folder)
 }
 
+/// The archive of the texts of the story for a language (0 to 7): the speech of the characters, the signs and the other texts that the
+/// scripts show. The archives follow the order of [`LANGUAGES`], from the archive 79. The texts of a map are the file that its settings name
+/// (`script_text_file`); a file can be shared by several maps.
+pub fn story_archive(language: usize) -> usize {
+    79 + language
+}
+
+/// The place on the SD card of a file of the texts of the story, for a language (0 to 7) and the number of the file in its archive.
+pub fn story_sd_path(language: usize, file: usize) -> String {
+    format!("story_text/{}/{file}.bin", LANGUAGES[language].folder)
+}
+
 /// A file of English texts that the user changed, from the SD card: the menus of the studio show its names.
 pub fn on_card(sd: &crate::SdCard, file: usize) -> Option<TextFile> {
     const ENGLISH: usize = 2;
@@ -102,6 +114,11 @@ fn line_key(line: usize) -> u16 {
 }
 
 impl TextFile {
+    /// A file with this number of lines, all empty.
+    pub fn with_empty_lines(count: usize) -> TextFile {
+        TextFile { lines: vec![vec![0]; count], flags: vec![0; count] }
+    }
+
     /// Reads the bytes of a file.
     pub fn from_bytes(bytes: &[u8]) -> Result<TextFile, String> {
         let short = || "The file of texts is too short.".to_string();

@@ -69,6 +69,7 @@ pub fn folders() -> Vec<(String, usize)> {
         ("battle/xy_background".to_string(), 136),
     ];
     found.extend(LANGUAGES.iter().map(|language| (format!("game_text/{}", language.folder), language.archive)));
+    found.extend(LANGUAGES.iter().enumerate().map(|(at, language)| (format!("story_text/{}", language.folder), crate::text::story_archive(at))));
     found
 }
 

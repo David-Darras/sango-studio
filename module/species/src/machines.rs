@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Which move each TM, HM and tutor bit teaches.
+//! Which move each TM, HM and Battle Point tutor bit teaches.
 //!
 //! The species data has one bit for each TM and HM (`tm_hm_moves`) and one bit for each move of the
 //! tutors (`special_tutor_moves` and `bp_tutor_moves`). The bits do not say which move they mean: the game
@@ -38,15 +38,15 @@ pub const MACHINES: [u16; 107] = [
 /// The number of TMs. The next bits are the HMs.
 pub const TM_COUNT: usize = 100;
 
-/// The file of the SD card that gives a TM or an HM another move: a line `number,move` for each machine that changed. The number is
-/// 1 to 100 for TM01 to TM100, then 101 to 107 for HM01 to HM07.
+/// The file of the SD card that gives a TM, an HM or a tutor another move: a line `number,move` for each one that changed. The number
+/// is 1 to 100 for TM01 to TM100, 101 to 107 for HM01 to HM07, then 108 to 170 for the moves of the four tutors, one after the other.
 pub const PATH: &str = "machine/moves.csv";
 
 /// The text of the file for these moves: the machines that are not the ones of the game.
-pub fn moves_text(moves: &[u16; 107]) -> String {
+pub fn moves_text(moves: &[u16; ALL]) -> String {
     let mut text = String::from("# machine,move
 ");
-    for (bit, (&now, &game)) in moves.iter().zip(MACHINES.iter()).enumerate() {
+    for (bit, (&now, &game)) in moves.iter().zip(game_moves().iter()).enumerate() {
         if now != game {
             text.push_str(&format!("{},{}
 ", bit + 1, now));
@@ -56,8 +56,8 @@ pub fn moves_text(moves: &[u16; 107]) -> String {
 }
 
 /// The moves that a text gives: a machine that the text does not name keeps the move of the game. A bad line is skipped.
-pub fn read_moves(text: &str) -> [u16; 107] {
-    let mut moves = MACHINES;
+pub fn read_moves(text: &str) -> [u16; ALL] {
+    let mut moves = game_moves();
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -65,7 +65,7 @@ pub fn read_moves(text: &str) -> [u16; 107] {
         }
         let mut part = line.split(',').map(|word| word.trim().parse::<u32>());
         if let (Some(Ok(number)), Some(Ok(id))) = (part.next(), part.next()) {
-            if (1..=107).contains(&number) && (1..=u16::MAX as u32).contains(&id) {
+            if (1..=ALL as u32).contains(&number) && (1..=u16::MAX as u32).contains(&id) {
                 moves[number as usize - 1] = id as u16;
             }
         }
@@ -74,15 +74,28 @@ pub fn read_moves(text: &str) -> [u16; 107] {
 }
 
 /// The moves of the machines as the SD card has them.
-pub fn load_moves(sd: Option<&sango_core::SdCard>) -> [u16; 107] {
-    sd.and_then(|sd| sd.read(PATH)).map_or(MACHINES, |bytes| read_moves(&String::from_utf8_lossy(&bytes)))
+pub fn load_moves(sd: Option<&sango_core::SdCard>) -> [u16; ALL] {
+    sd.and_then(|sd| sd.read(PATH)).map_or_else(game_moves, |bytes| read_moves(&String::from_utf8_lossy(&bytes)))
 }
 
-static CURRENT: std::sync::RwLock<Option<([u16; 107], std::time::Instant)>> = std::sync::RwLock::new(None);
+static CURRENT: std::sync::RwLock<Option<([u16; ALL], std::time::Instant)>> = std::sync::RwLock::new(None);
 
 /// The move of each machine now: the SD card first, then the game. Call [`refresh`] before, or [`set_moves`] after a change.
 pub fn moves() -> [u16; 107] {
-    CURRENT.read().ok().and_then(|guard| guard.map(|(moves, _)| moves)).unwrap_or(MACHINES)
+    let mut machines = MACHINES;
+    machines.copy_from_slice(&current()[..MACHINE_COUNT]);
+    machines
+}
+
+/// The move of each tutor bit now, the four tutors one after the other.
+pub fn tutor_moves() -> [u16; TUTOR_COUNT] {
+    let mut tutors = [0; TUTOR_COUNT];
+    tutors.copy_from_slice(&current()[MACHINE_COUNT..]);
+    tutors
+}
+
+fn current() -> [u16; ALL] {
+    CURRENT.read().ok().and_then(|guard| guard.map(|(moves, _)| moves)).unwrap_or_else(game_moves)
 }
 
 /// Reads the file of the SD card again, at most one time each second.
@@ -94,15 +107,49 @@ pub fn refresh(sd: Option<&sango_core::SdCard>) {
 }
 
 /// Gives the moves that the lists show now.
-pub fn set_moves(moves: [u16; 107]) {
+pub fn set_moves(moves: [u16; ALL]) {
     if let Ok(mut guard) = CURRENT.write() {
         *guard = Some((moves, std::time::Instant::now()));
     }
 }
 
+/// The number of TMs and HMs.
+pub const MACHINE_COUNT: usize = 107;
+
+/// The number of moves of the four tutors together.
+pub const TUTOR_COUNT: usize = 63;
+
+/// The number of things the page changes: the machines, then the tutor moves.
+pub const ALL: usize = MACHINE_COUNT + TUTOR_COUNT;
+
+/// The move of each machine and of each tutor bit in the game.
+pub fn game_moves() -> [u16; ALL] {
+    let mut all = [0; ALL];
+    all[..MACHINE_COUNT].copy_from_slice(&MACHINES);
+    for (at, &id) in BP_TUTORS.iter().flat_map(|moves| moves.iter()).enumerate() {
+        all[MACHINE_COUNT + at] = id;
+    }
+    all
+}
+
+/// The tutor and the bit of a number of [`game_moves`] from 107 on.
+pub fn tutor_slot(number: usize) -> (usize, usize) {
+    let mut at = number - MACHINE_COUNT;
+    for (tutor, moves) in BP_TUTORS.iter().enumerate() {
+        if at < moves.len() {
+            return (tutor, at);
+        }
+        at -= moves.len();
+    }
+    (BP_TUTORS.len() - 1, 0)
+}
+
 /// The name of the machine of a bit: "TM06", "HM01".
 pub fn machine_name(bit: usize) -> String {
-    if bit < TM_COUNT {
+    if bit >= MACHINE_COUNT {
+        let (tutor, at) = tutor_slot(bit);
+        format!("Tutor {} - {}", tutor + 1, at + 1)
+    } else if bit < TM_COUNT {
         format!("TM{:02}", bit + 1)
     } else {
         format!("HM{:02}", bit - TM_COUNT + 1)
@@ -129,26 +176,34 @@ mod test {
 
     #[test]
     fn the_moves_of_the_machines_go_through_a_text() {
-        assert_eq!(moves_text(&MACHINES), "# machine,move
+        assert_eq!(moves_text(&game_moves()), "# machine,move
 ");
-        assert_eq!(read_moves(&moves_text(&MACHINES)), MACHINES);
-        let mut moves = MACHINES;
+        assert_eq!(read_moves(&moves_text(&game_moves())), game_moves());
+        let mut moves = game_moves();
         moves[5] = 33;
         moves[106] = 1;
+        moves[107] = 2;
+        moves[169] = 3;
         let text = moves_text(&moves);
         assert_eq!(text, "# machine,move
 6,33
 107,1
+108,2
+170,3
 ");
         assert_eq!(read_moves(&text), moves);
         // A bad line, a number out of range and a comment are skipped.
         assert_eq!(read_moves("# note
 x,3
 0,5
-108,5
+171,5
 7,0
 7
-"), MACHINES);
+"), game_moves());
+        assert_eq!(tutor_slot(107), (0, 0));
+        assert_eq!(tutor_slot(122), (1, 0));
+        assert_eq!(tutor_slot(169), (3, 14));
+        assert_eq!(machine_name(107), "Tutor 1 - 1");
     }
 
     #[test]

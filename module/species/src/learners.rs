@@ -16,7 +16,7 @@
 //! Who learns each move: by level, as an egg move, from a TM or an HM, or from a tutor.
 
 use crate::learnset::{machine_is_set, Slot};
-use crate::machines::{load_moves, refresh as refresh_machines, MACHINES};
+use crate::machines::{load_moves, refresh as refresh_machines, tutor_slot, ALL, MACHINES};
 use sango_core::learnset::{self, EggMoves, LevelUp};
 use sango_core::Garc;
 use sango_species_base::{data::SpeciesData, extras, file_index, game_data, sd_path, SPECIES_COUNT};
@@ -40,6 +40,7 @@ pub fn move_learners(session: &Session) -> Result<BTreeMap<u16, Learners>, Strin
     extras::refresh(sd);
     refresh_machines(sd);
     let machines = load_moves(sd);
+    let machines = &machines[..MACHINES.len()];
     let tutors = Slot::all();
     let mut found: BTreeMap<u16, Learners> = BTreeMap::new();
     let mut add = |id: u16, way: usize, who: (usize, usize)| {
@@ -79,21 +80,31 @@ pub fn move_learners(session: &Session) -> Result<BTreeMap<u16, Learners>, Strin
     Ok(found)
 }
 
-/// The species and forms that can learn each TM and HM, by the number of the machine (0 for TM01, 100 for HM01).
+/// The species and forms that can learn each TM, each HM and each tutor move, by the number of the machine (0 for TM01, 100 for HM01,
+/// 107 for the first move of the first tutor).
+
 pub fn machine_learners(session: &Session) -> Result<Vec<Vec<(usize, usize)>>, String> {
     let dump = session.dump.as_ref().ok_or("The dump is not open.")?;
     let species_garc = Garc::open(&dump.archive(sango_species_base::ARCHIVE))?;
     let sd = session.sd.as_ref();
     extras::refresh(sd);
-    let mut found = vec![Vec::new(); MACHINES.len()];
+    let mut found = vec![Vec::new(); ALL];
     for species in extras::species_ids() {
         let of_game = species <= SPECIES_COUNT;
         let game_forms = species_garc.first_file(species).filter(|_| of_game).and_then(|b| SpeciesData::from_bytes(b).ok()).map_or(1, |b| (b.total_form_count as usize).max(1));
         for form in 0..extras::form_count(species, game_forms) {
             let data = sd.and_then(|sd| sd.read(&sd_path(species, form))).and_then(|b| SpeciesData::from_bytes(&b).ok()).or_else(|| game_data(&species_garc, species, form));
             if let Some(data) = data {
-                for (_, list) in found.iter_mut().enumerate().filter(|(bit, _)| machine_is_set(&data, *bit)) {
-                    list.push((species, form));
+                for (bit, list) in found.iter_mut().enumerate() {
+                    let set = if bit < MACHINES.len() {
+                        machine_is_set(&data, bit)
+                    } else {
+                        let (tutor, at) = tutor_slot(bit);
+                        Slot::Bp(tutor, at).is_set(&data)
+                    };
+                    if set {
+                        list.push((species, form));
+                    }
                 }
             }
         }

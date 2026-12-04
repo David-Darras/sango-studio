@@ -28,7 +28,7 @@
 
 use crate::data::SpeciesData;
 use crate::learnset_csv;
-use crate::machines::{machine_name, moves as machine_moves, BP_TUTORS, MACHINES};
+use crate::machines::{machine_name, moves as machine_moves, tutor_moves, BP_TUTORS, MACHINES};
 use crate::move_names::MOVE;
 use sango_core::learnset::{self, EggMoves, LevelUp, LevelUpMove, MAX_LEVEL_UP_MOVES};
 use sango_core::moves::{Category, MoveTable};
@@ -185,7 +185,8 @@ impl Slot {
     /// Every tutor move of the game, with its move number.
     pub(crate) fn all() -> Vec<(Slot, u16)> {
         let special = (0..SPECIAL_TUTORS.len()).map(|bit| (Slot::Special(bit), move_id(SPECIAL_TUTORS[bit]).unwrap_or(0)));
-        let bp = BP_TUTORS.iter().enumerate().flat_map(|(tutor, moves)| moves.iter().enumerate().map(move |(bit, &id)| (Slot::Bp(tutor, bit), id)));
+        let now = tutor_moves();
+        let bp = BP_TUTORS.iter().enumerate().flat_map(|(tutor, moves)| (0..moves.len()).map(move |bit| (tutor, bit))).enumerate().map(|(at, (tutor, bit))| (Slot::Bp(tutor, bit), now[at]));
         special.chain(bp).collect()
     }
 

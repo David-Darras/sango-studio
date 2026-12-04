@@ -13,26 +13,29 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! The TM/HM page: the move that each TM and HM teaches.
+//! The TM/HM page: the move that each TM, HM and Battle Point tutor teaches.
 //!
-//! The game has 100 TMs and 7 HMs. Each one teaches one move. The Pokémon do not know the move: their data has one bit for each machine,
-//! so a Pokémon that can use TM06 can use it with any move. The page changes the move of a machine and shows the Pokémon that can learn it.
+//! The game has 100 TMs, 7 HMs and four tutors with 63 moves in all. Each one teaches one move. The Pokémon do not know the move: their
+//! data has one bit for each of them, so a Pokémon that can use TM06 can use it with any move. The page changes the move and shows the
+//! Pokémon that can learn it.
 //!
-//! The file `machine/moves.csv` of the SD card has a line `number,move` for each machine that changed. The number is 1 to 100 for TM01 to
-//! TM100, then 101 to 107 for HM01 to HM07. A machine without a line teaches the move of the game. The plugin reads the file when the
-//! game starts.
+//! The file `machine/moves.csv` of the SD card has a line `number,move` for each one that changed. The number is 1 to 100 for TM01 to
+//! TM100, 101 to 107 for HM01 to HM07, then 108 to 170 for the moves of the four tutors, one after the other. A line that is not there
+//! means the move of the game. The plugin reads the file when the game starts.
 
 use sango_core::SdCard;
-use sango_species::{machine_learners, machine_name, GAME_MACHINES, MACHINE_PATH, TM_COUNT};
+use sango_species::{game_machine_moves, machine_learners, machine_name, tutor_slot, MACHINE_ALL, MACHINE_COUNT, MACHINE_PATH, TM_COUNT};
 use sango_species::{load_machine_moves, machine_moves_text, set_machine_moves, SpeciesTable};
 use sango_ui::picker::{picker, Group};
 use sango_ui::theme::color;
 use sango_ui::{egui, widget, Module, Session};
 
-/// The number of machines: the TMs, then the HMs.
-const COUNT: usize = 107;
+type Moves = [u16; MACHINE_ALL];
 
-type Moves = [u16; COUNT];
+/// The moves of the game.
+fn game() -> Moves {
+    game_machine_moves()
+}
 
 /// The name of a move for the lists of this page.
 fn move_name(id: u16) -> String {
@@ -58,8 +61,8 @@ impl Default for MachinePage {
     fn default() -> Self {
         MachinePage {
             selected: 0,
-            moves: GAME_MACHINES,
-            saved: GAME_MACHINES,
+            moves: game(),
+            saved: game(),
             loaded_for: None,
             history: Default::default(),
             history_key: 0,
@@ -77,7 +80,7 @@ impl MachinePage {
     }
 
     fn save(&mut self, sd: &SdCard) {
-        let result = if self.moves == GAME_MACHINES { sd.remove(MACHINE_PATH).map(|_| ()) } else { sd.write(MACHINE_PATH, machine_moves_text(&self.moves).as_bytes()).map(|_| ()) }.and_then(|()| sd.mark_changed(MACHINE_PATH));
+        let result = if self.moves == game() { sd.remove(MACHINE_PATH).map(|_| ()) } else { sd.write(MACHINE_PATH, machine_moves_text(&self.moves).as_bytes()).map(|_| ()) }.and_then(|()| sd.mark_changed(MACHINE_PATH));
         self.status = Some(match result {
             Ok(()) => {
                 self.saved = self.moves;
@@ -114,13 +117,18 @@ impl MachinePage {
         let (moves, saved) = (self.moves, self.saved);
         widget::card(ui, |ui| {
             ui.set_width(380.0);
-            ui.label(widget::title("Machine"));
+            ui.label(widget::title("TM, HM or tutor"));
             ui.horizontal(|ui| {
                 picker(ui, "machine_menu", &shown, 320.0, &mut self.selected, None, || {
                     let entries = |range: std::ops::Range<usize>| range.map(|bit| (bit as u16, label(bit, &moves, &saved))).collect();
-                    vec![Group { title: "TMs".to_string(), entries: entries(0..TM_COUNT) }, Group { title: "HMs".to_string(), entries: entries(TM_COUNT..COUNT) }]
+                    let mut groups = vec![Group { title: "TMs".to_string(), entries: entries(0..TM_COUNT) }, Group { title: "HMs".to_string(), entries: entries(TM_COUNT..MACHINE_COUNT) }];
+                    for tutor in 0..4 {
+                        let bits = (MACHINE_COUNT..MACHINE_ALL).filter(|&bit| tutor_slot(bit).0 == tutor);
+                        groups.push(Group { title: format!("Tutor {}", tutor + 1), entries: bits.map(|bit| (bit as u16, label(bit, &moves, &saved))).collect() });
+                    }
+                    groups
                 });
-                widget::help(ui, "Choose a TM or an HM. A star marks a machine that does not teach the move of the game.");
+                widget::help(ui, "Choose a TM, an HM or a move of a Battle Point tutor. A star marks one that does not teach the move of the game.");
             });
         });
     }
@@ -128,11 +136,11 @@ impl MachinePage {
     fn bar(&mut self, ui: &mut egui::Ui, sd: &SdCard) {
         widget::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                let different = self.moves != GAME_MACHINES;
+                let different = self.moves != game();
                 let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(true), import: Some(true), reset: Some(different), save: Some(self.changed()), ..Default::default() });
                 self.history.buttons(ui, true);
                 if clicks.reset {
-                    self.moves = GAME_MACHINES;
+                    self.moves = game();
                     self.status = Some((true, "The moves of the game are back. Save to keep them.".to_string()));
                 }
                 if clicks.export {
@@ -165,19 +173,19 @@ impl MachinePage {
             ui.set_width(380.0);
             ui.label(widget::title("Move"));
             egui::Grid::new("machine_fields").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-                let (response, reset) = widget::field_name(ui, "Move", self.moves[bit] != GAME_MACHINES[bit]);
+                let (response, reset) = widget::field_name(ui, "Move", self.moves[bit] != game()[bit]);
                 let _ = response;
                 if reset {
-                    self.moves[bit] = GAME_MACHINES[bit];
+                    self.moves[bit] = game()[bit];
                 }
                 sango_species::menus::move_menu(ui, "machine_move", &mut self.moves[bit], 260.0);
                 ui.end_row();
             });
-            if self.moves[bit] != GAME_MACHINES[bit] {
-                ui.label(widget::hint(&format!("The game: {}", move_name(GAME_MACHINES[bit]))));
+            if self.moves[bit] != game()[bit] {
+                ui.label(widget::hint(&format!("The game: {}", move_name(game()[bit]))));
             }
             // Two machines with one move make a Pokémon learn it twice: the page says it.
-            let twice: Vec<String> = (0..COUNT).filter(|&other| other != bit && self.moves[other] == self.moves[bit]).map(machine_name).collect();
+            let twice: Vec<String> = (0..MACHINE_ALL).filter(|&other| other != bit && (other < MACHINE_COUNT) == (bit < MACHINE_COUNT) && self.moves[other] == self.moves[bit]).map(machine_name).collect();
             if !twice.is_empty() {
                 ui.label(egui::RichText::new(format!("{} teaches this move too.", twice.join(", "))).color(color::AMBER));
             }
@@ -287,7 +295,7 @@ mod test {
         std::fs::create_dir_all(&folder).unwrap();
         let sd = SdCard::open(folder.to_str().unwrap()).unwrap();
         let mut page = MachinePage::default();
-        assert_eq!(load_machine_moves(Some(&sd)), GAME_MACHINES, "no file: the moves of the game");
+        assert_eq!(load_machine_moves(Some(&sd)), game(), "no file: the moves of the game");
         page.moves[0] = 33;
         assert!(page.changed());
         page.save(&sd);
@@ -295,14 +303,14 @@ mod test {
         assert_eq!(load_machine_moves(Some(&sd))[0], 33);
         assert_eq!(String::from_utf8(sd.read(MACHINE_PATH).unwrap()).unwrap(), "# machine,move\n1,33\n");
         // The moves of the game remove the file.
-        page.moves = GAME_MACHINES;
+        page.moves = game();
         page.save(&sd);
         assert!(sd.read(MACHINE_PATH).is_none());
     }
 
     #[test]
     fn the_names_of_the_machines_follow_the_move() {
-        assert_eq!(move_name(GAME_MACHINES[5]), "Toxic");
+        assert_eq!(move_name(game()[5]), "Toxic");
         assert_eq!(machine_name(5), "TM06");
     }
 
@@ -315,7 +323,7 @@ mod test {
         let mut session = Session { sd: Some(SdCard::open(folder.to_str().unwrap()).unwrap()), ..Session::default() };
         let mut page = MachinePage::default();
         let ctx = egui::Context::default();
-        let mut frame = |page: &mut MachinePage, session: &mut Session, input: egui::RawInput| {
+        let frame = |page: &mut MachinePage, session: &mut Session, input: egui::RawInput| {
             let _ = ctx.run(input, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| page.ui(ui, session));
             });
@@ -325,6 +333,6 @@ mod test {
         frame(&mut page, &mut session, egui::RawInput::default());
         assert_eq!(page.moves[2], 33);
         frame(&mut page, &mut session, sango_ui::history::test_keys(egui::Key::Z));
-        assert_eq!(page.moves[2], GAME_MACHINES[2], "Ctrl+Z gives the move back");
+        assert_eq!(page.moves[2], game()[2], "Ctrl+Z gives the move back");
     }
 }
