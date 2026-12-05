@@ -63,7 +63,7 @@ fn tier_of(species: usize) -> usize {
 }
 
 /// True, false, or `None` when the data of Gen 6 has nothing about the species (a species of a pack).
-fn learns(species: usize, mv: usize) -> Option<bool> {
+pub fn learns(species: usize, mv: usize) -> Option<bool> {
     if species == 0 || species >= gen6::TIERS.len() || mv == 0 || mv > MOVE_NAMES.len() {
         return None;
     }
@@ -71,8 +71,30 @@ fn learns(species: usize, mv: usize) -> Option<bool> {
     Some(gen6::LEARN[species * gen6::LEARN_BYTES + bit / 8] & (1 << (bit % 8)) != 0)
 }
 
+/// The types that Hidden Power can have, in the order of the formula.
+pub const HIDDEN_POWER_TYPES: [&str; 16] =
+    ["Fighting", "Flying", "Poison", "Ground", "Rock", "Bug", "Ghost", "Steel", "Fire", "Water", "Grass", "Electric", "Psychic", "Ice", "Dragon", "Dark"];
+
+/// The place of each stat (HP, Attack, Defense, Sp. Atk, Sp. Def, Speed) in the formula of Hidden Power, which counts the Speed
+/// before the special stats.
+const HIDDEN_POWER_BIT: [u32; 6] = [0, 1, 2, 4, 5, 3];
+
+/// The type of Hidden Power for six IVs: the last bit of each IV gives it.
+pub fn hidden_power_type(ivs: &[u8; 6]) -> usize {
+    let sum: u32 = (0..6).map(|stat| u32::from(ivs[stat] & 1) << HIDDEN_POWER_BIT[stat]).sum();
+    (sum * 15 / 63) as usize
+}
+
+/// Changes the IVs so that Hidden Power has the type. Each IV changes by one at most, so the best IVs stay the best.
+pub fn set_hidden_power(ivs: &mut [u8; 6], kind: usize) {
+    let sum = (kind.min(15) as u32 * 63).div_ceil(15);
+    for stat in 0..6 {
+        ivs[stat] = (ivs[stat] & !1) | ((sum >> HIDDEN_POWER_BIT[stat]) & 1) as u8;
+    }
+}
+
 /// The sets of the players for a species.
-fn sets_of(species: usize) -> &'static [Set] {
+pub fn sets_of(species: usize) -> &'static [Set] {
     gen6::SETS.binary_search_by_key(&(species as u16), |(number, _)| *number).map(|at| gen6::SETS[at].1).unwrap_or(&[])
 }
 
@@ -506,7 +528,8 @@ impl Builder {
             for slot in 0..4 {
                 row(ui, if slot == 0 { "Moves" } else { "" }, &mut |ui| {
                     let mut value = pokemon.moves[slot];
-                    if sango_species::menus::move_menu(ui, &format!("builder_move_{place}_{slot}"), &mut value, width) {
+                    let allowed = |m: u16| learns(species, m as usize) != Some(false);
+                    if sango_species::menus::move_menu_of(ui, &format!("builder_move_{place}_{slot}"), &mut value, width, if legal { Some(&allowed) } else { None }) {
                         pokemon.moves[slot] = value;
                     }
                     if value != 0 {
@@ -518,6 +541,24 @@ impl Builder {
                             pokemon.moves[slot] = 0;
                         }
                     }
+                });
+            }
+        }
+        if moves_on {
+            // The moves of the sets of the players (Smogon), the most used first: a click fills the first free place.
+            let used = used_by_sets(species, |set| set.moves.to_vec());
+            if !used.is_empty() {
+                row(ui, "Smogon moves", &mut |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        let now = pokemon.moves;
+                        for &mv in used.iter().take(12).filter(|mv| !now.contains(mv)) {
+                            if ui.small_button(live::move_name(mv as usize)).on_hover_text("Put this move in the first free place.").clicked() {
+                                if let Some(free) = pokemon.moves.iter().position(|&m| m == 0) {
+                                    pokemon.moves[free] = mv;
+                                }
+                            }
+                        }
+                    });
                 });
             }
         }
@@ -615,6 +656,19 @@ impl Builder {
                 more.ivs = [255; 6];
             }
         });
+        ui.horizontal(|ui| {
+            let ivs = if own_ivs { more.ivs } else { [team_iv as u8; 6] };
+            let mut kind = hidden_power_type(&ivs) as u16;
+            let shown = format!("Hidden Power: {}", HIDDEN_POWER_TYPES[usize::from(kind)]);
+            if picker(ui, &format!("builder_hidden_power_{place}"), &shown, 200.0, &mut kind, None, || {
+                vec![Group { title: "Type of Hidden Power".to_string(), entries: HIDDEN_POWER_TYPES.iter().enumerate().map(|(at, name)| (at as u16, name.to_string())).collect() }]
+            }) {
+                let mut changed = ivs;
+                set_hidden_power(&mut changed, usize::from(kind));
+                more.ivs = changed;
+            }
+            ui.label(widget::hint("It changes the IVs."));
+        });
         ui.label(widget::hint(&format!("Base total {}", base.iter().map(|&v| u32::from(v)).sum::<u32>())));
     }
 
@@ -662,6 +716,17 @@ mod test {
         assert_eq!((found[0].more.nature, problems.len()), (25, 0), "{problems:?}");
         team.pokemon.clear();
         live::refresh(&Session { dump: None, sd: None, save_file: None, focus_page: false });
+    }
+
+    #[test]
+    fn hidden_power_has_the_type_that_was_asked() {
+        let mut ivs = [31u8; 6];
+        assert_eq!(hidden_power_type(&ivs), 15);
+        for kind in 0..16 {
+            set_hidden_power(&mut ivs, kind);
+            assert_eq!(hidden_power_type(&ivs), kind, "{}", HIDDEN_POWER_TYPES[kind]);
+            assert!(ivs.iter().all(|&iv| iv >= 30));
+        }
     }
 
     #[test]

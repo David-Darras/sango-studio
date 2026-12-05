@@ -30,15 +30,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-pub const TABS: [&str; 6] = ["Party", "Boxes", "Bag", "Map", "Trainer", "Events"];
+pub const TABS: [&str; 6] = ["Party", "Map", "Events", "Bag", "Boxes", "Trainer"];
 /// The blocks that each tab changes, to mark the tabs that have changes.
 const TAB_BLOCKS: [&[usize]; 6] = [
     &[format::PARTY],
-    &[format::BOXES, format::BOX_NAMES],
-    &[format::ITEMS],
     &[format::POSITION],
-    &[format::TRAINER, format::MISC, format::PLAY_TIME, format::OPTIONS],
     &[format::EVENTS],
+    &[format::ITEMS],
+    &[format::BOXES, format::BOX_NAMES],
+    &[format::TRAINER, format::MISC, format::PLAY_TIME, format::OPTIONS],
 ];
 
 /// The changed blocks of the save: what the undo and the redo keep.
@@ -367,11 +367,11 @@ impl SavePage {
         ui.add_space(6.0);
         egui::ScrollArea::both().id_salt(("save_scroll", tab)).auto_shrink([false, false]).show(ui, |ui| match tab {
             0 => self.party_tab(ui, &loaded, &mut work),
-            1 => self.boxes_tab(ui, &loaded, &mut work),
-            2 => self.bag_tab(ui, &mut work),
-            3 => self.map_tab(ui, &loaded, &mut work),
-            4 => self.trainer_tab(ui, &loaded, &mut work),
-            _ => self.events_tab(ui, &loaded, &mut work),
+            1 => self.map_tab(ui, &loaded, &mut work),
+            2 => self.events_tab(ui, &loaded, &mut work),
+            3 => self.bag_tab(ui, &mut work),
+            4 => self.boxes_tab(ui, &loaded, &mut work),
+            _ => self.trainer_tab(ui, &loaded, &mut work),
         });
         let mut changes = overrides(&loaded, &work);
         if self.history.track(ui, self.reads, &mut changes) {

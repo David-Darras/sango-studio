@@ -11,4 +11,5 @@ sango-species.workspace = true
 sango-species-base.workspace = true
 sango-zone.workspace = true
 sango-ui.workspace = true
+sango-trainer.workspace = true
 rfd.workspace = true

@@ -253,6 +253,11 @@ pub fn item_menu(ui: &mut egui::Ui, id_salt: &str, value: &mut u16, width: f32, 
 
 /// A menu of the moves, with their type, their category, their power, their accuracy and their PP.
 pub fn move_menu(ui: &mut egui::Ui, id_salt: &str, value: &mut u16, width: f32) -> bool {
+    move_menu_of(ui, id_salt, value, width, None)
+}
+
+/// [`move_menu`] with only the moves that `allowed` takes. The button still shows another value.
+pub fn move_menu_of(ui: &mut egui::Ui, id_salt: &str, value: &mut u16, width: f32, allowed: Option<&dyn Fn(u16) -> bool>) -> bool {
     let Ok(catalog) = catalog().lock() else { return false };
     let id = ui.make_persistent_id(("move_menu", id_salt));
     crate::custom_moves::refresh(catalog.source.sd.as_ref());
@@ -262,7 +267,7 @@ pub fn move_menu(ui: &mut egui::Ui, id_salt: &str, value: &mut u16, width: f32) 
     if button.clicked() {
         widget::set_active_id(ui, id);
     }
-    match catalog.moves.choose_move(ui, id, &button, Some(*value)) {
+    match catalog.moves.choose_move_in(ui, id, &button, Some(*value), allowed) {
         Some(picked) if picked != *value => {
             *value = picked;
             true

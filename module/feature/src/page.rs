@@ -73,6 +73,46 @@ fn choice_menu(ui: &mut egui::Ui, key: &str, value: &mut i32, names: &[&str]) {
     focus::combo_arrows(ui, &combo.response, value, &values);
 }
 
+/// The text of a colour: `#rrggbb`.
+fn hex_text(rgb: u32) -> String {
+    format!("#{:06x}", rgb & 0xFF_FFFF)
+}
+
+/// A colour from a text such as `#ff00ff` (the `#` is optional).
+fn parse_hex(text: &str) -> Option<u32> {
+    let digits = text.trim().trim_start_matches('#');
+    (digits.len() == 6 && digits.chars().all(|c| c.is_ascii_hexdigit())).then(|| u32::from_str_radix(digits, 16).ok()).flatten()
+}
+
+/// The text box of a colour. With the keys: Enter starts to type, and Enter again stops. A text that is not a colour is not applied.
+fn hex_field(ui: &mut egui::Ui, key: &str, rgb: &mut u32) {
+    let id = ui.make_persistent_id(("feature_hex", key));
+    let text_id = id.with("text");
+    let mut text: String = ui.data_mut(|d| d.get_temp(text_id)).unwrap_or_else(|| hex_text(*rgb));
+    let response = ui.add(egui::TextEdit::singleline(&mut text).id(id).char_limit(7).desired_width(70.0));
+    widget::register_focusable(ui, id, response.rect);
+    if response.clicked() || response.has_focus() {
+        widget::set_active_id(ui, id);
+    }
+    if widget::is_active(ui, id) && widget::page_has_focus(ui) && !response.has_focus() && !response.lost_focus() && !ui.ctx().wants_keyboard_input() {
+        widget::glow(ui, response.rect, 6.0);
+        widget::scroll_active_into_view(ui, &response);
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+            response.request_focus();
+        }
+    }
+    if response.changed() {
+        if let Some(color) = parse_hex(&text) {
+            *rgb = color;
+        }
+    }
+    // Out of the box, it shows the colour as it is (the picker may have changed it).
+    if !response.has_focus() {
+        text = hex_text(*rgb);
+    }
+    ui.data_mut(|d| d.insert_temp(text_id, text));
+}
+
 /// The widget of a setting.
 fn value_widget(ui: &mut egui::Ui, setting: &Setting, value: &mut Value) {
     match (setting.kind, value) {
@@ -100,16 +140,11 @@ fn value_widget(ui: &mut egui::Ui, setting: &Setting, value: &mut Value) {
         (Kind::Color(_), Value::Color(rgb)) => {
             // A row of the height of the number fields: the widgets then stay on one line.
             ui.allocate_ui_with_layout(egui::vec2(380.0, 40.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                let mut parts = [(*rgb >> 16) & 0xFF, (*rgb >> 8) & 0xFF, *rgb & 0xFF];
-                let mut picked = [parts[0] as u8, parts[1] as u8, parts[2] as u8];
+                let mut picked = [(*rgb >> 16) as u8, (*rgb >> 8) as u8, *rgb as u8];
                 if ui.color_edit_button_srgb(&mut picked).on_hover_text("Choose the colour").changed() {
-                    parts = picked.map(u32::from);
+                    *rgb = u32::from(picked[0]) << 16 | u32::from(picked[1]) << 8 | u32::from(picked[2]);
                 }
-                for (name, part) in ["R", "G", "B"].iter().zip(parts.iter_mut()) {
-                    ui.label(widget::hint(name));
-                    widget::spin(ui, part, 0.0, 255.0);
-                }
-                *rgb = parts[0] << 16 | parts[1] << 8 | parts[2];
+                hex_field(ui, setting.key, rgb);
             });
         }
         // The value of a line always has the kind of its setting.
@@ -332,6 +367,16 @@ mod test {
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         (SdCard::open_with(&folder.to_string_lossy(), Some(folder.join("work"))).unwrap(), folder)
+    }
+
+    #[test]
+    fn a_colour_is_read_from_its_text() {
+        assert_eq!(parse_hex("#ff00ff"), Some(0xFF00FF));
+        assert_eq!(parse_hex("00FF80"), Some(0x00FF80));
+        assert_eq!(parse_hex(" #123456 "), Some(0x123456));
+        assert_eq!(parse_hex("#ff00f"), None);
+        assert_eq!(parse_hex("#gg0000"), None);
+        assert_eq!(hex_text(0xFF00FF), "#ff00ff");
     }
 
     #[test]

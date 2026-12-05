@@ -17,12 +17,16 @@
 //! changes the name, the ability, the gender and the experience.
 
 use crate::context::GameData;
-use crate::controls::{menu, menu_showing, text_field};
+use crate::controls::{menu, menu_showing, text_box, text_field};
 use crate::data::Trainer;
 use crate::pokemon::{self, Pokemon, MAX_EV, MAX_EV_TOTAL, STAT_NAMES};
-use sango_species::menus;
+use crate::sets::{self, HIDDEN_POWER_TYPES};
+use sango_species::{live, menus};
+use sango_ui::item_menu::{self, ItemList};
+use sango_ui::picker::{picker, Group};
 use sango_ui::theme::color;
 use sango_ui::{egui, widget};
+use std::sync::{Arc, Mutex};
 
 /// The balls of the game, from the number 1.
 pub const BALLS: [&str; 25] = [
@@ -34,11 +38,26 @@ const GENDERS: [&str; 3] = ["Male", "Female", "No gender"];
 /// The most steps of an Egg and the most friendship.
 const MOST: f64 = 255.0;
 
-/// The names that the menus of the editor show.
-#[derive(Default)]
+/// The item of each ball, in the order of [`BALLS`].
+const BALL_ITEMS: [usize; 25] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 492, 493, 494, 495, 496, 497, 498, 499, 576];
+
+/// The names that the menus of the editor show, and what the tools keep between two frames.
 pub struct Lists {
     /// The abilities, from the number 1.
     pub abilities: Vec<String>,
+    /// On: the menus of the abilities and of the moves show what the species can have in Gen 6, and the effort values follow the rules.
+    pub legal: bool,
+    /// The text of the box "Import Showdown text", and whether the box is open.
+    pub text: String,
+    pub show_text: bool,
+    /// What the last tool did.
+    pub message: Option<(bool, String)>,
+}
+
+impl Default for Lists {
+    fn default() -> Lists {
+        Lists { abilities: Vec::new(), legal: true, text: String::new(), show_text: false, message: None }
+    }
 }
 
 /// A number that changes each time: for the personality values of a new Pokémon.
@@ -69,7 +88,7 @@ fn date_of(days: i64) -> (u8, u8, u8) {
 }
 
 /// The genders that the species can have.
-fn genders(ratio: u8) -> &'static [u8] {
+pub(crate) fn genders(ratio: u8) -> &'static [u8] {
     match ratio {
         0 => &[0],
         254 => &[1],
@@ -183,6 +202,8 @@ fn section(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) 
     ui.vertical(|ui| {
         widget::card(ui, |ui| {
             ui.set_min_width(ui.available_width());
+            // The tightest rows: a page of the editor fits the window without a scroll.
+            ui.spacing_mut().item_spacing.y = 3.0;
             ui.label(widget::title(title));
             content(ui);
         });
@@ -190,23 +211,89 @@ fn section(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) 
 }
 
 /// The editor of a Pokémon that is not empty. `file` is the same Pokémon as the file has it.
-pub fn show(ui: &mut egui::Ui, data: &mut GameData, lists: &Lists, trainer: &Trainer, pokemon: &mut Pokemon, file: Option<&Pokemon>, in_party: bool) {
+#[allow(clippy::too_many_arguments)]
+pub fn show(ui: &mut egui::Ui, data: &mut GameData, lists: &mut Lists, items: &Arc<Mutex<ItemList>>, pokemon: &mut Pokemon, file: Option<&Pokemon>, in_party: bool) {
     if !pokemon.sound {
         widget::badge(ui, "The checksum of this Pokémon is wrong: the game shows a bad Egg. A change writes a good checksum.", color::ROSE);
     }
     if data.species(pokemon.species(), pokemon.form()).is_none() {
         widget::badge(ui, "Species not known: its pack is not on the SD card", color::AMBER);
     }
-    widget::card_columns(ui, "save_pokemon", 390.0, 470.0, 4, |ui, number| match number {
-        0 => section(ui, "Pokémon", |ui| identity(ui, data, lists, pokemon, file)),
-        1 => section(ui, "Moves", |ui| moves(ui, data, pokemon, file)),
-        2 => section(ui, "Statistics", |ui| statistics(ui, data, pokemon, file, in_party)),
-        _ => section(ui, "Where it comes from", |ui| origin(ui, trainer, pokemon, file)),
+    tools(ui, data, lists, pokemon);
+    ui.add_space(3.0);
+    let legal = lists.legal;
+    // Two columns, so that the page fits without a side scroll: the Pokémon on the left, its moves and statistics on the right.
+    ui.columns(2, |columns| {
+        let (left, right) = columns.split_at_mut(1);
+        let (left, right) = (&mut left[0], &mut right[0]);
+        section(left, "Pokémon", |ui| identity(ui, data, lists, items, pokemon, file, legal));
+        section(right, "Moves", |ui| moves(ui, data, pokemon, file, legal));
+        right.add_space(3.0);
+        section(right, "Statistics", |ui| statistics(ui, data, pokemon, file, in_party, legal));
     });
 }
 
-fn identity(ui: &mut egui::Ui, data: &mut GameData, lists: &Lists, pokemon: &mut Pokemon, file: Option<&Pokemon>) {
-    egui::Grid::new("save_identity").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
+/// The row of help to build a Pokémon: the Legal switch, the text of Showdown, the sets of the players and Hidden Power.
+fn tools(ui: &mut egui::Ui, data: &mut GameData, lists: &mut Lists, pokemon: &mut Pokemon) {
+    widget::card(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(widget::title("Build"));
+            widget::chip(ui, "Legal", &mut lists.legal).on_hover_text("On: the menus show only the abilities and the moves that the species can have in Gen 6, and the effort values follow the rules (252 for a statistic, 510 in all).\nOff: any ability, any move and any value, the legal ones first.");
+            if widget::button(ui, "Export") {
+                ui.ctx().copy_text(sets::export(data, pokemon));
+                lists.message = Some((true, "The set is copied as Showdown text: paste it in the team builder of Pokémon Showdown.".to_string()));
+            }
+            if widget::button(ui, if lists.show_text { "Close the import" } else { "Import" }) {
+                lists.show_text = !lists.show_text;
+            }
+            let species = usize::from(pokemon.species());
+            let sets_of_species = sango_trainer::sets_of(species);
+            if !sets_of_species.is_empty() {
+                let mut chosen = 0u16;
+                let entries: Vec<(u16, String)> = sets_of_species.iter().enumerate().map(|(at, set)| (at as u16 + 1, format!("{} — {}", set.name, live::item_name(usize::from(set.item))))).collect();
+                if picker(ui, "save_popular_set", "Popular set", 230.0, &mut chosen, None, || vec![Group { title: "Sets of Smogon".to_string(), entries: entries.clone() }]) && chosen > 0 {
+                    sets::load_set(data, pokemon, &sets_of_species[usize::from(chosen) - 1]);
+                    lists.message = Some((true, "The set is loaded. The level, the gender and the name stay.".to_string()));
+                }
+            }
+            let mut kind = sets::hidden_power_type(pokemon) as u16;
+            let shown = format!("Hidden Power: {}", HIDDEN_POWER_TYPES[usize::from(kind)]);
+            if picker(ui, "save_hidden_power", &shown, 210.0, &mut kind, None, || vec![Group { title: "Type of Hidden Power".to_string(), entries: HIDDEN_POWER_TYPES.iter().enumerate().map(|(at, name)| (at as u16, name.to_string())).collect() }]) {
+                sets::set_hidden_power(pokemon, usize::from(kind));
+                lists.message = Some((true, format!("The individual values now give a Hidden Power of type {}.", HIDDEN_POWER_TYPES[usize::from(kind)])));
+            }
+        });
+        if lists.show_text {
+            ui.add_space(4.0);
+            ui.label(widget::hint("Paste a set of Showdown text. It replaces the species, the item, the ability, the nature, the moves, the effort values and the individual values."));
+            text_box(ui, "showdown_text", &mut lists.text, 6, 460.0);
+            ui.horizontal(|ui| {
+                if widget::button(ui, "Apply") {
+                    let text = std::mem::take(&mut lists.text);
+                    lists.message = Some(match sets::import(data, pokemon, &text) {
+                        Ok(problems) if problems.is_empty() => (true, "The set is applied.".to_string()),
+                        Ok(problems) => (false, format!("The set is applied. {}", problems.join(" "))),
+                        Err(message) => {
+                            lists.text = text;
+                            (false, message)
+                        }
+                    });
+                    lists.show_text = !lists.text.is_empty();
+                }
+                if widget::button(ui, "Clear the text") {
+                    lists.text.clear();
+                }
+            });
+        }
+        if let Some((good, message)) = &lists.message {
+            ui.label(egui::RichText::new(message).color(if *good { color::GREEN } else { color::ROSE }));
+        }
+    });
+}
+
+fn identity(ui: &mut egui::Ui, data: &mut GameData, lists: &Lists, items: &Arc<Mutex<ItemList>>, pokemon: &mut Pokemon, file: Option<&Pokemon>, legal: bool) {
+    egui::Grid::new("save_identity").num_columns(2).spacing([10.0, 2.0]).show(ui, |ui| {
         let old = file.map(|f| (f.species(), f.form()));
         if name(ui, "Species", old.is_some_and(|old| old != (pokemon.species(), pokemon.form()))) {
             if let Some((species, form)) = old {
@@ -300,22 +387,26 @@ fn identity(ui: &mut egui::Ui, data: &mut GameData, lists: &Lists, pokemon: &mut
         line!(ui, "Ability", pokemon, file, ability, set_ability, {
             let slots = data.species(pokemon.species(), pokemon.form()).map_or([pokemon.ability(); 3], |s| [s.ability_1, s.ability_2, s.ability_hidden]);
             let name = |id: u8| lists.abilities.get(usize::from(id).wrapping_sub(1)).cloned().unwrap_or_else(|| format!("Ability {id}"));
-            let mut names: Vec<String> = ["", "", " (hidden)"].iter().zip(slots).map(|(note, id)| format!("{}{note}", name(id))).collect();
-            let current = match pokemon.ability_slot() {
-                2 => 1,
-                4 => 2,
-                _ => 0,
-            };
-            // An ability that the species does not have stays in the menu.
-            let mut at = if slots[current] == pokemon.ability() {
-                current
-            } else {
-                names.push(format!("{} (not of this species)", name(pokemon.ability())));
-                3
-            };
-            if menu(ui, "ability", &mut at, &names, 260.0) && at < 3 {
-                pokemon.set_ability(slots[at]);
-                pokemon.set_ability_slot(1 << at);
+            let mut own: Vec<(u16, String)> = Vec::new();
+            for (at, &id) in slots.iter().enumerate() {
+                if id != 0 && !own.iter().any(|(known, _)| *known == u16::from(id)) {
+                    own.push((u16::from(id), if at == 2 { format!("{} (hidden)", name(id)) } else { name(id) }));
+                }
+            }
+            let mut shown = name(pokemon.ability());
+            if !slots.contains(&pokemon.ability()) {
+                shown += " (not of this species)";
+            }
+            let mut value = u16::from(pokemon.ability());
+            if picker(ui, "save_ability", &shown, 260.0, &mut value, None, || {
+                let mut groups = vec![Group { title: "Abilities of the species".to_string(), entries: own.clone() }];
+                if !legal {
+                    let others = (1..=lists.abilities.len() as u16).filter(|id| !own.iter().any(|(known, _)| known == id) && !lists.abilities[usize::from(*id) - 1].is_empty());
+                    groups.push(Group { title: "Other abilities (not legal)".to_string(), entries: others.map(|id| (id, lists.abilities[usize::from(id) - 1].clone())).collect() });
+                }
+                groups
+            }) && value != 0 && value <= 255 {
+                sets::give_ability(data, pokemon, value as u8);
             }
         });
 
@@ -335,10 +426,19 @@ fn identity(ui: &mut egui::Ui, data: &mut GameData, lists: &Lists, pokemon: &mut
         });
 
         line!(ui, "Ball", pokemon, file, ball, set_ball, {
-            let names: Vec<String> = BALLS.iter().map(|name| name.to_string()).collect();
-            let mut at = usize::from(pokemon.ball()).wrapping_sub(1).min(names.len());
-            if menu(ui, "ball", &mut at, &names, 200.0) {
-                pokemon.set_ball(at as u8 + 1);
+            // The same list as the held item, with only the balls: the other rows have no name, so the list hides them.
+            let mut chosen = BALL_ITEMS.get(usize::from(pokemon.ball()).wrapping_sub(1)).copied().unwrap_or(0);
+            if let Ok(mut list) = items.lock() {
+                let ItemList { rows, icons, .. } = &mut *list;
+                let mut balls = vec![item_menu::Row::default(); rows.len()];
+                for (number, &item) in BALL_ITEMS.iter().enumerate().filter(|(_, &item)| item < rows.len()) {
+                    balls[item] = item_menu::Row { name: BALLS[number].to_string(), ..rows[item].clone() };
+                }
+                if item_menu::item_menu(ui, "save_ball", &mut chosen, 260.0, &balls, &mut |ctx, n| icons.texture(ctx, n), false) {
+                    if let Some(number) = BALL_ITEMS.iter().position(|&item| item == chosen) {
+                        pokemon.set_ball(number as u8 + 1);
+                    }
+                }
             }
         });
     });
@@ -356,8 +456,24 @@ impl Pokemon {
     }
 }
 
-fn moves(ui: &mut egui::Ui, data: &mut GameData, pokemon: &mut Pokemon, file: Option<&Pokemon>) {
-    egui::Grid::new("save_moves").num_columns(4).spacing([12.0, 8.0]).show(ui, |ui| {
+/// True when a species can learn a move in Gen 6. A species or a move that the data does not have is not refused.
+fn learnable(species: u16, id: u16) -> bool {
+    sango_trainer::learns(usize::from(species), usize::from(id)) != Some(false)
+}
+
+/// The menu of a move, the list of the Moves page with all its details. With Legal on it shows only the moves of the species; with
+/// Legal off it shows all of them, and a cross marks a move that the species does not learn. Gives true when the move changed.
+fn move_choice(ui: &mut egui::Ui, id_salt: &str, species: u16, id: &mut u16, legal: bool) -> bool {
+    let allowed = |m: u16| learnable(species, m);
+    let changed = menus::move_menu_of(ui, id_salt, id, 220.0, if legal { Some(&allowed) } else { None });
+    if !legal && *id != 0 && !learnable(species, *id) {
+        ui.label(egui::RichText::new("✖").color(color::ROSE)).on_hover_text("The species does not learn this move in Gen 6.");
+    }
+    changed
+}
+
+fn moves(ui: &mut egui::Ui, data: &mut GameData, pokemon: &mut Pokemon, file: Option<&Pokemon>, legal: bool) {
+    egui::Grid::new("save_moves").num_columns(4).spacing([8.0, 2.0]).show(ui, |ui| {
         ui.label(widget::hint("Move"));
         ui.label("");
         ui.label(widget::hint("PP left"));
@@ -375,7 +491,7 @@ fn moves(ui: &mut egui::Ui, data: &mut GameData, pokemon: &mut Pokemon, file: Op
             }
             let mut id = pokemon.move_id(slot);
             ui.horizontal(|ui| {
-                if menus::move_menu(ui, &format!("save_move_{slot}"), &mut id, 220.0) {
+                if move_choice(ui, &format!("save_move_{slot}"), pokemon.species(), &mut id, legal) {
                     pokemon.set_move_id(slot, id);
                     pokemon.set_pp_ups(slot, 0);
                     let points = data.move_points(id);
@@ -408,31 +524,61 @@ fn moves(ui: &mut egui::Ui, data: &mut GameData, pokemon: &mut Pokemon, file: Op
     });
 }
 
-fn statistics(ui: &mut egui::Ui, data: &mut GameData, pokemon: &mut Pokemon, file: Option<&Pokemon>, in_party: bool) {
+fn statistics(ui: &mut egui::Ui, data: &mut GameData, pokemon: &mut Pokemon, file: Option<&Pokemon>, in_party: bool, legal: bool) {
     // A box does not keep the statistics: they are calculated for the page.
     let mut shown = *pokemon;
     data.calculate(&mut shown);
-    egui::Grid::new("save_stats").num_columns(4).spacing([14.0, 6.0]).show(ui, |ui| {
+    let base = data.species(pokemon.species(), pokemon.form()).map_or([0u8; 6], |s| [s.base_hp, s.base_attack, s.base_defense, s.base_special_attack, s.base_special_defense, s.base_speed]);
+    let nature = data.natures.natures.get(usize::from(pokemon.nature()));
+    let change: Vec<i32> = (0..6usize).map(|stat| nature.and_then(|n| n.change.get(stat.wrapping_sub(1))).map_or(0, |&c| i32::from(c.signum()))).collect();
+    let ev_most = if legal { MAX_EV } else { u8::MAX };
+    egui::Grid::new("save_stats").num_columns(5).spacing([8.0, 2.0]).show(ui, |ui| {
         ui.label(widget::hint("Statistic"));
-        ui.label(widget::hint("Individual (IV)"));
+        ui.label(widget::hint("Base"));
         ui.label(widget::hint("Effort (EV)"));
+        ui.label(widget::hint("Individual (IV)"));
         ui.label(widget::hint("Value"));
         ui.end_row();
         for (stat, stat_name) in STAT_NAMES.iter().enumerate() {
             let old = file.map(|f| (f.iv(stat), f.ev(stat)));
-            if name(ui, stat_name, old.is_some_and(|old| old != (pokemon.iv(stat), pokemon.ev(stat)))) {
-                if let Some((iv, ev)) = old {
-                    pokemon.set_iv(stat, iv);
-                    pokemon.set_ev(stat, ev);
+            // The nature raises one statistic (red) and lowers another (blue).
+            let text = match change[stat] {
+                1 => egui::RichText::new(format!("{stat_name} +")).color(color::ROSE).strong(),
+                -1 => egui::RichText::new(format!("{stat_name} −")).color(color::ACCENT).strong(),
+                _ => egui::RichText::new(*stat_name),
+            };
+            let changed = old.is_some_and(|old| old != (pokemon.iv(stat), pokemon.ev(stat)));
+            ui.horizontal(|ui| {
+                ui.label(text);
+                if widget::reset_mark(ui, changed) {
+                    if let Some((iv, ev)) = old {
+                        pokemon.set_iv(stat, iv);
+                        pokemon.set_ev(stat, ev);
+                    }
                 }
-            }
+            });
+            ui.label(egui::RichText::new(base[stat].to_string()).color(widget::stat_color(f32::from(base[stat]))));
+            ui.horizontal(|ui| {
+                let mut ev = pokemon.ev(stat);
+                ui.spacing_mut().slider_width = 70.0;
+                // A value that is over the rule stays possible to see and to lower.
+                let most = ev_most.max(pokemon.ev(stat));
+                ui.add(egui::Slider::new(&mut ev, 0..=most).show_value(false).trailing_fill(true));
+                widget::spin(ui, &mut ev, 0.0, f64::from(most));
+                if ev != pokemon.ev(stat) {
+                    pokemon.set_ev(stat, ev);
+                    if legal {
+                        // The total follows the rule of the games: the last change gives back what is over.
+                        let total = pokemon.ev_total();
+                        if total > MAX_EV_TOTAL {
+                            pokemon.set_ev(stat, (u32::from(ev).saturating_sub(total - MAX_EV_TOTAL)) as u8);
+                        }
+                    }
+                }
+            });
             let mut iv = pokemon.iv(stat);
             if widget::spin(ui, &mut iv, 0.0, 31.0) {
                 pokemon.set_iv(stat, iv);
-            }
-            let mut ev = pokemon.ev(stat);
-            if widget::spin(ui, &mut ev, 0.0, f64::from(MAX_EV.max(pokemon.ev(stat)))) {
-                pokemon.set_ev(stat, ev);
             }
             ui.label(egui::RichText::new(shown.stat(stat).to_string()).strong());
             ui.end_row();
@@ -441,15 +587,19 @@ fn statistics(ui: &mut egui::Ui, data: &mut GameData, pokemon: &mut Pokemon, fil
     ui.horizontal(|ui| {
         let total = pokemon.ev_total();
         let text = format!("Total of the effort values: {total} / {MAX_EV_TOTAL}");
-        if total > MAX_EV_TOTAL {
+        if total > MAX_EV_TOTAL || (0..6).any(|stat| pokemon.ev(stat) > MAX_EV) {
             widget::badge(ui, &text, color::AMBER);
         } else {
             ui.label(widget::hint(&text));
         }
+        ui.label(widget::hint(&format!("Base total {}", base.iter().map(|&v| u32::from(v)).sum::<u32>())));
     });
     ui.horizontal(|ui| {
         if widget::button(ui, "Best IVs") {
             (0..6).for_each(|stat| pokemon.set_iv(stat, 31));
+        }
+        if widget::button(ui, "No IVs") {
+            (0..6).for_each(|stat| pokemon.set_iv(stat, 0));
         }
         if widget::button(ui, "No EVs") {
             (0..6).for_each(|stat| pokemon.set_ev(stat, 0));
@@ -480,64 +630,6 @@ pub fn heal(data: &mut GameData, pokemon: &mut Pokemon) {
         let full = data.full_points(pokemon.move_id(slot), pokemon.pp_ups(slot));
         pokemon.set_pp(slot, full);
     }
-}
-
-fn origin(ui: &mut egui::Ui, trainer: &Trainer, pokemon: &mut Pokemon, file: Option<&Pokemon>) {
-    egui::Grid::new("save_origin").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
-        let read = |p: &Pokemon| (p.trainer_name(), p.trainer_id(), p.secret_id());
-        let old = file.map(read);
-        if name(ui, "First trainer", old.as_ref().is_some_and(|old| *old != read(pokemon))) {
-            if let Some((trainer_name, id, secret)) = old {
-                pokemon.set_trainer_name(&trainer_name);
-                pokemon.set_trainer_id(id);
-                pokemon.set_secret_id(secret);
-            }
-        }
-        ui.horizontal(|ui| {
-            let mut text = pokemon.trainer_name();
-            if text_field(ui, "first_trainer", &mut text, pokemon::NAME_LENGTH, 130.0) {
-                pokemon.set_trainer_name(&text);
-            }
-            ui.label(widget::hint(&format!("ID {:05}", pokemon.trainer_id())));
-            let mine = read(pokemon) == (trainer.name.clone(), trainer.trainer_id, trainer.secret_id);
-            if !mine && widget::button(ui, "Make it mine") {
-                // A shiny Pokémon stays shiny with the numbers of the player.
-                let shiny = pokemon.is_shiny();
-                pokemon.set_trainer_name(&trainer.name);
-                pokemon.set_trainer_id(trainer.trainer_id);
-                pokemon.set_secret_id(trainer.secret_id);
-                pokemon.set_trainer_gender(trainer.gender);
-                pokemon.set_shiny(shiny);
-            }
-        });
-        ui.end_row();
-
-        line!(ui, "Met at level", pokemon, file, met_level, set_met_level, {
-            let mut level = pokemon.met_level();
-            let most = f64::from(level.max(100));
-            if widget::spin(ui, &mut level, 0.0, most) {
-                pokemon.set_met_level(level);
-            }
-        });
-
-        line!(ui, "Met on (year, month, day)", pokemon, file, met_date, set_met_date, ui.horizontal(|ui| {
-            let (mut year, mut month, mut day) = pokemon.met_date();
-            let mut full = 2000 + u16::from(year);
-            let (months, days) = (f64::from(month.max(12)), f64::from(day.max(31)));
-            let changed = widget::spin(ui, &mut full, 2000.0, 2255.0) | widget::spin(ui, &mut month, 0.0, months) | widget::spin(ui, &mut day, 0.0, days);
-            if changed {
-                year = (full - 2000) as u8;
-                pokemon.set_met_date((year, month, day));
-            }
-        }));
-
-        line!(ui, "Fateful encounter", pokemon, file, from_event, set_from_event, {
-            let mut event = pokemon.from_event();
-            if widget::checkbox(ui, &mut event, "From an event").changed() {
-                pokemon.set_from_event(event);
-            }
-        });
-    });
 }
 
 #[cfg(test)]

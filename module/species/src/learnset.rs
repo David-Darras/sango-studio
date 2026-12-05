@@ -805,6 +805,18 @@ impl Learnset {
         anchor: &egui::Response,
         current: Option<u16>,
     ) -> Option<u16> {
+        self.choose_move_in(ui, id, anchor, current, None)
+    }
+
+    /// [`Self::choose_move`] with only the moves that `allowed` takes.
+    pub(crate) fn choose_move_in(
+        &self,
+        ui: &mut egui::Ui,
+        id: egui::Id,
+        anchor: &egui::Response,
+        current: Option<u16>,
+        allowed: Option<&dyn Fn(u16) -> bool>,
+    ) -> Option<u16> {
         if anchor.clicked() {
             ui.memory_mut(|m| m.toggle_popup(id));
         }
@@ -850,6 +862,9 @@ impl Learnset {
                 ui.separator();
 
                 let mut matches = self.matching_moves(&search);
+                if let Some(allowed) = allowed {
+                    matches.retain(|&m| allowed(m));
+                }
 
                 // Sortable header
                 let old_sort = (sort_column, sort_descending);

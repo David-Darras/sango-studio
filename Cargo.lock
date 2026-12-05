@@ -3061,6 +3061,7 @@ dependencies = [
  "sango-core",
  "sango-species",
  "sango-species-base",
+ "sango-trainer",
  "sango-ui",
  "sango-zone",
 ]

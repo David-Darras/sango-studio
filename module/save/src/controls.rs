@@ -37,6 +37,24 @@ pub fn text_field(ui: &mut egui::Ui, id_salt: &str, value: &mut String, length: 
     response.changed()
 }
 
+/// A text box of several lines. With the keys: Enter starts to type, and Escape stops. Gives true when the text changed.
+pub fn text_box(ui: &mut egui::Ui, id_salt: &str, value: &mut String, rows: usize, width: f32) -> bool {
+    let id = ui.make_persistent_id(("save_text_box", id_salt));
+    let response = ui.add(egui::TextEdit::multiline(value).id(id).desired_rows(rows).desired_width(width));
+    widget::register_focusable(ui, id, response.rect);
+    if response.clicked() || response.has_focus() {
+        widget::set_active_id(ui, id);
+    }
+    if widget::is_active(ui, id) && widget::page_has_focus(ui) && !response.has_focus() && !response.lost_focus() && !ui.ctx().wants_keyboard_input() {
+        widget::glow(ui, response.rect, 6.0);
+        widget::scroll_active_into_view(ui, &response);
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+            response.request_focus();
+        }
+    }
+    response.changed()
+}
+
 /// A menu of names for a number from 0. Gives true when the value changed.
 pub fn menu(ui: &mut egui::Ui, id_salt: &str, value: &mut usize, names: &[String], width: f32) -> bool {
     let shown = names.get(*value).cloned().unwrap_or_else(|| format!("Value {value}"));

@@ -120,8 +120,8 @@ fn the_keys_reach_the_tabs_and_the_places() {
     window.frame(sango_ui::history::test_keys(egui::Key::Z));
     assert_eq!(data::party_count(window.save()), 0, "undone");
     // In a box, down goes one row.
-    window.page.tab = 1;
-    window.focus(widget::tab_id("save", 1));
+    window.page.tab = 4;
+    window.focus(widget::tab_id("save", 4));
     window.focus(controls::grid_id("box"));
     window.key(egui::Key::ArrowDown);
     window.key(egui::Key::ArrowRight);
@@ -139,8 +139,8 @@ fn the_keys_set_an_event() {
     let folder = folder("events");
     let mut window = Window::new(&folder, &format::empty_for_test().to_bytes(), dump);
     window.frame(Default::default());
-    window.page.tab = 5;
-    window.focus(widget::tab_id("save", 5));
+    window.page.tab = 2;
+    window.focus(widget::tab_id("save", 2));
     let before = window.save().clone();
     let ctrl = egui::Modifiers::CTRL;
     let mut presses = 0;
@@ -294,4 +294,19 @@ fn a_save_of_the_game_is_read_and_written_as_it_is() {
     window.look_at_every_tab();
     assert!(!window.page.unsaved());
     let _ = std::fs::remove_dir_all(folder);
+}
+
+/// A set of Showdown text goes in a Pokémon and comes out again, and Hidden Power gets the type that the set asks for.
+#[test]
+fn a_showdown_set_is_applied_and_exported() {
+    let Some(dump) = dump() else { return };
+    let mut game = GameData::open(&dump, None).unwrap();
+    let mut pokemon = crate::editor::new_pokemon(&mut game, &Trainer::read(&format::empty_for_test()), crate::editor::Origin::default(), 25);
+    let text = "Garchomp (F) @ Choice Band\nAbility: Rough Skin\nLevel: 50\nEVs: 252 Atk / 252 Spe\nJolly Nature\nIVs: 30 SpA\n- Earthquake\n- Outrage\n- Hidden Power Fire\n";
+    let problems = crate::sets::import(&mut game, &mut pokemon, text).unwrap();
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!((pokemon.species(), pokemon.gender(), pokemon.level(), pokemon.ev(1), pokemon.ev(5)), (445, 1, 50, 252, 252));
+    assert_eq!(crate::sets::hidden_power_type(&pokemon), 8, "Fire");
+    let back = crate::sets::export(&game, &pokemon);
+    assert!(back.contains("Garchomp") && back.contains("Choice Band") && back.contains("Jolly Nature") && back.contains("Level: 50"), "{back}");
 }

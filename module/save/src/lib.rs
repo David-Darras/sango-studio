@@ -29,6 +29,7 @@ mod format;
 mod live;
 mod page;
 mod pokemon;
+mod sets;
 mod tabs;
 #[cfg(test)]
 mod tests;

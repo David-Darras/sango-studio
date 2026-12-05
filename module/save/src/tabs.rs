@@ -34,7 +34,7 @@ const FACINGS: [&str; 4] = ["Up", "Down", "Left", "Right"];
 const FIRST_SPECIES: u16 = 25;
 /// The tabs of the party and of the boxes.
 const PARTY_TAB: usize = 0;
-const BOX_TAB: usize = 1;
+const BOX_TAB: usize = 4;
 
 /// The name of a line, blue with ↺ when the value is not the one of the file. Gives true at the click on ↺.
 fn name(ui: &mut egui::Ui, text: &str, changed: bool) -> bool {
@@ -50,6 +50,31 @@ macro_rules! value {
         $control;
         $ui.end_row();
     }};
+}
+
+/// Puts every item of the game in the Bag. Gives the number of items added and the number that did not fit.
+fn give_all(work: &mut Save, rows: &[(String, u8)]) -> (usize, usize) {
+    let (mut added, mut cut) = (0, 0);
+    for (at, &(_, number, _, room)) in POCKETS.iter().enumerate() {
+        // A Key Item or a machine is one unit; the other things are a full stack.
+        let units = if number == 4 || number == 2 { 1 } else { data::MAX_ITEM_COUNT };
+        let mut entries = data::pocket(work, at);
+        for (item, (name, pocket)) in rows.iter().enumerate().skip(1) {
+            if *pocket != number || name.is_empty() || name == "-" || name.starts_with('?') {
+                continue;
+            }
+            if let Some(entry) = entries.iter_mut().find(|e| usize::from(e.0) == item) {
+                entry.1 = entry.1.max(units);
+            } else if entries.len() < room {
+                entries.push((item as u16, units));
+                added += 1;
+            } else {
+                cut += 1;
+            }
+        }
+        data::set_pocket(work, at, &entries);
+    }
+    (added, cut)
 }
 
 fn first_free_box_place(save: &Save, from: usize) -> Option<(usize, usize)> {
@@ -158,8 +183,11 @@ impl SavePage {
     pub(crate) fn trainer_tab(&mut self, ui: &mut egui::Ui, loaded: &Save, work: &mut Save) {
         let file = Trainer::read(loaded);
         let mut now = Trainer::read(work);
-        widget::card_columns(ui, "save_trainer_cards", 320.0, 430.0, 5, |ui, number| match number {
-            0 => widget::card(ui, |ui| {
+        // Two columns: the player and the time on the left, the badges, the Mega Evolution and the options on the right.
+        ui.columns(2, |columns| {
+            let (left, right) = columns.split_at_mut(1);
+            let (left, right) = (&mut left[0], &mut right[0]);
+            widget::card(left, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.label(widget::title("Trainer")).on_hover_text("The Pokémon of the player stay theirs only with the same name and the same two numbers.");
                 egui::Grid::new("save_trainer").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
@@ -177,8 +205,8 @@ impl SavePage {
                     value!(ui, "Money", now, file, money, widget::spin(ui, &mut now.money, 0.0, f64::from(data::MAX_MONEY.max(file.money))));
                     value!(ui, "Battle Points", now, file, battle_points, widget::spin(ui, &mut now.battle_points, 0.0, f64::from(data::MAX_POINTS.max(file.battle_points))));
                 });
-            }),
-            1 => widget::card(ui, |ui| {
+            });
+            widget::card(left, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.label(widget::title("Play time"));
                 egui::Grid::new("save_time").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
@@ -186,8 +214,8 @@ impl SavePage {
                     value!(ui, "Minutes", now, file, minutes, widget::spin(ui, &mut now.minutes, 0.0, f64::from(file.minutes.max(59))));
                     value!(ui, "Seconds", now, file, seconds, widget::spin(ui, &mut now.seconds, 0.0, f64::from(file.seconds.max(59))));
                 });
-            }),
-            2 => widget::card(ui, |ui| {
+            });
+            widget::card(right, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.label(widget::title("Badges"));
                 if name(ui, "Badges won", now.badges != file.badges) {
@@ -204,8 +232,8 @@ impl SavePage {
                         }
                     }
                 });
-            }),
-            3 => widget::card(ui, |ui| {
+            });
+            widget::card(right, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.label(widget::title("Mega Evolution"));
                 if name(ui, "What the player can do", now.mega != file.mega) {
@@ -217,8 +245,8 @@ impl SavePage {
                         now.mega ^= 1 << bit;
                     }
                 }
-            }),
-            _ => widget::card(ui, |ui| {
+            });
+            widget::card(right, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.label(widget::title("Options of the game"));
                 egui::Grid::new("save_options").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
@@ -235,7 +263,7 @@ impl SavePage {
                         ui.end_row();
                     }
                 });
-            }),
+            });
         });
         now.write(work);
     }
@@ -302,13 +330,12 @@ impl SavePage {
             })
             .collect();
         controls::grid(ui, "party", &cells, PARTY_SLOTS, &mut self.party_slot);
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         let slot = self.party_slot;
         if let (Some(&pokemon), Some(game)) = (party.get(slot), self.data.as_mut()) {
             let mut edited = pokemon;
             let file = old.iter().find(|p| p.key() == pokemon.key() && !p.is_empty());
-            let trainer = Trainer::read(work);
-            ui.push_id(("party_editor", slot), |ui| editor::show(ui, game, &self.lists, &trainer, &mut edited, file, true));
+            ui.push_id(("party_editor", slot), |ui| editor::show(ui, game, &mut self.lists, &self.items, &mut edited, file, true));
             if edited.data != pokemon.data {
                 game.calculate(&mut edited);
             }
@@ -391,7 +418,7 @@ impl SavePage {
             })
             .collect();
         controls::grid(ui, "box", &cells, 6, &mut self.box_slot);
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         let slot = self.box_slot;
         let pokemon = data::boxed(work, number, slot);
         let Some(game) = self.data.as_mut() else { return };
@@ -401,8 +428,7 @@ impl SavePage {
         }
         let mut edited = pokemon;
         let file = Some(data::boxed(loaded, number, slot)).filter(|p| p.key() == pokemon.key() && !p.is_empty());
-        let trainer = Trainer::read(work);
-        ui.push_id(("box_editor", number, slot), |ui| editor::show(ui, game, &self.lists, &trainer, &mut edited, file.as_ref(), false));
+        ui.push_id(("box_editor", number, slot), |ui| editor::show(ui, game, &mut self.lists, &self.items, &mut edited, file.as_ref(), false));
         if edited.data != pokemon.data {
             data::set_boxed(work, number, slot, &edited);
         }
@@ -429,6 +455,12 @@ impl SavePage {
                 data::set_pocket(work, self.pocket, &entries);
             }
             ui.add_space(16.0);
+            let (give, clicked) = widget::button_response(ui, "Give all items", None);
+            give.on_hover_text("Every item of the game, each in its pocket. An item that is already there keeps its quantity when it is higher.");
+            if clicked {
+                let (added, cut) = give_all(work, &rows);
+                self.status = Some((cut == 0, format!("{added} items added to the Bag.{}", if cut > 0 { format!(" {cut} did not fit: a pocket is full.") } else { String::new() })));
+            }
             if widget::button(ui, "Remove all items") {
                 for at in 0..POCKETS.len() {
                     data::set_pocket(work, at, &[]);
@@ -445,23 +477,17 @@ impl SavePage {
         let mut entries = data::pocket(work, pocket);
         let before = entries.clone();
         let mut removed = None;
+        let mut replaced = None;
         if entries.is_empty() {
             ui.label(widget::hint("This pocket is empty."));
         }
         egui::Grid::new(("save_bag", pocket)).num_columns(3).striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
             for (at, (item, quantity)) in entries.iter_mut().enumerate() {
-                ui.horizontal(|ui| {
-                    let icon = items.lock().ok().and_then(|mut list| list.icons.texture(ui.ctx(), usize::from(*item)));
-                    match icon {
-                        Some(icon) => ui.add(egui::Image::new(&icon).fit_to_exact_size(egui::vec2(28.0, 28.0))),
-                        None => ui.allocate_response(egui::vec2(28.0, 28.0), egui::Sense::hover()),
-                    };
-                    let text = rows.get(usize::from(*item)).map_or_else(|| format!("Item {item}"), |row| row.0.clone());
-                    ui.allocate_ui_with_layout(egui::vec2(240.0, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.set_min_width(240.0);
-                        ui.label(text);
-                    });
-                });
+                // The item is a menu: another item replaces this one, in its own pocket.
+                let mut chosen = *item;
+                if menus::item_menu(ui, &format!("save_bag_item_{pocket}_{at}"), &mut chosen, 300.0, false) && chosen != *item {
+                    replaced = Some((at, chosen));
+                }
                 ui.push_id(at, |ui| {
                     let (least, most) = (f64::from((*quantity).min(1)), f64::from((*quantity).max(data::MAX_ITEM_COUNT)));
                     widget::spin(ui, quantity, least, most);
@@ -475,7 +501,38 @@ impl SavePage {
         if let Some(at) = removed {
             entries.remove(at);
         }
-        if entries != before {
+        if let Some((at, item)) = replaced {
+            let quantity = entries[at].1;
+            let number = rows.get(usize::from(item)).map_or(POCKETS[pocket].1, |row| row.1);
+            let target = POCKETS.iter().position(|p| p.1 == number).unwrap_or(pocket);
+            if target == pocket {
+                // The item that is already in the pocket gets the units; else the entry changes its item.
+                match entries.iter().position(|e| e.0 == item) {
+                    Some(other) => {
+                        entries[other].1 = (entries[other].1 + quantity).min(data::MAX_ITEM_COUNT);
+                        entries.remove(at);
+                    }
+                    None => entries[at].0 = item,
+                }
+            } else {
+                let mut there = data::pocket(work, target);
+                let mut fits = true;
+                if let Some(entry) = there.iter_mut().find(|e| e.0 == item) {
+                    entry.1 = (entry.1 + quantity).min(data::MAX_ITEM_COUNT);
+                } else if there.len() < POCKETS[target].3 {
+                    there.push((item, quantity));
+                } else {
+                    fits = false;
+                    self.status = Some((false, format!("The pocket {} is full.", POCKETS[target].0)));
+                }
+                if fits {
+                    entries.remove(at);
+                    data::set_pocket(work, target, &there);
+                    self.pocket = target;
+                }
+            }
+        }
+        if entries != before && data::pocket(work, pocket) == before {
             data::set_pocket(work, pocket, &entries);
         }
     }
@@ -578,7 +635,7 @@ impl SavePage {
         ui.add_space(8.0);
         let mut to = place;
         widget::card(ui, |ui| {
-            ui.label(widget::title("Move the player")).on_hover_text("A choice of a map puts the player at the arrival point of that map. Change the tiles only when you know the map: a player in a wall cannot move.");
+            ui.label(widget::title("Move the player")).on_hover_text("A choice of a map puts the player where Fly lands on that map, looking down. Change the tiles only when you know the map: a player in a wall cannot move.");
             egui::Grid::new("save_map").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
                 ui.label("Map");
                 let mut map = place.map;
@@ -586,28 +643,14 @@ impl SavePage {
                 picker(ui, "save_map_choice", &shown, 340.0, &mut map, None, || {
                     vec![Group { title: String::new(), entries: game.maps.iter().map(|m| (m.id, format!("{}  ·  map {}", m.name, m.id))).collect() }]
                 });
-                // A new map starts at the point that the game uses to arrive on it, so the player is never in a wall.
+                // A new map starts where Fly lands on it, looking down, so the player is never in a wall. A map that Fly does not land on
+                // starts at the point that the game uses to arrive on it.
                 if map != place.map {
                     if let Some(found) = game.map(map) {
-                        to = found.start;
+                        to = if found.fly.map == map { found.fly } else { found.start };
+                        to.facing = 1;
                     }
                 }
-                ui.end_row();
-
-                ui.label("Known points of the map");
-                ui.horizontal(|ui| {
-                    let found = game.map(place.map);
-                    if widget::button(ui, "Arrival point") {
-                        if let Some(found) = found {
-                            to = found.start;
-                        }
-                    }
-                    if widget::button(ui, "Where Fly lands") {
-                        if let Some(found) = found {
-                            to = found.fly;
-                        }
-                    }
-                });
                 ui.end_row();
 
                 ui.label("Tile from the left");
@@ -640,5 +683,36 @@ impl SavePage {
         if to != place {
             data::move_player(work, to);
         }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn give_all_fills_each_pocket_and_counts_what_does_not_fit() {
+        let mut save = format::empty_for_test();
+        // Row 0 is "no item"; the others are in the pocket 4 (Key Items) with the room of 96, or in the pocket 0.
+        let mut rows = vec![(String::new(), 0u8)];
+        rows.extend((1..=100).map(|n| (format!("Key {n}"), 4u8)));
+        rows.push(("Ball".to_string(), 0));
+        rows.push((String::new(), 0));
+        let (added, cut) = give_all(&mut save, &rows);
+        assert_eq!((added, cut), (97, 4));
+        assert_eq!(data::pocket(&save, 1).len(), 96);
+        assert_eq!(data::pocket(&save, 0), [(101, data::MAX_ITEM_COUNT)]);
+        assert_eq!(data::pocket(&save, 1)[0], (1, 1));
+        // A second time adds nothing and keeps a higher quantity.
+        data::set_pocket(&mut save, 0, &[(101, 5)]);
+        let (added, _) = give_all(&mut save, &rows);
+        assert_eq!(added, 0);
+        assert_eq!(data::pocket(&save, 0), [(101, data::MAX_ITEM_COUNT)]);
+    }
+
+    #[test]
+    fn the_party_is_the_first_tab_and_the_trainer_the_last() {
+        assert_eq!((crate::page::TABS[PARTY_TAB], crate::page::TABS[BOX_TAB], crate::page::TABS[5]), ("Party", "Boxes", "Trainer"));
+        assert_eq!(&crate::page::TABS[1..4], ["Map", "Events", "Bag"]);
     }
 }
