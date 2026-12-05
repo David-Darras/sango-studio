@@ -849,7 +849,11 @@ impl Viewer {
                             step.parameter_1 = talk as u16;
                             changed = true;
                         }
-                        changed |= ui.add(egui::TextEdit::singleline(&mut step.text).char_limit(TEXT_LENGTH).desired_width(f32::INFINITY).hint_text("The text (62 characters at most)")).changed();
+                        // The text of the game: the editor of the other pages, with the same keyboard and tags (62 characters at most).
+                        if sango_ui::game_text::edit(ui, ("data_script_text", selected, i), &mut step.text, 3, ui.available_width()).on_hover_text("The text (62 characters at most).").changed() {
+                            step.text = step.text.chars().take(TEXT_LENGTH).collect();
+                            changed = true;
+                        }
                     }
                     3 => {
                         // (The list of the names starts at the item number 1.)

@@ -673,7 +673,7 @@ impl Module for ZonePage {
     }
 
     fn icon(&self) -> &str {
-        "🗺"
+        "🧭"
     }
 
     fn unsaved(&self) -> bool {

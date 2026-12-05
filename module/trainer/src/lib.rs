@@ -526,7 +526,7 @@ impl Trainer {
             egui::Grid::new("trainer_general").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
                 name!(ui, "Name", open, game, names[language]);
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut open.names[language]).desired_width(240.0));
+                    sango_ui::game_text::edit(ui, ("trainer_name", open.id, language), &mut open.names[language], 1, 240.0);
                 });
                 ui.end_row();
 
@@ -670,7 +670,7 @@ impl Trainer {
             egui::Grid::new("trainer_class_grid").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
                 name!(ui, "Name", open, game, class_names[language]);
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut open.class_names[language]).desired_width(240.0));
+                    sango_ui::game_text::edit(ui, ("trainer_class_name", open.class_of, language), &mut open.class_names[language], 1, 240.0);
                 });
                 ui.end_row();
                 name!(ui, "Gender", open, game, class.gender);
@@ -738,7 +738,7 @@ impl Trainer {
                 if let (true, Some(text)) = (back, game_text) {
                     message.texts[language] = text;
                 }
-                ui.add(egui::TextEdit::multiline(&mut message.texts[language]).desired_rows(3).desired_width(ui.available_width()));
+                sango_ui::game_text::edit(ui, ("trainer_message", open.id, at, language), &mut message.texts[language], 3, ui.available_width());
             }
         });
     }

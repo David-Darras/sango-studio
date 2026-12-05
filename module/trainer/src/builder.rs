@@ -409,8 +409,9 @@ impl Builder {
         };
         row(ui, "Nickname", &mut |ui| {
             let mut nickname = more.nickname.clone();
-            if ui.add(egui::TextEdit::singleline(&mut nickname).desired_width(width).char_limit(data::NICKNAME_LETTERS).hint_text("Same as the species")).changed() {
-                more.nickname = nickname;
+            // The nickname is a text of the game, like the other names: an empty one is the name of the species.
+            if sango_ui::game_text::edit_line(ui, ("trainer_nickname", place), &mut nickname, width).on_hover_text("Empty: the name of the species.").changed() {
+                more.nickname = nickname.chars().take(data::NICKNAME_LETTERS).collect();
             }
         });
         // One menu for the species and the form: each form is a Pokémon of its own ("Rotom-Heat").

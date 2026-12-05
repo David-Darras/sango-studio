@@ -298,7 +298,7 @@ fn fields(ui: &mut egui::Ui, block: &mut Block) {
     match block {
         Block::Say { text, talk } => {
             ui.vertical(|ui| {
-                ui.add(egui::TextEdit::multiline(text).desired_rows(2).desired_width(420.0).hint_text("The text. It uses the readable form of the text editor of the plugin."));
+                sango_ui::game_text::edit(ui, ("script_text", text as *const String as usize), text, 2, 420.0).on_hover_text("The text. It uses the readable form of the text editor of the plugin.");
                 ui.horizontal(|ui| {
                     ui.selectable_value(talk, true, "Conversation window");
                     ui.selectable_value(talk, false, "Sign window");
@@ -402,14 +402,14 @@ fn blocks_ui(ui: &mut egui::Ui, blocks: &mut Vec<Block>) {
                         });
                     }
                     Block::Choice { question, options } => {
-                        ui.add(egui::TextEdit::multiline(question).desired_rows(2).desired_width(420.0).hint_text("The question"));
+                        sango_ui::game_text::edit(ui, ("script_question", question as *const String as usize), question, 2, 420.0).on_hover_text("The question");
                         let mut remove = None;
                         let many = options.len() > 2;
                         for (index, (name, inside)) in options.iter_mut().enumerate() {
                             ui.push_id(("choice", index), |ui| {
                                 ui.horizontal(|ui| {
                                     ui.label(widget::hint(&format!("Choice {}", index + 1)));
-                                    ui.add(egui::TextEdit::singleline(name).desired_width(200.0));
+                                    sango_ui::game_text::edit(ui, ("script_choice", index), name, 1, 200.0);
                                     if many && widget::button(ui, "Remove the choice") {
                                         remove = Some(index);
                                     }
