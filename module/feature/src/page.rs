@@ -16,7 +16,7 @@
 //! The page: a tab for each kind of settings, and a widget for each setting.
 
 use crate::list::{self, Choices, Kind, Setting, Value, PATH, SETTINGS, TABS};
-use sango_core::SdCard;
+use sango_core::{Dump, SdCard};
 use sango_ui::history::History;
 use sango_ui::theme::color;
 use sango_ui::{egui, focus, widget, Module, Session};
@@ -34,11 +34,13 @@ pub struct FeaturePage {
     /// What the button Reset puts back: the open tab, every setting.
     reset_parts: [bool; 2],
     history: History<Choices>,
+    /// The dump of the game, to build the menu of the Dynamax button.
+    dump: Option<Dump>,
 }
 
 impl Default for FeaturePage {
     fn default() -> Self {
-        FeaturePage { card: None, choices: Choices::new(), saved: Choices::new(), tab: 0, status: None, reset_open: false, reset_parts: [true, false], history: History::default() }
+        FeaturePage { card: None, choices: Choices::new(), saved: Choices::new(), tab: 0, status: None, reset_open: false, reset_parts: [true, false], history: History::default(), dump: None }
     }
 }
 
@@ -123,11 +125,25 @@ impl FeaturePage {
         self.status = None;
     }
 
+    /// The Dynamax button is in a layout file of the SD card: it is there when the setting is on, and gone when it is off.
+    fn sync_dynamax_menu(&self, sd: &SdCard) -> Result<(), String> {
+        if matches!(self.choices.get("battle.dynamax"), Some(Value::Switch(true))) {
+            let dump = self.dump.as_ref().ok_or("Choose the dump of the game on the Home page first.")?;
+            sango_layout::dynamax::install(dump, sd)
+        } else {
+            sango_layout::dynamax::uninstall(sd)
+        }
+    }
+
     fn save(&mut self, sd: &SdCard) {
         match write(sd, &self.choices) {
             Ok(()) => {
+                let menu = self.sync_dynamax_menu(sd);
                 self.saved = self.choices.clone();
-                self.status = Some((true, "Saved. A running game uses the change in a few seconds. Some changes show at the next map or battle.".to_string()));
+                self.status = match menu {
+                    Ok(()) => Some((true, "Saved. A running game uses the change in a few seconds. Some changes show at the next map or battle.".to_string())),
+                    Err(message) => Some((false, format!("Saved, but the Dynamax menu was not written: {message}"))),
+                };
             }
             Err(message) => self.status = Some((false, message)),
         }
@@ -289,6 +305,7 @@ impl Module for FeaturePage {
         ui.heading("Features");
         ui.add_space(8.0);
         let sd = session.sd.clone();
+        self.dump = session.dump.clone();
         let now = sd.as_ref().map(|sd| sd.root().to_path_buf());
         // The first frame reads the card, and again when the user chooses another one.
         if self.card != now {

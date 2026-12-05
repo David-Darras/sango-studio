@@ -23,6 +23,7 @@ pub mod bclan;
 pub mod bclyt;
 pub mod bundle;
 pub mod darc;
+pub mod dynamax;
 mod page;
 pub mod pose;
 pub mod tex;

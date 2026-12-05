@@ -9,4 +9,5 @@ description = "The Features page of Sango Studio: turns features of the plugin o
 sango-core.workspace = true
 sango-ui.workspace = true
 sango-species.workspace = true
+sango-layout.workspace = true
 rfd.workspace = true

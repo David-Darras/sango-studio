@@ -142,7 +142,7 @@ pub const WILD_STYLES: [&str; 2] = ["Each place has its own species", "A species
 pub const TABS: [&str; 9] = ["Graphics", "Start", "Battle", "Overworld", "Weather and time", "Maps", "Pokémon", "System", "Randomizer"];
 
 /// Every setting, in the order of the page.
-pub const SETTINGS: [Setting; 160] = [
+pub const SETTINGS: [Setting; 161] = [
     setting(0, "Outlines", "graphics.outlines", "Outlines", "The dark line around the 3D models. The game has it.", Kind::Switch(true)),
     setting(0, "Outlines", "graphics.outline_width", "Width of the outlines", "0: the width of the game.", Kind::Decimal { default: 0.0, min: 0.0, max: 10.0, step: 0.1 }),
     setting(0, "Outlines", "graphics.use_outline_color", "Another colour for the outlines", "", Kind::Switch(false)),
@@ -177,6 +177,7 @@ pub const SETTINGS: [Setting; 160] = [
     setting(2, "Rules", "battle.shared_team_hp", "The team faints together", "", Kind::Switch(false)),
     setting(2, "Rules", "battle.always_escape_wild", "Always run away from a wild Pokémon", "Run never fails in a wild battle, and no trapping ability or move stops it. A battle of the story that forbids it still forbids it.", Kind::Switch(false)),
     setting(2, "Rules", "battle.escape_from_trainers", "Run away from a trainer", "The Run command works in a trainer battle.", Kind::Switch(false)),
+    setting(2, "Rules", "battle.dynamax", "Dynamax", "Adds a Dynamax button to the move choice (the Mega Evolution button moves to the left). Your Pokémon becomes big for 3 turns, once in a battle. Saving puts the new menu on the SD card.", Kind::Switch(false)),
     setting(2, "Screen", "battle.type_helper", "Effectiveness of the moves", "", Kind::Switch(false)),
     setting(2, "Screen", "battle.hp_gradient", "Colour gradient of the HP bar", "", Kind::Switch(false)),
     setting(2, "Screen", "battle.real_sizes", "Pokémon at their real sizes", "", Kind::Switch(false)),

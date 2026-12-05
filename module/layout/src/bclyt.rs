@@ -582,6 +582,69 @@ impl Bclyt {
         }
     }
 
+    // ---- New images and materials ----
+
+    /// Adds the name of an image to the list of images (`txl1`). Returns its index; an image that is already there is not added twice.
+    pub fn add_texture(&mut self, name: &str) -> Option<usize> {
+        let mut names = self.textures();
+        if let Some(i) = names.iter().position(|n| n == name) {
+            return Some(i);
+        }
+        let b = self.blocks.iter_mut().find(|b| &b.tag == b"txl1")?;
+        names.push(name.to_string());
+        let mut data = b.data[..8].to_vec();
+        data.extend_from_slice(&(names.len() as u32).to_le_bytes());
+        let mut strings = Vec::new();
+        for n in &names {
+            data.extend_from_slice(&((names.len() * 4 + strings.len()) as u32).to_le_bytes());
+            strings.extend_from_slice(n.as_bytes());
+            strings.push(0);
+        }
+        data.extend_from_slice(&strings);
+        while data.len() % 4 != 0 {
+            data.push(0);
+        }
+        let size = data.len() as u32;
+        data[4..8].copy_from_slice(&size.to_le_bytes());
+        b.data = data;
+        Some(names.len() - 1)
+    }
+
+    /// Adds a copy of a material at the end of the list (`mat1`). Returns the index of the copy.
+    pub fn copy_material(&mut self, index: usize) -> Option<usize> {
+        let b = self.blocks.iter_mut().find(|b| &b.tag == b"mat1")?;
+        let count = u16_at(&b.data, 8);
+        if index >= count {
+            return None;
+        }
+        let offsets: Vec<usize> = (0..count).map(|i| u32_at(&b.data, 12 + i * 4)).collect();
+        let end = |i: usize| if i + 1 < count { offsets[i + 1] } else { b.data.len() };
+        let entries: Vec<Vec<u8>> = (0..count).map(|i| b.data[offsets[i]..end(i)].to_vec()).collect();
+        let mut data = b.data[..8].to_vec();
+        data.extend_from_slice(&((count + 1) as u16).to_le_bytes());
+        data.extend_from_slice(&[0, 0]);
+        let mut at = 12 + (count + 1) * 4;
+        for e in entries.iter().chain(std::iter::once(&entries[index])) {
+            data.extend_from_slice(&(at as u32).to_le_bytes());
+            at += e.len();
+        }
+        for e in entries.iter().chain(std::iter::once(&entries[index])) {
+            data.extend_from_slice(e);
+        }
+        let size = data.len() as u32;
+        data[4..8].copy_from_slice(&size.to_le_bytes());
+        b.data = data;
+        Some(count)
+    }
+
+    /// Gives another material to a picture.
+    pub fn set_material_index(&mut self, block: usize, material: usize) {
+        let d = &mut self.blocks[block].data;
+        if &d[..4] == b"pic1" && d.len() >= 94 {
+            d[92..94].copy_from_slice(&(material as u16).to_le_bytes());
+        }
+    }
+
     // ---- Text boxes: more ----
 
     pub fn set_text_colors(&mut self, block: usize, colors: [[u8; 4]; 2]) {

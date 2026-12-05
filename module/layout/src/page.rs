@@ -1532,6 +1532,20 @@ mod preview {
     }
 
     #[test]
+    fn preview_the_dynamax_button() {
+        let (Ok(path), Ok(out)) = (std::env::var("SANGO_DUMP"), std::env::var("LAYOUT_PREVIEW")) else {
+            return;
+        };
+        let dump = Dump::open(&path).unwrap();
+        let garc = Garc::open(&dump.archive(5)).unwrap();
+        let mut bundle = Bundle::parse(garc.file(1, 0).unwrap()).unwrap();
+        render(&bundle, "waza_select.bclyt", &format!("{out}/waza_select_before.png"), None);
+        crate::dynamax::move_choice_with_dynamax(&mut bundle).unwrap();
+        let bundle = Bundle::parse(&bundle.to_bytes()).unwrap();
+        render(&bundle, "waza_select.bclyt", &format!("{out}/waza_select_after.png"), None);
+    }
+
+    #[test]
     fn preview_layouts() {
         let (Ok(path), Ok(out)) = (std::env::var("SANGO_DUMP"), std::env::var("LAYOUT_PREVIEW")) else {
             return;

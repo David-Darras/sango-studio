@@ -141,6 +141,53 @@ impl Darc {
         }
     }
 
+    /// Adds a file at the end of the last folder (the images of a layout are the last folder). The name is the end of the path.
+    /// Returns an error when the end of the table of nodes is not in a folder.
+    pub fn add_file(&mut self, name: &str, data: Vec<u8>) -> Result<(), String> {
+        let table = u32_at(&self.head, 0x10)? as usize;
+        let table_size = u32_at(&self.head, 0x14)? as usize;
+        let data_offset = u32_at(&self.head, 0x18)? as usize;
+        let count = u32_at(&self.head, table + 8)? as usize;
+        let names = table + count * 12;
+        let names_end = table + table_size;
+        // The folders that end with the last node (the folder of the images and the ones around it).
+        let folders: Vec<usize> = (1..count)
+            .filter(|&n| u32_at(&self.head, table + n * 12).map(|a| a >> 24 == 1).unwrap_or(false))
+            .filter(|&n| u32_at(&self.head, table + n * 12 + 8).map(|end| end as usize == count).unwrap_or(false))
+            .collect();
+        if folders.is_empty() {
+            return Err("The last node of the archive is not in a folder.".into());
+        }
+        let name_offset = names_end - names;
+        let mut head = self.head[..names].to_vec();
+        head.extend_from_slice(&(name_offset as u32 & 0xFF_FFFF).to_le_bytes());
+        head.extend_from_slice(&u32::MAX.to_le_bytes());
+        head.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        head.extend_from_slice(&self.head[names..names_end]);
+        for unit in name.encode_utf16().chain(std::iter::once(0)) {
+            head.extend_from_slice(&unit.to_le_bytes());
+        }
+        let new_table_size = head.len() - table;
+        let align = alignment_of(data_offset);
+        while head.len() % align != 0 {
+            head.push(0);
+        }
+        head[0x14..0x18].copy_from_slice(&(new_table_size as u32).to_le_bytes());
+        let new_data_offset = head.len() as u32;
+        head[0x18..0x1C].copy_from_slice(&new_data_offset.to_le_bytes());
+        // The root and the folder now end one node later.
+        head[table + 8..table + 12].copy_from_slice(&((count + 1) as u32).to_le_bytes());
+        for folder in folders {
+            head[table + folder * 12 + 8..][..4].copy_from_slice(&((count + 1) as u32).to_le_bytes());
+        }
+        let path = format!("{}{}", self.files.iter().find(|f| f.node == count - 1).map(|f| f.path.rsplit_once('/').map(|(d, _)| format!("{d}/")).unwrap_or_default()).unwrap_or_default(), name);
+        // A picture must start at a multiple of 128 bytes (the graphics chip reads it there).
+        let align = if name.ends_with(".bclim") { 128 } else { 4 };
+        self.files.push(File { node: count, path, data, align });
+        self.head = head;
+        Ok(())
+    }
+
     /// Writes the archive.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = self.head.clone();
