@@ -144,12 +144,23 @@ impl Home {
             }
         }
         ui.heading(sango_core::NAME);
-        ui.label(widget::hint(&format!("{}, version {}", sango_core::GAME, sango_core::GAME_VERSION)));
         ui.add_space(8.0);
         if let Some(sd) = session.sd.clone() {
             self.zero(ui, &sd);
             ui.add_space(8.0);
         }
+
+        widget::card(ui, |ui| {
+            ui.set_width(680.0_f32.min(ui.available_width()));
+            ui.horizontal(|ui| {
+                widget::badge(ui, "Only supported game", color::ACCENT);
+                ui.label(widget::title("Pokemon Alpha Sapphire, version 1.4"));
+            });
+            ui.label(widget::hint("Pokemon Omega Ruby and the other versions do not work. The update of the game must be installed: without it, the game is version 1.0 and the files are not the same."));
+        });
+        ui.add_space(8.0);
+        self.guide(ui, session);
+        ui.add_space(8.0);
 
         widget::card(ui, |ui| {
             ui.set_width(680.0_f32.min(ui.available_width()));
@@ -177,6 +188,82 @@ impl Home {
         });
         ui.add_space(12.0);
         self.run.card(ui);
+    }
+}
+
+/// The steps of the guide: the title, what to do, and the answer to the question "is it done?".
+const STEPS: [(&str, &[&str]); 5] = [
+    (
+        "Get the game",
+        &[
+            "You need your own copy of Pokemon ALPHA SAPPHIRE (not Omega Ruby), with the update installed: version 1.4. Sango Studio does not give the game.",
+            "To see the version: on the 3DS, press START in the home menu; the version is on the game page. In Azahar, install the update file (the .cia of the update) before you dump the romfs.",
+            "On a real 3DS, the console must run custom firmware (Luma3DS). On a computer, use the emulator Azahar 2126.0.",
+        ],
+    ),
+    (
+        "Dump the romfs of the game",
+        &[
+            "Dump the romfs AFTER the update is installed, or the dump is the old version 1.0.",
+            "The romfs is the folder with all the data of the game. Sango Studio reads it and never changes it.",
+            "In Azahar: right click the game in the list, then \"Dump RomFS\".",
+            "On a 3DS: open GodMode9 (hold START when you switch on the console), mount the game, and copy its RomFS folder to the SD card, then to the computer.",
+            "Then give this folder in the card below, \"Romfs dump\".",
+        ],
+    ),
+    (
+        "Choose the SD card folder",
+        &[
+            "This is the folder where Sango Studio writes your changes. The game reads them from the same place.",
+            "In Azahar: menu File, then \"Open Azahar Folder\", then sdmc, then make a folder with the name sango-studio.",
+            "On a 3DS: the folder sango-studio at the root of the SD card.",
+        ],
+    ),
+    (
+        "Install the plugin",
+        &[
+            "The plugin is the file with the end .3gx. It makes the game read your changes.",
+            "Put it in the folder luma/plugins/000400000011C500 of the SD card (or of the emulator).",
+            "On a 3DS: press L + Down + Select in the game, open \"Plugin loader\", and switch it on.",
+        ],
+    ),
+    (
+        "Choose the save file",
+        &[
+            "The save file is only needed for the page Save. You can skip this step.",
+            "In Azahar: sdmc/Nintendo 3DS/.../title/00040000/0011c500/data/00000001/main.",
+        ],
+    ),
+];
+
+impl Home {
+    /// The guide for the first start: a list of steps, each with a state and the way to do it.
+    fn guide(&mut self, ui: &mut egui::Ui, session: &Session) {
+        let done = [true, session.dump.is_some(), session.sd.is_some(), session.sd.is_some(), session.save_file.is_some()];
+        let missing = done.iter().take(3).any(|d| !d);
+        let count = done.iter().filter(|d| **d).count();
+        egui::CollapsingHeader::new(widget::title(&format!("Getting started ({count} of {} steps)", STEPS.len())))
+            .id_salt("home_guide")
+            .default_open(missing)
+            .show(ui, |ui| {
+                ui.set_width(680.0_f32.min(ui.available_width()));
+                for (index, (title, lines)) in STEPS.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(widget::title(&format!("{}. {title}", index + 1)));
+                        if index == 0 || index == 3 {
+                            widget::badge(ui, "Check yourself", color::AMBER);
+                        } else if done[index] {
+                            widget::badge(ui, "Done", color::GREEN);
+                        } else {
+                            widget::badge(ui, "To do", color::AMBER);
+                        }
+                    });
+                    for line in lines.iter() {
+                        ui.label(widget::hint(line));
+                    }
+                    ui.add_space(6.0);
+                }
+            });
     }
 }
 
