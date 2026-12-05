@@ -142,7 +142,7 @@ pub const WILD_STYLES: [&str; 2] = ["Each place has its own species", "A species
 pub const TABS: [&str; 9] = ["Graphics", "Start", "Battle", "Overworld", "Weather and time", "Maps", "Pokémon", "System", "Randomizer"];
 
 /// Every setting, in the order of the page.
-pub const SETTINGS: [Setting; 161] = [
+pub const SETTINGS: [Setting; 163] = [
     setting(0, "Outlines", "graphics.outlines", "Outlines", "The dark line around the 3D models. The game has it.", Kind::Switch(true)),
     setting(0, "Outlines", "graphics.outline_width", "Width of the outlines", "0: the width of the game.", Kind::Decimal { default: 0.0, min: 0.0, max: 10.0, step: 0.1 }),
     setting(0, "Outlines", "graphics.use_outline_color", "Another colour for the outlines", "", Kind::Switch(false)),
@@ -159,6 +159,8 @@ pub const SETTINGS: [Setting; 161] = [
     setting(1, "Title screen", "title.no_delay", "No wait before the title screen", "", Kind::Switch(false)),
     setting(1, "Title screen", "title.no_shadow", "No shadow on the title screen", "", Kind::Switch(false)),
     setting(1, "Title screen", "title.skip_to_frame", "Start at the frame", "0: the start.", Kind::Whole { default: 0, min: 0, max: 3000 }),
+    setting(1, "Title screen", "title.skip_screen", "Skip the title screen", "The game loads the save at once.", Kind::Switch(false)),
+    setting(1, "Title screen", "title.skip_menu", "Skip the title menu", "With a save, the game goes to the map.", Kind::Switch(false)),
     setting(1, "New game", "new_game.skip_intro", "Skip the introduction", "", Kind::Switch(false)),
     setting(1, "New game", "new_game.player_gender", "Player of a new game", "With Skip the introduction.", Kind::Choice { default: 0, names: &GENDERS }),
     setting(1, "New game", "new_game.start_zone", "First zone", "With Skip the introduction. 65535: the first zone of the game.", Kind::Whole { default: 65535, min: 0, max: 65535 }),
