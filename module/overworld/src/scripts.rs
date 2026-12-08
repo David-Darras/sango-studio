@@ -244,9 +244,14 @@ pub fn find_game_scripts(arc_dir: &str) {
     }
 }
 
+/// The scripts that the code of the plugin has ready: the number and the name.
+/// A script of Sango cannot start one of them, only an event of a map can.
+pub const PLUGIN_SCRIPTS: [(u16, &str); 1] = [(30510, "Who's that Pokémon? game")];
+
 /// The choices for the script of an event: none, the scripts of Sango, the scripts of the game.
 pub fn choices() -> Vec<(u16, String)> {
     let mut out = vec![(65535u16, "none (the game ignores the event)".to_string())];
+    out.extend(PLUGIN_SCRIPTS.iter().map(|(id, name)| (*id, name.to_string())));
     if let Ok(labels) = DATA_LABELS.lock() {
         out.extend(labels.iter().cloned());
     }

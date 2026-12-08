@@ -158,7 +158,7 @@ pub const TITLE_PAGE: usize = usize::MAX;
 pub const TITLE_KEYS: &str = "title.";
 
 /// Every setting, in the order of the page.
-pub const SETTINGS: [Setting; 153] = [
+pub const SETTINGS: [Setting; 152] = [
     setting(TITLE_PAGE, "Title screen", "title.top_video", "Video of the top screen", "Title Alpha Sapphire is the one of the game. The page Title Screen changes the videos of both title screens.", Kind::Choice { default: 3, names: &VIDEOS }),
     setting(TITLE_PAGE, "Title screen", "title.bottom_video", "Video of the bottom screen", "Primo Kyogre is the one of the game; Primo Groudon is the one of Omega Ruby.", Kind::Choice { default: 86, names: &VIDEOS }),
     setting(TITLE_PAGE, "Title screen", "title.cry_species", "Cry when the player presses a button", "Kyogre in the game.", Kind::Species(382)),
@@ -235,7 +235,6 @@ pub const SETTINGS: [Setting; 153] = [
     setting(3, "People", "overworld.nurse_model", "Character of the healer", "The character that follows you. A change shows at the next map.", Kind::Character(280)),
     setting(3, "People", "overworld.swarm", "People that circle the player", "The people of the map follow you in a circle.", Kind::Switch(false)),
     setting(3, "People", "overworld.other_players", "Other players on the map", "Shows on the map the players of the other consoles that play with you through the plugin.", Kind::Switch(false)),
-    setting(3, "People", "overworld.whos_that_pokemon", "Who's that Pokémon? game", "A character of Littleroot Town asks to name a Pokémon from its shape.", Kind::Switch(false)),
     setting(3, "Fly on a Pokémon", "flight.enabled", "Fly on a Pokémon", "In the game, press L and R together to take off and to land. The Circle Pad gives the direction, R goes up and L goes down. No wild Pokémon, no collision. It turns the ride off.", Kind::Switch(false)),
     setting(3, "Fly on a Pokémon", "flight.species", "Flying Pokémon", "", Kind::Species(398)),
     setting(3, "Fly on a Pokémon", "flight.size", "Its size", "", Kind::Decimal { default: 0.5, min: 0.1, max: 3.0, step: 0.1 }),

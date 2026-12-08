@@ -873,7 +873,11 @@ impl Viewer {
                     5 | 6 | 7 => changed |= number(ui, "Flag", &mut step.parameter_1),
                     8 => changed |= number(ui, "Sound", &mut step.parameter_1),
                     9 => changed |= number(ui, "Frames", &mut step.parameter_1),
-                    10 => changed |= choice(ui, "Script", &mut step.parameter_1, &crate::scripts::choices()),
+                    10 => {
+                        let mut list = crate::scripts::choices();
+                        list.retain(|(id, _)| !crate::scripts::PLUGIN_SCRIPTS.iter().any(|(code, _)| code == id));
+                        changed |= choice(ui, "Script", &mut step.parameter_1, &list);
+                    }
                     11 => changed |= number(ui, "Gift (number in the table)", &mut step.parameter_1),
                     _ => {}
                 }
