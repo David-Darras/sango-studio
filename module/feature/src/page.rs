@@ -15,7 +15,8 @@
 
 //! The page: a tab for each kind of settings, and a widget for each setting.
 
-use crate::list::{self, Choices, Kind, Setting, Value, OVERWORLD, OVERWORLD_PARTS, PATH, SETTINGS, TABS, TITLE_KEYS};
+use crate::list::{self, Choices, Kind, Setting, Value, NEW_GAME, OVERWORLD, OVERWORLD_PARTS, PATH, SETTINGS, TABS, TITLE_KEYS};
+use crate::new_game::{self, StartMap};
 use sango_core::{Dump, SdCard};
 use sango_ui::history::History;
 use sango_ui::theme::color;
@@ -38,11 +39,13 @@ pub struct FeaturePage {
     history: History<Choices>,
     /// The dump of the game, to build the menu of the Dynamax button.
     dump: Option<Dump>,
+    /// The maps of the game, for the tab New game: read when the tab shows, for one dump.
+    maps: Option<(PathBuf, Vec<StartMap>)>,
 }
 
 impl Default for FeaturePage {
     fn default() -> Self {
-        FeaturePage { card: None, choices: Choices::new(), saved: Choices::new(), tab: 0, part: 0, status: None, reset_open: false, reset_parts: [true, false], history: History::default(), dump: None }
+        FeaturePage { card: None, choices: Choices::new(), saved: Choices::new(), tab: 0, part: 0, status: None, reset_open: false, reset_parts: [true, false], history: History::default(), dump: None, maps: None }
     }
 }
 
@@ -292,12 +295,13 @@ impl FeaturePage {
     fn settings(&mut self, ui: &mut egui::Ui) {
         let in_part = |group: &str| self.tab != OVERWORLD || OVERWORLD_PARTS[self.part].1.contains(&group);
         let shown: Vec<&Setting> = SETTINGS.iter().filter(|setting| setting.tab == self.tab && in_part(setting.group)).collect();
-        setting_cards(ui, &shown, &mut self.choices);
+        let maps = self.maps.as_ref().map_or(&[][..], |(_, maps)| maps);
+        setting_cards(ui, &shown, &mut self.choices, maps);
     }
 }
 
 /// The cards of a list of settings: one for each group.
-pub(crate) fn setting_cards(ui: &mut egui::Ui, settings: &[&Setting], choices: &mut Choices) {
+pub(crate) fn setting_cards(ui: &mut egui::Ui, settings: &[&Setting], choices: &mut Choices, maps: &[StartMap]) {
     for group in settings.chunk_by(|a, b| a.group == b.group) {
         widget::card(ui, |ui| {
             ui.set_width(720.0_f32.min(ui.available_width()));
@@ -305,19 +309,27 @@ pub(crate) fn setting_cards(ui: &mut egui::Ui, settings: &[&Setting], choices: &
             ui.add_space(4.0);
             egui::Grid::new(("features", group[0].tab, group[0].group)).num_columns(2).spacing(egui::vec2(18.0, 8.0)).min_col_width(300.0).show(ui, |ui| {
                 for setting in group {
-                    let normal = setting.kind.default_value();
+                    let normal = new_game::game_value(setting, choices, maps);
                     let changed = choices.contains_key(setting.key);
                     let back = ui
                         .horizontal(|ui| {
                             let (name, back) = widget::field_name(ui, setting.name, changed);
                             if !setting.note.is_empty() {
                                 name.on_hover_text(setting.note);
+                                widget::help(ui, setting.note);
                             }
                             back
                         })
                         .inner;
                     let mut value = choices.get(setting.key).copied().unwrap_or(normal);
-                    value_widget(ui, setting, &mut value);
+                    if !new_game::value_widget(ui, setting, &mut value, maps) {
+                        value_widget(ui, setting, &mut value);
+                    } else if setting.key == new_game::MAP && value != choices.get(setting.key).copied().unwrap_or(normal) {
+                        // The tile and the direction were the ones of the other map.
+                        for key in new_game::PLACE {
+                            choices.remove(key);
+                        }
+                    }
                     // Only a value that is not the one of the game goes in the file.
                     if back || value == normal {
                         choices.remove(setting.key);
@@ -370,6 +382,13 @@ impl Module for FeaturePage {
         if self.card != now {
             self.card = now;
             self.load(sd.as_ref());
+        }
+        if self.tab == NEW_GAME {
+            if let Some(dump) = &self.dump {
+                if self.maps.as_ref().map(|(root, _)| root.as_path()) != Some(dump.root()) {
+                    self.maps = Some((dump.root().to_path_buf(), new_game::read_maps(dump, sd.as_ref())));
+                }
+            }
         }
         self.top_bar(ui, sd.as_ref());
         ui.add_space(8.0);
@@ -444,6 +463,38 @@ mod test {
         title.reset();
         title.save(&sd).unwrap();
         assert_eq!(read(&sd).keys().collect::<Vec<_>>(), ["battle.hp_gradient"]);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// With the dump: on the tab New game, an arrow on the list of the directions changes the one of the game.
+    #[test]
+    fn the_keys_choose_the_direction_of_a_new_game() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let (sd, folder) = card("facing");
+        let mut session = Session { dump: Some(Dump::open(&root).unwrap()), sd: Some(sd), focus_page: true, ..Session::default() };
+        let mut page = FeaturePage { tab: NEW_GAME, ..FeaturePage::default() };
+        let ctx = egui::Context::default();
+        let mut frame = |page: &mut FeaturePage, key: Option<egui::Key>| {
+            for key in [key, None] {
+                let events = key.map(|key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 900.0))), events: events.into_iter().collect(), ..Default::default() };
+                let _ = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| page.ui(ui, &mut session));
+                });
+            }
+        };
+        frame(&mut page, None);
+        assert!(page.choices.is_empty(), "the page shows the game and changes nothing: {:?}", page.choices);
+        let widgets = ctx.data(|d| d.get_temp::<Vec<widget::FocusableWidget>>(egui::Id::new("sango_focusable_widgets"))).unwrap();
+        let chosen = widgets.iter().any(|one| {
+            page.choices.clear();
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("sango_active_widget"), one.id));
+            frame(&mut page, None);
+            // An arrow changes a value and opens no window.
+            frame(&mut page, Some(egui::Key::ArrowUp));
+            page.choices.get("new_game.start_facing") == Some(&Value::Whole(2))
+        });
+        assert!(chosen, "no list gives the direction with the keys");
         let _ = std::fs::remove_dir_all(&folder);
     }
 

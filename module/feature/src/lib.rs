@@ -20,6 +20,7 @@
 //! and their names in the file.
 
 mod list;
+mod new_game;
 mod page;
 mod title;
 

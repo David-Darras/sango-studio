@@ -87,7 +87,7 @@ impl TitleOptions {
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         let settings: Vec<&Setting> = SETTINGS.iter().filter(|setting| setting.tab == TITLE_PAGE).collect();
-        setting_cards(ui, &settings, &mut self.choices);
+        setting_cards(ui, &settings, &mut self.choices, &[]);
         if !ui.input(|i| i.pointer.any_down()) {
             self.history.track(ui, 0, &mut self.choices);
         }
