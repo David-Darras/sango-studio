@@ -18,6 +18,10 @@ use std::path::{Path, PathBuf};
 /// The files that a dump of the romfs must have (archives of the game).
 const REQUIRED: [&str; 3] = ["a/0/1/3", "a/0/3/9", "a/2/7/7"];
 
+/// The folder of the dump of the game and of the dump of its update, as the emulator names them.
+const GAME_FOLDER: &str = crate::mods::TITLE_ID;
+const UPDATE_FOLDER: &str = "0004000E0011C500";
+
 /// The identifier of Pokemon Omega Ruby, which Sango Studio does not support.
 const OMEGA_RUBY_ID: &str = "000400000011c400";
 
@@ -30,6 +34,8 @@ pub fn archive_path(root: &Path, number: usize) -> PathBuf {
 #[derive(Clone, Debug)]
 pub struct Dump {
     root: PathBuf,
+    /// The folder `romfs` of the update: the game reads its archives in place of the ones of the base game.
+    update: Option<PathBuf>,
     /// A folder whose archives are read in place of the ones of the dump (see [`crate::mods`]).
     layer: Option<PathBuf>,
 }
@@ -59,7 +65,29 @@ impl Dump {
         if !missing.is_empty() {
             return Err(format!("The dump is not complete: {} is missing.", missing.join(", ")));
         }
-        Ok(Dump { root, layer: None })
+        let update = update_next_to(&root);
+        Ok(Dump { root, update, layer: None })
+    }
+
+    /// Takes a folder as the dump of the update. An empty path: the update that is next to the dump, when there is one.
+    pub fn set_update(&mut self, path: &str) -> Result<(), String> {
+        let path = path.trim().trim_matches('"');
+        if path.is_empty() {
+            self.update = update_next_to(&self.root);
+            return Ok(());
+        }
+        let base = Path::new(path);
+        let folder = [base.to_path_buf(), base.join("romfs")].into_iter().find(|folder| folder.join("a").is_dir()).ok_or("There is no folder \"a\" here: choose the folder of the romfs of the update.")?;
+        if REQUIRED.iter().all(|file| folder.join(file).is_file()) {
+            return Err("This is the dump of the base game, not the one of the update.".into());
+        }
+        self.update = Some(folder);
+        Ok(())
+    }
+
+    /// The folder of the dump of the update, when there is one.
+    pub fn update(&self) -> Option<&Path> {
+        self.update.as_deref()
     }
 
     /// The folder that holds the folder `a`.
@@ -103,9 +131,11 @@ impl Dump {
         over.unwrap_or_else(|| self.original(number))
     }
 
-    /// The path of an archive in the dump, also when another file is over it.
+    /// The path of an archive of the game as it runs, also when another file is over it: the file of the update when the update
+    /// has this archive, else the one of the base game.
     pub fn original(&self, number: usize) -> PathBuf {
-        archive_path(&self.root, number)
+        let newer = self.update.as_deref().map(|update| archive_path(update, number)).filter(|path| path.is_file());
+        newer.unwrap_or_else(|| archive_path(&self.root, number))
     }
 
     /// Puts a folder over the dump: its archives are read in place of the ones of the dump.
@@ -116,10 +146,25 @@ impl Dump {
     }
 }
 
+/// The dump of the update next to the one of the game, as the emulator puts them: `.../000400000011C500` and
+/// `.../0004000E0011C500`, with or without a folder `romfs` inside.
+fn update_next_to(root: &Path) -> Option<PathBuf> {
+    let is_game = |folder: &Path| folder.file_name().is_some_and(|name| name.eq_ignore_ascii_case(GAME_FOLDER));
+    let found = if is_game(root) {
+        root.parent()?.join(UPDATE_FOLDER)
+    } else if root.parent().is_some_and(is_game) {
+        root.parent()?.parent()?.join(UPDATE_FOLDER).join(root.file_name()?)
+    } else {
+        return None;
+    };
+    found.join("a").is_dir().then_some(found)
+}
+
 #[cfg(test)]
 mod test {
     use super::Dump;
     use std::fs;
+    use std::path::Path;
 
     fn folder(name: &str, files: &[&str]) -> String {
         let root = std::env::temp_dir().join(format!("sango_dump_test_{name}"));
@@ -131,6 +176,23 @@ mod test {
         }
         fs::create_dir_all(&root).unwrap();
         root.to_string_lossy().to_string()
+    }
+
+    #[test]
+    fn the_update_is_read_over_the_game() {
+        let base = folder("update", &["000400000011C500/a/0/1/3", "000400000011C500/a/0/3/9", "000400000011C500/a/2/7/7", "000400000011C500/a/0/7/1", "0004000E0011C500/a/0/7/1", "other/a/0/7/1"]);
+        let game = Path::new(&base).join("000400000011C500");
+        let mut dump = Dump::open(game.to_str().unwrap()).unwrap();
+        let update = Path::new(&base).join("0004000E0011C500");
+        assert_eq!(dump.update(), Some(update.as_path()), "found next to the game");
+        assert!(dump.archive(71).starts_with(&update));
+        assert!(dump.archive(277).starts_with(&game));
+        assert!(dump.set_update(game.to_str().unwrap()).unwrap_err().contains("base game"));
+        let other = Path::new(&base).join("other");
+        dump.set_update(other.to_str().unwrap()).unwrap();
+        assert!(dump.archive(71).starts_with(&other));
+        dump.set_update("").unwrap();
+        assert_eq!(dump.update(), Some(update.as_path()));
     }
 
     #[test]

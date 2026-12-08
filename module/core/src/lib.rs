@@ -95,8 +95,12 @@ impl Session {
     /// A session that opens the two folders of the last run, when they are still there.
     pub fn restore() -> Session {
         let settings = setting::read();
+        let mut dump = settings.dump.and_then(|path| Dump::open(&path).ok());
+        if let (Some(dump), Some(update)) = (dump.as_mut(), &settings.update) {
+            let _ = dump.set_update(update);
+        }
         Session {
-            dump: settings.dump.and_then(|path| Dump::open(&path).ok()),
+            dump,
             sd: settings.sd.and_then(|path| SdCard::open(&path).ok()),
             save_file: settings.save.map(std::path::PathBuf::from).filter(|path| path.is_file()),
             focus_page: false,
@@ -105,9 +109,22 @@ impl Session {
 
     /// Takes a folder as the dump, and keeps it for the next run.
     pub fn set_dump(&mut self, path: &str) -> Result<(), String> {
-        let dump = Dump::open(path)?;
+        let mut dump = Dump::open(path)?;
+        if let Some(update) = setting::read().update {
+            // A folder of the update that is gone must not stop the dump of the game.
+            let _ = dump.set_update(&update);
+        }
         self.dump = Some(dump);
         self.save();
+        Ok(())
+    }
+
+    /// Takes a folder as the dump of the update, and keeps it for the next run. An empty path: the one next to the dump.
+    pub fn set_update(&mut self, path: &str) -> Result<(), String> {
+        let dump = self.dump.as_mut().ok_or("Give the romfs dump of the game first.")?;
+        dump.set_update(path)?;
+        let kept = Some(path.trim().trim_matches('"').to_string()).filter(|path| !path.is_empty());
+        setting::write(&setting::Settings { update: kept, ..setting::read() });
         Ok(())
     }
 

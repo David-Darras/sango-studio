@@ -46,6 +46,7 @@ struct Field {
 #[derive(Default)]
 pub struct Home {
     dump: Field,
+    update: Field,
     sd: Field,
     save: Field,
     run: run::Run,
@@ -136,6 +137,9 @@ impl Home {
             if let Some(dump) = &session.dump {
                 self.dump.text = dump.root().to_string_lossy().to_string();
             }
+            if let Some(update) = session.dump.as_ref().and_then(|dump| dump.update()) {
+                self.update.text = update.to_string_lossy().to_string();
+            }
             if let Some(sd) = &session.sd {
                 self.sd.text = sd.root().to_string_lossy().to_string();
             }
@@ -169,7 +173,19 @@ impl Home {
             let dump_error = self.dump.error.clone();
             if folder_row(ui, "Romfs dump (read only)", "C:\\...\\romfs", "Folder of the romfs dump", &mut self.dump, state_of(&dump_error, &dump_path)) {
                 self.dump.error = session.set_dump(&self.dump.text).err();
+                // The update that is next to the new dump.
+                if let Some(update) = session.dump.as_ref().and_then(|dump| dump.update()) {
+                    self.update.text = update.to_string_lossy().to_string();
+                }
             }
+            ui.add_space(10.0);
+
+            let update_path = session.dump.as_ref().and_then(|dump| dump.update()).map(|update| update.to_string_lossy().to_string());
+            let update_error = self.update.error.clone();
+            if folder_row(ui, "Romfs dump of the update, version 1.4 (read only)", "C:\\...\\0004000E0011C500", "Folder of the romfs dump of the update", &mut self.update, state_of(&update_error, &update_path)) {
+                self.update.error = session.set_update(&self.update.text).err();
+            }
+            ui.label(widget::hint("The update has newer archives (texts among them): Sango Studio reads them over the dump of the game. It finds this folder alone when it is next to the dump of the game."));
             ui.add_space(10.0);
 
             let sd_path = session.sd.as_ref().map(|s| s.root().to_string_lossy().to_string());
@@ -209,6 +225,7 @@ const STEPS: [(&str, &[&str]); 5] = [
             "On a 3DS: open GodMode9 (hold START when you switch on the console), mount the base game (not the update), and copy its RomFS folder to the SD card, then to the computer.",
             "Then give this folder in the card below, \"Romfs dump\".",
             "After the dump, install the update (in Azahar: the .cia file of the update). The game must run as version 1.4.",
+            "Dump the update too. In Azahar: \"Dump RomFS\" again, after the update is installed: it writes the folder 0004000E0011C500 next to the first one. On a 3DS: mount the update in GodMode9 and copy its RomFS folder.",
         ],
     ),
     (

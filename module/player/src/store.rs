@@ -150,7 +150,7 @@ impl Store {
         Ok(Store {
             icons: Garc::open(&dump.archive(ICON_ARCHIVE))?,
             soaring: Garc::open(&dump.archive(SOARING_ARCHIVE))?,
-            dump: Dump::open(&dump.root().to_string_lossy())?,
+            dump: dump.clone(),
             characters: sango_character::store::Store::open(dump)?,
             trainers: sango_trainer::store::Store::open(dump)?,
         })

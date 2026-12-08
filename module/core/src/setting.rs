@@ -20,6 +20,8 @@ use std::path::PathBuf;
 pub struct Settings {
     /// The dump of the romfs.
     pub dump: Option<String>,
+    /// The dump of the romfs of the update, when it is not next to the dump of the game.
+    pub update: Option<String>,
     /// The folder of the SD card.
     pub sd: Option<String>,
     /// The folder of the Sango plugin, which the button Run builds.
@@ -67,6 +69,7 @@ pub fn parse(text: &str) -> Settings {
         }
         match key.trim() {
             "dump" => settings.dump = Some(value.to_string()),
+            "update" => settings.update = Some(value.to_string()),
             "sd" => settings.sd = Some(value.to_string()),
             "plugin" => settings.plugin = Some(value.to_string()),
             "devkitpro" => settings.devkitpro = Some(value.to_string()),
@@ -83,6 +86,9 @@ pub fn format(settings: &Settings) -> String {
     let mut text = String::new();
     if let Some(dump) = &settings.dump {
         text.push_str(&format!("dump={dump}\n"));
+    }
+    if let Some(update) = &settings.update {
+        text.push_str(&format!("update={update}\n"));
     }
     if let Some(sd) = &settings.sd {
         text.push_str(&format!("sd={sd}\n"));
@@ -133,7 +139,7 @@ mod test {
 
     #[test]
     fn the_settings_are_read_back() {
-        let settings = Settings { dump: Some("C:/game/romfs".into()), sd: Some("C:/emu/sdmc/sango-studio".into()), plugin: Some("C:/work/sango_plugin".into()), devkitpro: Some("C:/devkitPro".into()), save: Some("C:/emu/title/data/00000001/main".into()), page: None };
+        let settings = Settings { dump: Some("C:/game/romfs".into()), update: Some("D:/update/romfs".into()), sd: Some("C:/emu/sdmc/sango-studio".into()), plugin: Some("C:/work/sango_plugin".into()), devkitpro: Some("C:/devkitPro".into()), save: Some("C:/emu/title/data/00000001/main".into()), page: None };
         assert_eq!(parse(&format(&settings)), settings);
     }
 
