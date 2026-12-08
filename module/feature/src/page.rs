@@ -300,6 +300,15 @@ impl FeaturePage {
     }
 }
 
+/// The switch that cannot be on with this one.
+fn other_mount(key: &str) -> Option<&'static str> {
+    match key {
+        "flight.enabled" => Some("ride.enabled"),
+        "ride.enabled" => Some("flight.enabled"),
+        _ => None,
+    }
+}
+
 /// The cards of a list of settings: one for each group.
 pub(crate) fn setting_cards(ui: &mut egui::Ui, settings: &[&Setting], choices: &mut Choices, maps: &[StartMap]) {
     for group in settings.chunk_by(|a, b| a.group == b.group) {
@@ -321,10 +330,11 @@ pub(crate) fn setting_cards(ui: &mut egui::Ui, settings: &[&Setting], choices: &
                             back
                         })
                         .inner;
-                    let mut value = choices.get(setting.key).copied().unwrap_or(normal);
+                    let before = choices.get(setting.key).copied().unwrap_or(normal);
+                    let mut value = before;
                     if !new_game::value_widget(ui, setting, &mut value, maps) {
                         value_widget(ui, setting, &mut value);
-                    } else if setting.key == new_game::MAP && value != choices.get(setting.key).copied().unwrap_or(normal) {
+                    } else if setting.key == new_game::MAP && value != before {
                         // The tile and the direction were the ones of the other map.
                         for key in new_game::PLACE {
                             choices.remove(key);
@@ -335,6 +345,10 @@ pub(crate) fn setting_cards(ui: &mut egui::Ui, settings: &[&Setting], choices: &
                         choices.remove(setting.key);
                     } else {
                         choices.insert(setting.key.to_string(), value);
+                        // The game cannot fly and ride at the same time.
+                        if let Some(other) = other_mount(setting.key).filter(|_| value != before) {
+                            choices.remove(other);
+                        }
                     }
                     ui.end_row();
                 }
@@ -495,6 +509,36 @@ mod test {
             page.choices.get("new_game.start_facing") == Some(&Value::Whole(2))
         });
         assert!(chosen, "no list gives the direction with the keys");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// With the keys alone: the ride goes on and turns the flight off.
+    #[test]
+    fn the_ride_turns_the_flight_off() {
+        let (sd, folder) = card("mounts");
+        let mut session = Session { sd: Some(sd), focus_page: true, ..Session::default() };
+        let mut page = FeaturePage { tab: OVERWORLD, part: 1, ..FeaturePage::default() };
+        let ctx = egui::Context::default();
+        let mut frame = |page: &mut FeaturePage, key: Option<egui::Key>| {
+            for key in [key, None] {
+                let events = key.map(|key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 2000.0))), events: events.into_iter().collect(), ..Default::default() };
+                let _ = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| page.ui(ui, &mut session));
+                });
+            }
+        };
+        frame(&mut page, None);
+        let widgets = ctx.data(|d| d.get_temp::<Vec<widget::FocusableWidget>>(egui::Id::new("sango_focusable_widgets"))).unwrap();
+        // Under the tabs only: the buttons of the top bar open windows.
+        let chosen = widgets.iter().filter(|one| one.rect.top() > 200.0).any(|one| {
+            page.choices = [("flight.enabled".to_string(), Value::Switch(true))].into();
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("sango_active_widget"), one.id));
+            frame(&mut page, None);
+            frame(&mut page, Some(egui::Key::Space));
+            page.choices.get("ride.enabled") == Some(&Value::Switch(true)) && !page.choices.contains_key("flight.enabled")
+        });
+        assert!(chosen, "no box turns the ride on and the flight off");
         let _ = std::fs::remove_dir_all(&folder);
     }
 
