@@ -1509,7 +1509,7 @@ fn gender_widget(ui: &mut egui::Ui, value: &mut u8) {
 
     if *value == 255 {
         ui.label(egui::RichText::new("Genderless").color(color::MUTED).strong());
-        if ui.button("Binary (50/50)").clicked() {
+        if widget::button(ui, "Male and female (50/50)") {
             *value = 127;
         }
     } else {
@@ -1961,6 +1961,14 @@ fn group_statistics(ui: &mut egui::Ui, d: &mut SpeciesData, _shape: &mut u8) {
     });
 }
 
+/// Changes the first type. A species with one type has it two times in its data: the two change together.
+fn set_first_type(d: &mut SpeciesData, first: u8) {
+    if d.type_2 == d.type_1 {
+        d.type_2 = first;
+    }
+    d.type_1 = first;
+}
+
 fn group_characteristics(ui: &mut egui::Ui, d: &mut SpeciesData, shape: &mut u8) {
     group(ui, "Characteristics", |ui| {
         grid("characteristics").show(ui, |ui| {
@@ -1973,7 +1981,9 @@ fn group_characteristics(ui: &mut egui::Ui, d: &mut SpeciesData, shape: &mut u8)
                     example: Some((Field::Type1, d.type_1 as u32)),
                 }),
                 |ui| {
-                    type_menu(ui, "type_1", &mut d.type_1, None);
+                    let mut first = d.type_1;
+                    type_menu(ui, "type_1", &mut first, None);
+                    set_first_type(d, first);
                 },
             );
             line_with_note(
@@ -2070,7 +2080,10 @@ fn group_characteristics(ui: &mut egui::Ui, d: &mut SpeciesData, shape: &mut u8)
                     example: Some((Field::HeldItem5, d.item_5 as u32)),
                 }),
                 |ui| {
-                    item_picker(ui, "item_5", &mut d.item_5);
+                    ui.vertical(|ui| {
+                        item_picker(ui, "item_5", &mut d.item_5);
+                        ui.add_space(6.0);
+                    });
                 },
             );
             let rate_list = leveling_rate_names(ui.ctx(), None);
@@ -2127,8 +2140,12 @@ fn group_characteristics(ui: &mut egui::Ui, d: &mut SpeciesData, shape: &mut u8)
                 }),
                 |ui| {
                     gender_widget(ui, &mut d.gender_ratio);
-                    if d.gender_ratio != 255 && ui.small_button("⊘").on_hover_text("Genderless / gender-unknown (255)").clicked() {
-                        d.gender_ratio = 255;
+                    if d.gender_ratio != 255 {
+                        let (response, clicked) = widget::button_response(ui, "Genderless", None);
+                        response.on_hover_text("No male and no female (255).");
+                        if clicked {
+                            d.gender_ratio = 255;
+                        }
                     }
                 },
             );
@@ -2141,22 +2158,8 @@ fn group_characteristics(ui: &mut egui::Ui, d: &mut SpeciesData, shape: &mut u8)
                     example: Some((Field::HatchTime, d.hatch_time as u32)),
                 }),
                 |ui| {
-                    // The unit: cycles (the field of the game) or steps (256 steps per cycle).
-                    let unit_id = egui::Id::new("hatch_unit_steps");
-                    let mut steps_unit = ui.data(|data| data.get_temp::<bool>(unit_id).unwrap_or(false));
-                    if steps_unit {
-                        let mut steps = d.hatch_time as u32 * 256;
-                        number(ui, &mut steps, 65280.0);
-                        d.hatch_time = (steps / 256).min(255) as u8;
-                    } else {
-                        number(ui, &mut d.hatch_time, 255.0);
-                    }
-                    let combo = egui::ComboBox::from_id_salt("hatch_unit_menu").width(72.0).selected_text(if steps_unit { "steps" } else { "cycles" }).show_ui(ui, |ui| {
-                        sango_ui::widget::menu_value(ui, &mut steps_unit, false, "cycles");
-                        sango_ui::widget::menu_value(ui, &mut steps_unit, true, "steps");
-                    });
-                    sango_ui::focus::combo_arrows(ui, &combo.response, &mut steps_unit, &[false, true]);
-                    ui.data_mut(|data| data.insert_temp(unit_id, steps_unit));
+                    number(ui, &mut d.hatch_time, 255.0);
+                    ui.label(widget::hint(&format!("cycles = {} steps", u32::from(d.hatch_time) * 256)));
                 },
             );
             line_with_note(
@@ -2614,7 +2617,11 @@ impl Module for Species {
                     });
                     if let (Some(key), Some(game)) = (ui.ctx().data_mut(|d| d.remove_temp::<String>(egui::Id::new(REVERT_ID))), &self.game) {
                         if let Some(value) = field_value(&key, game) {
-                            set_field(&key, &mut data, value);
+                            if key == "Characteristics/Type 1" && game.type_1 == game.type_2 {
+                                set_first_type(&mut data, value as u8);
+                            } else {
+                                set_field(&key, &mut data, value);
+                            }
                         }
                     }
                     if self.loaded.is_some() {
@@ -2646,6 +2653,17 @@ impl Module for Species {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn one_type_stays_one_type() {
+        let mut data: SpeciesData = zerocopy::FromZeros::new_zeroed();
+        (data.type_1, data.type_2) = (9, 9);
+        set_first_type(&mut data, 10);
+        assert_eq!((data.type_1, data.type_2), (10, 10));
+        (data.type_1, data.type_2) = (11, 3);
+        set_first_type(&mut data, 10);
+        assert_eq!((data.type_1, data.type_2), (10, 3), "two types: only the first one changes");
+    }
 
     #[test]
     fn the_help_of_a_field_lists_examples_from_the_index() {

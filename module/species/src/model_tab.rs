@@ -82,6 +82,9 @@ impl Files for SdModels {
 
 /// The size of the picture of the model, in pixels.
 const VIEW_SIZE: usize = 440;
+/// The width of the column at the right of the picture, and its width when two cards go side by side in it.
+const SIDE_WIDTH: f32 = 380.0;
+const SIDE_TWO_CARDS: f32 = 660.0;
 
 /// The files of a model, from its first file: the model, then the pictures and the pictures of the shiny colors.
 const TEXTURE_OFFSET: usize = 2;
@@ -857,7 +860,8 @@ impl ModelTab {
 
     /// The form, the colors, the numbers, and the list of pictures.
     fn side(&mut self, ui: &mut egui::Ui, species: usize, available: &[Variant]) {
-        ui.set_width(380.0);
+        let wide = ui.available_width() >= SIDE_TWO_CARDS;
+        ui.set_width(if wide { SIDE_TWO_CARDS } else { SIDE_WIDTH });
         widget::card(ui, |ui| {
             ui.label(widget::title("Model"));
             // The form is the one of the menu at the top of the page. Only the female model of the normal form has a choice of its own.
@@ -875,9 +879,16 @@ impl ModelTab {
             self.actions_row(ui, species);
         });
         ui.add_space(8.0);
-        self.idle_card(ui, species);
-        ui.add_space(8.0);
-        self.egg_card(ui, species);
+        if wide {
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| self.idle_card(ui, species));
+                ui.vertical(|ui| self.egg_card(ui, species));
+            });
+        } else {
+            self.idle_card(ui, species);
+            ui.add_space(8.0);
+            self.egg_card(ui, species);
+        }
         ui.add_space(8.0);
         self.glow_card(ui, species);
         self.motions(ui);

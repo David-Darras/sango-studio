@@ -371,10 +371,7 @@ impl IconTab {
                 EditOutcome::Open => self.editor = Some((editor, file, owner)),
                 EditOutcome::Cancel => {}
                 EditOutcome::Apply(pixels) => {
-                    self.status = Some(match self.use_edited(&pixels, file, owner.as_ref()) {
-                        Ok(()) => (true, "The icon is changed. Save to write it on the SD card.".to_string()),
-                        Err(message) => (false, message),
-                    });
+                    self.status = self.use_edited(&pixels, file, owner.as_ref()).err().map(|message| (false, message));
                 }
             }
         }
@@ -412,7 +409,7 @@ impl IconTab {
             self.shown = bytes.clone().map(|bytes| (file, bytes));
         }
         widget::card(ui, |ui| {
-            ui.horizontal(|ui| {
+            let row = ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
                         ui.label(widget::title("Icon"));
@@ -444,10 +441,7 @@ impl IconTab {
                                 None => rfd::FileDialog::new().add_filter("PNG image", &["png"]).pick_file(),
                             };
                             if let Some(path) = path {
-                                self.status = Some(match self.import(&path, file, owner.as_ref()) {
-                                    Ok(()) => (true, "The icon is changed. Save to write it on the SD card.".to_string()),
-                                    Err(message) => (false, message),
-                                });
+                                self.status = self.import(&path, file, owner.as_ref()).err().map(|message| (false, message));
                             }
                         }
                         let (_, edit) = widget::button_response(ui, "Edit", None);
@@ -478,6 +472,7 @@ impl IconTab {
                     ui.painter().image(texture.id(), image, full, egui::Color32::WHITE);
                 }
             });
+            ui.set_max_width(row.response.rect.width());
             if owner.is_some() {
                 ui.add_space(6.0);
                 if self.texture.is_none() {
