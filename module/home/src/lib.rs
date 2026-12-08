@@ -156,7 +156,7 @@ impl Home {
                 widget::badge(ui, "Only supported game", color::ACCENT);
                 ui.label(widget::title("Pokemon Alpha Sapphire, version 1.4"));
             });
-            ui.label(widget::hint("Pokemon Omega Ruby and the other versions do not work. The update of the game must be installed: without it, the game is version 1.0 and the files are not the same."));
+            ui.label(widget::hint("Pokemon Omega Ruby and the other versions do not work. Dump the romfs of the base game (version 1.0), then install the update: the game must run as version 1.4."));
         });
         ui.add_space(8.0);
         self.guide(ui, session);
@@ -196,19 +196,19 @@ const STEPS: [(&str, &[&str]); 5] = [
     (
         "Get the game",
         &[
-            "You need your own copy of Pokemon ALPHA SAPPHIRE (not Omega Ruby), with the update installed: version 1.4. Sango Studio does not give the game.",
-            "To see the version: on the 3DS, press START in the home menu; the version is on the game page. In Azahar, install the update file (the .cia of the update) before you dump the romfs.",
+            "You need your own copy of Pokemon ALPHA SAPPHIRE (not Omega Ruby) and its update, version 1.4. Sango Studio does not give the game.",
             "On a real 3DS, the console must run custom firmware (Luma3DS). On a computer, use the emulator Azahar 2126.0.",
         ],
     ),
     (
         "Dump the romfs of the game",
         &[
-            "Dump the romfs AFTER the update is installed, or the dump is the old version 1.0.",
+            "Dump the romfs of the base game, version 1.0: the base game holds all the archives. Do this BEFORE you install the update.",
             "The romfs is the folder with all the data of the game. Sango Studio reads it and never changes it.",
             "In Azahar: right click the game in the list, then \"Dump RomFS\".",
-            "On a 3DS: open GodMode9 (hold START when you switch on the console), mount the game, and copy its RomFS folder to the SD card, then to the computer.",
+            "On a 3DS: open GodMode9 (hold START when you switch on the console), mount the base game (not the update), and copy its RomFS folder to the SD card, then to the computer.",
             "Then give this folder in the card below, \"Romfs dump\".",
+            "After the dump, install the update (in Azahar: the .cia file of the update). The game must run as version 1.4.",
         ],
     ),
     (
@@ -289,8 +289,6 @@ impl Home {
                 }
                 ui.label(line("On the SD card", count.card));
                 ui.label(widget::hint(&format!("({})", sd.root().display())));
-                ui.label(line("3D models on the SD card", count.models));
-                ui.label(widget::hint(&format!("({})", sd.models_folder().display())));
                 ui.add_space(6.0);
                 ui.checkbox(&mut self.understood, "I understand that this cannot be undone: the packs have to be installed again.");
                 ui.add_space(4.0);
@@ -298,7 +296,7 @@ impl Home {
                     ui.add_enabled_ui(self.understood, |ui| {
                         if widget::button_styled(ui, egui::RichText::new("Erase everything").color(color::WHITE), Some(color::ROSE)) {
                             self.erased = Some(match sd.erase_everything() {
-                                Ok(done) => (true, format!("Done: {} files removed on the computer, {} on the SD card, {} models. Restart the game.", done.computer.0, done.card.0, done.models.0)),
+                                Ok(done) => (true, format!("Done: {} files removed on the computer, {} on the SD card. Restart the game.", done.computer.0, done.card.0)),
                                 Err(message) => (false, message),
                             });
                             self.asking = false;

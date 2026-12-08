@@ -146,10 +146,8 @@ pub fn erase_count() -> u32 {
 pub struct Erased {
     /// The files and the bytes of the folder of the studio on the computer.
     pub computer: (usize, u64),
-    /// The files and the bytes of the folder of the studio on the SD card.
+    /// The files and the bytes of the folder of the studio on the SD card, with the maps and the 3D models.
     pub card: (usize, u64),
-    /// The files and the bytes of the 3D models that the studio wrote on the SD card (`species/model`, inside the folder of the studio).
-    pub models: (usize, u64),
 }
 
 /// The files of the studio.
@@ -236,12 +234,7 @@ impl SdCard {
             let bytes = found.iter().map(|file| std::fs::metadata(folder.join(file.trim_start_matches('/'))).map_or(0, |m| m.len())).sum();
             (found.len(), bytes)
         };
-        let (all, models) = (count(&self.root), count(&self.models_folder()));
-        Erased {
-            computer: if self.is_split() { count(&self.local) } else { (0, 0) },
-            card: (all.0 - models.0, all.1 - models.1),
-            models,
-        }
+        Erased { computer: if self.is_split() { count(&self.local) } else { (0, 0) }, card: count(&self.root) }
     }
 
     /// The copy of the sound archive that the studio writes for the sound effects: `music/sango_sound.bcsar`.
@@ -850,7 +843,7 @@ mod test {
         fs::write(card.join("sango/maker/names.bin"), b"names").unwrap();
         let before = erase_count();
         let counted = sd.count_everything();
-        assert_eq!((counted.computer.0, counted.card.0, counted.models.0), (2, 2, 1));
+        assert_eq!((counted.computer.0, counted.card.0), (2, 3));
         assert_eq!(sd.erase_everything().unwrap(), counted);
         assert!(sd.files_in("species").is_empty() && !card.join("sango-studio/species/model").exists());
         assert!(!sd.overworld_folder().join("land/0.bin").exists(), "the maps go too");
