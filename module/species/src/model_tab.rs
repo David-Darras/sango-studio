@@ -225,6 +225,9 @@ struct Playing {
     motion: Motion,
 }
 
+/// The turn of the picture of the Pokédex, from the front: the Pokémon looks to the left, as in the pictures of the game.
+const PICTURE_TURN: f32 = 0.5;
+
 /// The state of the Model tab.
 pub struct ModelTab {
     archive: Option<Garc>,
@@ -1215,7 +1218,7 @@ impl ModelTab {
         self.imported.take()
     }
 
-    /// The picture that the Pokédex shows for a model: 120 × 120 pixels of RGBA, the model seen from a little at the side on a clear
+    /// The picture that the Pokédex shows for a model: 120 × 120 pixels of RGBA, the model turned a little to the left on a clear
     /// background, with the colors of a shiny Pokémon when `shiny` is true. `form` is the form of the menu at the top of the page.
     pub fn pokedex_picture(&self, species: usize, form: usize, female: bool, shiny: bool) -> Result<Vec<u8>, String> {
         let variants = self.models_of(species);
@@ -1226,7 +1229,7 @@ impl ModelTab {
         let (loaded, idle) = read_loaded(files, variant.file, shiny, species, variant.slot)?;
         // The model stands in its first motion, as the Pokédex shows it, without the dark line around it.
         let moved = idle.and_then(|playing| loaded.at(&playing, 0.0, 0.0));
-        let camera = Camera { outline: false, yaw: std::f32::consts::PI + 0.5, ..Camera::default() };
+        let camera = Camera { outline: false, yaw: std::f32::consts::PI - PICTURE_TURN, ..Camera::default() };
         let size = crate::picture_tab::SIZE;
         Ok(match moved {
             Some(moved) => render_framed_at(&moved, &loaded.by_name, &camera, frame_of(std::slice::from_ref(&moved)), size, size, 2),
