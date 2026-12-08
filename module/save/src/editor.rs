@@ -17,7 +17,7 @@
 //! changes the name, the ability, the gender and the experience.
 
 use crate::context::GameData;
-use crate::controls::{menu, menu_showing, text_box, text_field};
+use crate::controls::{menu, menu_showing, reachable, text_box};
 use crate::data::Trainer;
 use crate::pokemon::{self, Pokemon, MAX_EV, MAX_EV_TOTAL, STAT_NAMES};
 use crate::sets::{self, HIDDEN_POWER_TYPES};
@@ -25,7 +25,7 @@ use sango_species::{live, menus};
 use sango_ui::item_menu::{self, ItemList};
 use sango_ui::picker::{picker, Group};
 use sango_ui::theme::color;
-use sango_ui::{egui, widget};
+use sango_ui::{egui, game_text, widget};
 use std::sync::{Arc, Mutex};
 
 /// The balls of the game, from the number 1.
@@ -123,9 +123,12 @@ pub fn change_species(data: &mut GameData, pokemon: &mut Pokemon, species: u16, 
     }
 }
 
-/// A new Pokémon of the player: level 5, the best individual values, and the moves of its level.
+/// A new Pokémon of the player: level 100, the best friendship and individual values, and the last moves of its levels with
+/// the most PP Ups. It says that it was met at level 5.
 pub fn new_pokemon(data: &mut GameData, trainer: &Trainer, origin: Origin, species: u16) -> Pokemon {
-    const LEVEL: u8 = 5;
+    const LEVEL: u8 = 100;
+    const MET_LEVEL: u8 = 5;
+    const PP_UPS: u8 = 3;
     let mut new = Pokemon::empty();
     new.set_key(random());
     new.set_personality(random());
@@ -140,7 +143,7 @@ pub fn new_pokemon(data: &mut GameData, trainer: &Trainer, origin: Origin, speci
     new.set_nickname(&name);
     if let Some(found) = data.species(species, 0) {
         new.set_ability(found.ability_1);
-        new.set_friendship(found.base_friendship);
+        new.set_friendship(u8::MAX);
         let allowed = genders(found.gender_ratio);
         let female = allowed.len() > 1 && (random() & 0xFF) < u32::from(found.gender_ratio);
         new.set_gender(if female { 1 } else { allowed[0] });
@@ -154,13 +157,14 @@ pub fn new_pokemon(data: &mut GameData, trainer: &Trainer, origin: Origin, speci
     }
     for (slot, id) in data.moves_at(species, 0, LEVEL).into_iter().enumerate() {
         new.set_move_id(slot, id);
-        let points = data.move_points(id);
+        new.set_pp_ups(slot, PP_UPS);
+        let points = data.full_points(id, PP_UPS);
         new.set_pp(slot, points);
     }
     new.set_trainer_name(&trainer.name);
     new.set_trainer_gender(trainer.gender);
     new.set_ball(4);
-    new.set_met_level(LEVEL);
+    new.set_met_level(MET_LEVEL);
     new.set_met_date(today());
     new.set_met_location(origin.place);
     data.calculate(&mut new);
@@ -315,9 +319,7 @@ fn identity(ui: &mut egui::Ui, data: &mut GameData, lists: &Lists, items: &Arc<M
                     pokemon.set_nickname(&name);
                 }
             }
-            let mut text = pokemon.nickname();
-            if text_field(ui, "nickname", &mut text, pokemon::NAME_LENGTH, 150.0) {
-                pokemon.set_nickname(&text);
+            if name_field(ui, pokemon) {
                 pokemon.set_has_nickname(true);
             }
         }));
@@ -623,6 +625,42 @@ fn statistics(ui: &mut egui::Ui, data: &mut GameData, pokemon: &mut Pokemon, fil
     }
 }
 
+/// The characters of a name typed in the text box of the game, when the save can keep it: at most
+/// [`pokemon::NAME_LENGTH`] characters, without a color or another code.
+fn name_of(typed: &str) -> Result<Option<String>, ()> {
+    let units = sango_core::text::text_to_chars(typed).map_err(|_| ())?;
+    let plain = units.len() <= pokemon::NAME_LENGTH && units.iter().all(|&unit| unit >= 0x20);
+    Ok(plain.then(|| String::from_utf16_lossy(&units)))
+}
+
+/// The box of the nickname: the text box of the game, with its keyboard. Gives true when the name changed.
+fn name_field(ui: &mut egui::Ui, pokemon: &mut Pokemon) -> bool {
+    let key = ui.make_persistent_id("save_nickname_typed");
+    let units: Vec<u16> = pokemon.nickname().encode_utf16().collect();
+    let saved = sango_core::text::chars_to_text(&units);
+    // A mark that is not finished (`[char E0`) stays in the box until it is whole.
+    let mut text = ui.data(|data| data.get_temp::<(String, String)>(key)).filter(|(of, _)| *of == saved).map_or_else(|| saved.clone(), |(_, typed)| typed);
+    let response = game_text::edit_line(ui, "save_nickname", &mut text, 150.0);
+    reachable(ui, &response);
+    if !response.changed() {
+        return false;
+    }
+    match name_of(&text) {
+        Ok(Some(name)) => {
+            ui.data_mut(|data| data.remove::<(String, String)>(key));
+            let changed = name != pokemon.nickname();
+            pokemon.set_nickname(&name);
+            changed
+        }
+        // Too long: the name stays as it was.
+        Ok(None) => false,
+        Err(()) => {
+            ui.data_mut(|data| data.insert_temp(key, (saved, text)));
+            false
+        }
+    }
+}
+
 /// Gives back the HP and the PP, and removes the status condition.
 pub fn heal(data: &mut GameData, pokemon: &mut Pokemon) {
     pokemon.heal();
@@ -635,6 +673,17 @@ pub fn heal(data: &mut GameData, pokemon: &mut Pokemon) {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn a_nickname_has_twelve_characters_and_no_code() {
+        assert_eq!(name_of("Pika"), Ok(Some("Pika".to_string())));
+        assert_eq!(name_of("Abcdefghijkl"), Ok(Some("Abcdefghijkl".to_string())));
+        assert_eq!(name_of("Abcdefghijklm"), Ok(None));
+        // A sign of the game counts as one character.
+        assert_eq!(name_of("Pika[char E08E]"), Ok(Some("Pika\u{E08E}".to_string())));
+        assert_eq!(name_of("[red]Pika"), Ok(None));
+        assert_eq!(name_of("Pika[char"), Err(()));
+    }
 
     #[test]
     fn a_day_gives_its_date() {

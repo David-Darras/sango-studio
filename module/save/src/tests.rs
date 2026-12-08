@@ -115,7 +115,8 @@ fn the_keys_reach_the_tabs_and_the_places() {
     window.frame(sango_ui::history::test_keys(egui::Key::N));
     let party = data::party(window.save());
     assert_eq!(party.len(), 1);
-    assert_eq!((party[0].species(), party[0].level()), (25, 5));
+    // The best that a new Pokémon can have: level 100, friendship and PP Ups.
+    assert_eq!((party[0].species(), party[0].level(), party[0].friendship(), party[0].pp_ups(0)), (25, 100, 255, 3));
     assert!(party[0].stat(0) > 0 && party[0].hp() == party[0].stat(0) && party[0].move_id(0) != 0 && !party[0].is_shiny());
     window.frame(sango_ui::history::test_keys(egui::Key::Z));
     assert_eq!(data::party_count(window.save()), 0, "undone");
@@ -129,6 +130,42 @@ fn the_keys_reach_the_tabs_and_the_places() {
     window.frame(sango_ui::history::test_keys(egui::Key::N));
     assert_eq!(data::boxed(window.save(), 0, 7).species(), 25);
     window.look_at_every_tab();
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+/// The nickname has the text box of the game: the keys reach it, Enter starts to type, and the name is given.
+#[test]
+fn the_keys_write_a_nickname() {
+    let Some(dump) = dump() else { return };
+    let folder = folder("nickname");
+    let mut window = Window::new(&folder, &format::empty_for_test().to_bytes(), dump);
+    window.frame(Default::default());
+    window.focus(controls::grid_id("party"));
+    window.frame(sango_ui::history::test_keys(egui::Key::N));
+    window.frame(Default::default());
+    let widgets = window.ctx.data(|d| d.get_temp::<Vec<widget::FocusableWidget>>(egui::Id::new("sango_focusable_widgets"))).unwrap();
+    let mut given = false;
+    for one in widgets {
+        // A button before may have changed the tab.
+        window.page.tab = 0;
+        window.frame(Default::default());
+        window.focus(one.id);
+        // Only the box of a text starts to take the keys at Enter and keeps what is typed.
+        window.key(egui::Key::Enter);
+        window.frame(Default::default());
+        if !window.ctx.wants_keyboard_input() {
+            continue;
+        }
+        let select_all = egui::Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };
+        window.frame(egui::RawInput { events: vec![select_all], modifiers: egui::Modifiers::COMMAND, ..Default::default() });
+        window.frame(egui::RawInput { events: vec![egui::Event::Text("Sparky".into())], ..Default::default() });
+        window.key(egui::Key::Escape);
+        given = data::party(window.save()).first().is_some_and(|p| p.nickname() == "Sparky" && p.has_nickname());
+        if given {
+            break;
+        }
+    }
+    assert!(given, "no box takes the nickname with the keys");
     let _ = std::fs::remove_dir_all(folder);
 }
 

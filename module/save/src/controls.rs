@@ -24,17 +24,28 @@ pub fn text_field(ui: &mut egui::Ui, id_salt: &str, value: &mut String, length: 
     let id = ui.make_persistent_id(("save_text", id_salt));
     let response = ui.add(egui::TextEdit::singleline(value).id(id).char_limit(length).desired_width(width));
     widget::register_focusable(ui, id, response.rect);
+    keys_of(ui, id, &response);
+    response.changed()
+}
+
+/// Puts a text box that is made elsewhere in the keys of the page, as [`text_field`] does.
+pub fn reachable(ui: &mut egui::Ui, response: &egui::Response) {
+    widget::register_focusable(ui, response.id, response.rect);
+    keys_of(ui, response.id, response);
+}
+
+/// The keys of a text box: it is the active one after a click, and Enter starts to type.
+fn keys_of(ui: &mut egui::Ui, id: egui::Id, response: &egui::Response) {
     if response.clicked() || response.has_focus() {
         widget::set_active_id(ui, id);
     }
     if widget::is_active(ui, id) && widget::page_has_focus(ui) && !response.has_focus() && !response.lost_focus() && !ui.ctx().wants_keyboard_input() {
         widget::glow(ui, response.rect, 6.0);
-        widget::scroll_active_into_view(ui, &response);
+        widget::scroll_active_into_view(ui, response);
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
             response.request_focus();
         }
     }
-    response.changed()
 }
 
 /// A text box of several lines. With the keys: Enter starts to type, and Escape stops. Gives true when the text changed.
@@ -42,16 +53,7 @@ pub fn text_box(ui: &mut egui::Ui, id_salt: &str, value: &mut String, rows: usiz
     let id = ui.make_persistent_id(("save_text_box", id_salt));
     let response = ui.add(egui::TextEdit::multiline(value).id(id).desired_rows(rows).desired_width(width));
     widget::register_focusable(ui, id, response.rect);
-    if response.clicked() || response.has_focus() {
-        widget::set_active_id(ui, id);
-    }
-    if widget::is_active(ui, id) && widget::page_has_focus(ui) && !response.has_focus() && !response.lost_focus() && !ui.ctx().wants_keyboard_input() {
-        widget::glow(ui, response.rect, 6.0);
-        widget::scroll_active_into_view(ui, &response);
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
-            response.request_focus();
-        }
-    }
+    keys_of(ui, id, &response);
     response.changed()
 }
 
