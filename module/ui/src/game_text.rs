@@ -277,6 +277,21 @@ fn mark_tooltip(ui: &mut egui::Ui, mark: &str) {
         }
     };
     match chars.as_slice() {
+        // A character of color: what it does.
+        [code] if text_tags::color_name(*code).is_some() => {
+            ui.label(egui::RichText::new(mark).monospace().strong());
+            match code.checked_sub(text_tags::NORMAL_COLOR + 1) {
+                Some(place) => {
+                    let rgb = text_tags::PALETTE[usize::from(place)].1;
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(28.0, 16.0), egui::Sense::hover());
+                    ui.painter().rect_filled(rect, egui::Rounding::same(4.0), rgb32(rgb));
+                    ui.label("The next letters have this color. One character; needs the plugin.");
+                }
+                None => {
+                    ui.label("The next letters have the color of the text box again.");
+                }
+            }
+        }
         // One character: its picture in the font of the game, large.
         [code] => {
             ui.horizontal(|ui| {
@@ -345,15 +360,15 @@ fn format_bar(ui: &mut egui::Ui, id: egui::Id, text: &mut String, dialogue: bool
     let before = text.clone();
     let shown = ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
-        // The colors of the game.
-        for (name, rgb) in text_tags::GAME_COLORS {
+        // The colors of one character.
+        for (name, rgb) in text_tags::PALETTE {
             let (rect, swatch) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::click());
             ui.painter().rect_filled(rect, egui::Rounding::same(4.0), rgb32(rgb));
             if swatch.hovered() {
                 ui.painter().rect_stroke(rect.expand(1.5), egui::Rounding::same(5.0), egui::Stroke::new(1.5_f32, color::TEXT));
             }
-            if swatch.on_hover_text(format!("Color of the game: {name}")).clicked() {
-                wrap_selection(&ctx, id, text, &format!("[color {name}]"), "[/color]");
+            if swatch.on_hover_text(format!("Color: {name}. Needs the plugin.")).clicked() {
+                wrap_selection(&ctx, id, text, &format!("[{name}]"), "[normal]");
             }
         }
         ui.separator();
@@ -397,7 +412,8 @@ fn clear_marks(ctx: &egui::Context, id: egui::Id, text: &mut String) {
     for span in text_tags::spans(text) {
         let piece = &text[span.start..span.end];
         let inside = span.start >= a && span.end <= b;
-        let styling = ["[color ", "[/color]", "[size ", "[/size]"].iter().any(|start| piece.starts_with(start));
+        let named = piece.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')).is_some_and(|name| text_tags::color_character(name).is_some());
+        let styling = named || ["[color ", "[/color]", "[size ", "[/size]"].iter().any(|start| piece.starts_with(start));
         if !(span.mark && inside && styling) {
             kept.push_str(piece);
         }

@@ -32,11 +32,53 @@
 //! | `[size 150]` | BD12 | the size, in percent of the normal size | Plugin: the next characters have this size. |
 //! | `[/size]` | BD13 | | Plugin: the next characters have the normal size. |
 //!
+//! A color of [`PALETTE`] is not a tag: it is one character (0x11 to 0x1F), to save room in a text. `[red]`, `[green]`... give
+//! the color, and `[normal]` gives the color of the text box again. The game draws no letter for these characters and uses none
+//! of them in its texts; the plugin gives them their color.
+//!
 //! `[/color]` also ends `[color #RRGGBB]`. Without the plugin, the game does nothing for the codes BD10 to
 //! BD13 (the code of the game skips an unknown tag of the group BD): the text shows in its normal color and size.
 
 /// The character that starts a tag.
 pub const TAG: u16 = 0x10;
+
+/// The character `[normal]`: the color of the text box again. The colors of [`PALETTE`] follow it, one character for each.
+pub const NORMAL_COLOR: u16 = 0x11;
+
+/// The colors of one character (plugin), from the character [`NORMAL_COLOR`] + 1: the name in the plain form, and the color
+/// (red, green, blue). The first nine are [`GAME_COLORS`]. The plugin has the same list.
+pub const PALETTE: [(&str, [u8; 3]); 14] = [
+    ("red", [255, 0, 0]),
+    ("green", [0, 192, 0]),
+    ("blue", [0, 140, 255]),
+    ("orange", [255, 128, 0]),
+    ("pink", [255, 128, 255]),
+    ("purple", [140, 0, 255]),
+    ("sky", [80, 200, 228]),
+    ("yellow", [255, 230, 80]),
+    ("lightblue", [100, 180, 255]),
+    ("white", [255, 255, 255]),
+    ("black", [0, 0, 0]),
+    ("gray", [128, 128, 128]),
+    ("brown", [150, 90, 40]),
+    ("teal", [0, 150, 136]),
+];
+
+/// The name of a character of color, without the brackets: `normal` or a name of [`PALETTE`].
+pub fn color_name(character: u16) -> Option<&'static str> {
+    match character.checked_sub(NORMAL_COLOR)? {
+        0 => Some("normal"),
+        place => PALETTE.get(usize::from(place) - 1).map(|(name, _)| *name),
+    }
+}
+
+/// The character of color of a name: the reverse of [`color_name`].
+pub fn color_character(name: &str) -> Option<u16> {
+    if name == "normal" {
+        return Some(NORMAL_COLOR);
+    }
+    PALETTE.iter().position(|(known, _)| *known == name).map(|place| NORMAL_COLOR + 1 + place as u16)
+}
 
 /// The colors of the tag `[color NAME]` (code BD00), in the order of the parameter: the name in the plain form, and the color
 /// that the game gives (red, green, blue).
@@ -286,6 +328,14 @@ pub fn spans(text: &str) -> Vec<Span> {
         // The text between the brackets; a mark that is not closed yet goes to the end of the text.
         let inside = &text[at + 1..close.unwrap_or(text.len())];
         let words: Vec<&str> = inside.split_whitespace().collect();
+        if let (Some(_), [name]) = (close, words.as_slice()) {
+            if let Some(character) = color_character(name) {
+                paint = match character.checked_sub(NORMAL_COLOR + 1) {
+                    Some(place) => Paint::Color(PALETTE[usize::from(place)].1),
+                    None => Paint::Normal,
+                };
+            }
+        }
         let values = match words.first() {
             Some(&"tag") => words[1..].iter().map(|w| u16::from_str_radix(w, 16).ok()).collect::<Option<Vec<u16>>>(),
             _ => parse(&words).and_then(|r| r.ok()),
@@ -331,6 +381,16 @@ mod test {
         assert!(parse(&["color", "black"]).unwrap().is_err());
         assert!(parse(&["size", "1000"]).unwrap().is_err());
         assert!(parse(&["name"]).is_none());
+    }
+
+    #[test]
+    fn a_color_of_the_palette_is_one_character() {
+        let chars = crate::text::text_to_chars("a[red]b[teal]c[normal]d").unwrap();
+        assert_eq!(chars, [97, 0x12, 98, 0x1F, 99, 0x11, 100]);
+        assert_eq!(crate::text::chars_to_text(&chars), "a[red]b[teal]c[normal]d");
+        let paints: Vec<Paint> = spans("[red]a[normal]b").iter().filter(|s| !s.mark).map(|s| s.paint).collect();
+        assert_eq!(paints, [Paint::Color([255, 0, 0]), Paint::Normal]);
+        assert!(PALETTE.iter().zip(GAME_COLORS).all(|(a, b)| *a == b), "the colors of the game come first");
     }
 
     #[test]
