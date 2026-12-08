@@ -251,7 +251,6 @@ impl EvolutionTab {
             ui.add_space(6.0);
             ui.label(widget::hint("This Pokémon does not evolve."));
         }
-        let popup_open = ui.memory(|m| m.any_popup_open());
         let mut remove = None;
         for index in 0..self.evolutions.list.len() {
             let mut entry = self.evolutions.list[index];
@@ -260,8 +259,8 @@ impl EvolutionTab {
                 ui.painter().rect_filled(row, egui::Rounding::same(8.0), color::SURFACE_STRONG.linear_multiply(0.6));
             }
             self.species_cell(ui, row, index, &mut entry);
-            self.method_cell(ui, row, index, &mut entry, popup_open);
-            self.need_cell(ui, row, index, &mut entry, popup_open);
+            self.method_cell(ui, row, index, &mut entry);
+            self.need_cell(ui, row, index, &mut entry);
             if trash_button(ui, column(row, 3)) {
                 remove = Some(index);
             }
@@ -303,12 +302,12 @@ impl EvolutionTab {
     }
 
     /// The method. A click changes it, and the argument becomes one that fits.
-    fn method_cell(&mut self, ui: &mut egui::Ui, row: egui::Rect, index: usize, entry: &mut Evolution, popup_open: bool) {
+    fn method_cell(&mut self, ui: &mut egui::Ui, row: egui::Rect, index: usize, entry: &mut Evolution) {
         let cell = column(row, 1);
         let id = egui::Id::new(("evolution_method", index));
         let response = Self::click_area(ui, cell, id);
         ui.painter().text(egui::pos2(cell.left() + 8.0, cell.center().y), egui::Align2::LEFT_CENTER, method_name(entry.method), egui::FontId::proportional(14.0), color::TEXT);
-        let choices: Vec<Choice> = if popup_open { METHODS.iter().map(|(number, name, _)| Choice { label: name.to_string(), kind: None, value: *number as usize }).collect() } else { Vec::new() };
+        let choices: Vec<Choice> = METHODS.iter().map(|(number, name, _)| Choice { label: name.to_string(), kind: None, value: *number as usize }).collect();
         if let Some(value) = choose(ui, id, &response, &choices, Some(entry.method as usize)) {
             let method = value as u16;
             if argument_of(method) != argument_of(entry.method) {
@@ -319,7 +318,7 @@ impl EvolutionTab {
     }
 
     /// What the method needs: a level, an item, a move, a species, a type or a Beauty. A click changes it.
-    fn need_cell(&mut self, ui: &mut egui::Ui, row: egui::Rect, index: usize, entry: &mut Evolution, popup_open: bool) {
+    fn need_cell(&mut self, ui: &mut egui::Ui, row: egui::Rect, index: usize, entry: &mut Evolution) {
         let cell = column(row, 2);
         let id = egui::Id::new(("evolution_need", index));
         let kind = argument_of(entry.method);
@@ -350,7 +349,7 @@ impl EvolutionTab {
             _ => {}
         }
         let list: Option<(Vec<Choice>, String)> = match kind {
-            Argument::Type => Some((if popup_open { Self::names_choices(&names::TYPE, 0) } else { Vec::new() }, crate::name_from(&names::TYPE, entry.argument as usize, 0))),
+            Argument::Type => Some((Self::names_choices(&names::TYPE, 0), crate::name_from(&names::TYPE, entry.argument as usize, 0))),
             _ => None,
         };
         match (kind, list) {

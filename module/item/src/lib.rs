@@ -969,7 +969,7 @@ fn type_picker(ui: &mut egui::Ui, id: &str, value: &mut u8) {
         _ => "None".to_string(),
     };
     let combo = egui::ComboBox::from_id_salt(id).selected_text(text).width(battle_icons::ICON_SIZE.x + 12.0).show_ui(ui, |ui| {
-        if ui.selectable_label(*value >= 18, "None").clicked() {
+        if sango_ui::widget::menu_row(ui, *value >= 18, "None").clicked() {
             *value = 31;
         }
         for row in 0..names.len().div_ceil(3) {
@@ -977,6 +977,7 @@ fn type_picker(ui: &mut egui::Ui, id: &str, value: &mut u8) {
                 for place in row * 3..(row * 3 + 3).min(names.len()) {
                     let size = battle_icons::ICON_SIZE + egui::vec2(6.0, 4.0);
                     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+                    sango_ui::widget::scroll_to_chosen(ui, &response, *value == place as u8);
                     if *value == place as u8 {
                         widget::glow(ui, rect, 5.0);
                     } else if response.hovered() {

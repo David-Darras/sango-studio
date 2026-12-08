@@ -1259,13 +1259,17 @@ impl Viewer {
             if button.clicked() {
                 ui.memory_mut(|m| m.toggle_popup(popup_id));
             }
-            // The keys: Enter or the arrow down opens the list of the button that has the focus.
+            // The keys of the button that has the focus: Enter opens the list, the arrows open the world before or after.
             let open = ui.memory(|m| m.is_popup_open(popup_id));
-            if sango_ui::focus::focus(ui, button.id, button.rect, button.clicked(), true, Some(&button))
-                && !open
-                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter) || i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown))
-            {
-                ui.memory_mut(|m| m.open_popup(popup_id));
+            if sango_ui::focus::focus(ui, button.id, button.rect, button.clicked(), true, Some(&button)) && !open {
+                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+                    ui.memory_mut(|m| m.open_popup(popup_id));
+                }
+                let step = sango_ui::focus::steps(ui, false);
+                let now = self.worlds.iter().position(|a| Some(a.matrix) == current).unwrap_or(0);
+                if let Some(to) = sango_ui::focus::stepped(now, step, self.worlds.len()) {
+                    pick = Some(self.worlds[to].matrix);
+                }
             }
             egui::popup_below_widget(ui, popup_id, &button, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
                 ui.set_min_width(250.0);
@@ -1735,7 +1739,7 @@ impl Viewer {
             let before = self.newmap_template;
             let combo = egui::ComboBox::from_label("Map to put here").selected_text(text(&self.ev.maps[self.newmap_template])).width(260.0).show_ui(ui, |ui| {
                 for (i, z) in self.ev.maps.iter().enumerate() {
-                    ui.selectable_value(&mut self.newmap_template, i, text(z));
+                    sango_ui::widget::menu_value(ui, &mut self.newmap_template, i, text(z));
                 }
             });
             let values: Vec<usize> = (0..self.ev.maps.len()).collect();
@@ -1762,7 +1766,7 @@ impl Viewer {
             let world_text = self.worlds.iter().find(|w| w.matrix == world).map_or(format!("world {world}"), |w| format!("{} [{}]", Self::world_label(w), w.matrix));
             let combo = egui::ComboBox::from_label("Ground from the world").selected_text(world_text).width(260.0).show_ui(ui, |ui| {
                 for w in &self.worlds {
-                    ui.selectable_value(&mut picked_world, w.matrix, format!("{} [{}]", Self::world_label(w), w.matrix));
+                    sango_ui::widget::menu_value(ui, &mut picked_world, w.matrix, format!("{} [{}]", Self::world_label(w), w.matrix));
                 }
             });
             let values: Vec<_> = self.worlds.iter().map(|w| w.matrix).collect();
@@ -1790,7 +1794,7 @@ impl Viewer {
             let mut picked = chosen as u16;
             let combo = egui::ComboBox::from_label("Ground: the block to copy or to share").selected_text(label(picked)).show_ui(ui, |ui| {
                 for id in &blocks {
-                    ui.selectable_value(&mut picked, *id, label(*id));
+                    sango_ui::widget::menu_value(ui, &mut picked, *id, label(*id));
                 }
             });
             sango_ui::focus::combo_arrows(ui, &combo.response, &mut picked, &blocks);

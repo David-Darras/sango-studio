@@ -809,13 +809,32 @@ pub fn scroll_to_chosen(ui: &egui::Ui, row: &egui::Response, chosen: bool) {
         return;
     }
     let key = ui.id().with("chosen_row");
-    let now = ui.input(|i| i.time);
-    let last: Option<(egui::Id, f64)> = ui.data(|d| d.get_temp(key));
-    let changed = last.map_or(true, |(id, time)| id != row.id || now - time > 0.4);
+    // The passes, and not the time: an idle window draws nothing, so a list that stays open must not look as if it opened again.
+    let now = ui.ctx().cumulative_pass_nr();
+    let last: Option<(egui::Id, u64)> = ui.data(|d| d.get_temp(key));
+    let changed = last.map_or(true, |(id, pass)| id != row.id || now > pass + 1);
     ui.data_mut(|d| d.insert_temp(key, (row.id, now)));
     if changed {
         row.scroll_to_me(None);
     }
+}
+
+/// A row of a drop-down list. The list scrolls to the chosen row (see [`scroll_to_chosen`]). Every drop-down list uses this row or
+/// [`menu_value`], so that the list follows the arrows.
+pub fn menu_row(ui: &mut egui::Ui, chosen: bool, text: impl Into<egui::WidgetText>) -> egui::Response {
+    let row = ui.selectable_label(chosen, text);
+    scroll_to_chosen(ui, &row, chosen);
+    row
+}
+
+/// A row of a drop-down list that puts `value` in `current` at a click, as `egui::Ui::selectable_value` does.
+pub fn menu_value<T: PartialEq>(ui: &mut egui::Ui, current: &mut T, value: T, text: impl Into<egui::WidgetText>) -> egui::Response {
+    let mut row = menu_row(ui, *current == value, text);
+    if row.clicked() && *current != value {
+        *current = value;
+        row.mark_changed();
+    }
+    row
 }
 
 /// The id of a tab of [`tabs`], for the keys and the tests.

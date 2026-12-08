@@ -275,7 +275,7 @@ impl PlayerPage {
                         if let Some(texture) = &texture {
                             paint_picture(ui, rect, texture);
                         }
-                        if ui.selectable_label(*value == file, icons::label(file)).clicked() {
+                        if sango_ui::widget::menu_row(ui, *value == file, icons::label(file)).clicked() {
                             *value = file;
                             ui.memory_mut(|m| m.close_popup());
                         }

@@ -138,6 +138,96 @@ mod test {
         assert!(!ctx.memory(|m| m.is_popup_open(popup)), "Enter closed it");
     }
 
+    /// A click on a menu gives it the focus, then the arrows change the choice and the open list scrolls to it.
+    #[test]
+    fn a_click_then_the_arrows_walk_a_long_list() {
+        let ctx = egui::Context::default();
+        let mut value = 0usize;
+        let (mut button, mut chosen_row) = (egui::Rect::NOTHING, (egui::Rect::NOTHING, egui::Rect::NOTHING));
+        let mut time = 0.0;
+        let mut frame = |events: Vec<egui::Event>, value: &mut usize, button: &mut egui::Rect, chosen_row: &mut (egui::Rect, egui::Rect)| {
+            time += 0.5;
+            let input = egui::RawInput { time: Some(time), events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 600.0))), ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    widget::set_page_focus(ctx, true);
+                    let combo = egui::ComboBox::from_id_salt("long").height(100.0).selected_text(value.to_string()).show_ui(ui, |ui| {
+                        for place in 0..60 {
+                            let row = widget::menu_value(ui, value, place, format!("Value {place}"));
+                            if place == *value {
+                                *chosen_row = (row.rect, ui.clip_rect());
+                            }
+                        }
+                    });
+                    *button = combo.response.rect;
+                    combo_arrows(ui, &combo.response, value, &(0..60).collect::<Vec<_>>());
+                });
+            });
+        };
+        let press = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let down = || vec![egui::Event::Key { key: egui::Key::ArrowDown, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+        frame(Vec::new(), &mut value, &mut button, &mut chosen_row);
+        let at = button.center();
+        frame(vec![egui::Event::PointerMoved(at), press(at, true)], &mut value, &mut button, &mut chosen_row);
+        frame(vec![press(at, false)], &mut value, &mut button, &mut chosen_row);
+        for _ in 0..30 {
+            frame(down(), &mut value, &mut button, &mut chosen_row);
+        }
+        for _ in 0..30 {
+            frame(Vec::new(), &mut value, &mut button, &mut chosen_row);
+        }
+        assert_eq!(value, 30);
+        let (row, list) = chosen_row;
+        assert!(list.contains(row.center()), "the chosen row {row:?} is in sight in {list:?}");
+    }
+
+    /// Every drop-down list of the studio follows the rule above: its rows come from `menu_row` or `menu_value` (or it scrolls by
+    /// itself), and it takes the arrows after a click.
+    #[test]
+    fn every_drop_down_list_follows_the_arrows() {
+        fn sources(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    sources(&path, found);
+                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("ui/src/focus.rs") {
+                    found.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".."), &mut files);
+        let mut wrong = Vec::new();
+        let mut menus = 0;
+        for path in files {
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (start, _) in text.match_indices("ComboBox::from_") {
+                let Some(at) = text[start..].find(".show_ui(").map(|at| start + at) else { continue };
+                // The end of the call of `show_ui`: its closing bracket.
+                let mut depth = 0;
+                let end = text[at..].char_indices().find(|(_, c)| {
+                    depth += match c {
+                        '(' => 1,
+                        ')' => -1,
+                        _ => 0,
+                    };
+                    *c == ')' && depth == 0
+                });
+                let Some(end) = end.map(|(end, _)| at + end) else { continue };
+                menus += 1;
+                let rows = &text[at..end];
+                let after: String = text[end..].chars().take(900).collect();
+                let scrolls = ["menu_row", "menu_value", "scroll_to_chosen", "scroll_to_me"].iter().any(|word| rows.contains(word));
+                let keys = ["combo_arrows", "::nav(", "focus_combo", "register_focusable"].iter().any(|word| after.contains(word));
+                if !scrolls || !keys {
+                    wrong.push(format!("{} line {}", path.display(), text[..start].lines().count()));
+                }
+            }
+        }
+        assert!(menus > 40, "the menus were not found: {menus}");
+        assert!(wrong.is_empty(), "these drop-down lists do not follow the arrows: {wrong:#?}");
+    }
+
     #[test]
     fn a_step_stays_in_the_list() {
         assert_eq!(stepped(0, -1, 5), None);

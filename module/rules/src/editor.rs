@@ -30,7 +30,7 @@ fn pick(ui: &mut egui::Ui, salt: impl std::hash::Hash, value: &mut i16, list: &[
     let shown = list.iter().find(|(v, _)| v == value).map(|(_, name)| *name).unwrap_or("?");
     let combo = egui::ComboBox::from_id_salt(salt).selected_text(shown).show_ui(ui, |ui| {
         for (v, name) in list {
-            ui.selectable_value(value, *v, *name);
+            sango_ui::widget::menu_value(ui, value, *v, *name);
         }
     });
     let values: Vec<i16> = list.iter().map(|(v, _)| *v).collect();
@@ -146,7 +146,7 @@ fn rule_ui(ui: &mut egui::Ui, id: &str, number: usize, rule: &mut Rule, context:
         ui.label("When");
         let combo = egui::ComboBox::from_id_salt(salt("moment", 0)).width(280.0).selected_text(moment_label(rule.moment)).show_ui(ui, |ui| {
             for moment in moments(context) {
-                ui.selectable_value(&mut rule.moment, moment.value, moment.label).on_hover_text(moment.help);
+                sango_ui::widget::menu_value(ui, &mut rule.moment, moment.value, moment.label).on_hover_text(moment.help);
             }
         });
         let values: Vec<_> = moments(context).iter().map(|m| m.value).collect();
@@ -198,7 +198,7 @@ fn rule_ui(ui: &mut egui::Ui, id: &str, number: usize, rule: &mut Rule, context:
                 ui.label("for");
                 let combo = egui::ComboBox::from_id_salt(salt("target", i)).width(230.0).selected_text(target_label(action.target)).show_ui(ui, |ui| {
                     for (value, name, help) in TARGETS {
-                        ui.selectable_value(&mut action.target, value, name).on_hover_text(help);
+                        sango_ui::widget::menu_value(ui, &mut action.target, value, name).on_hover_text(help);
                     }
                 });
                 let values: Vec<_> = TARGETS.iter().map(|t| t.0).collect();

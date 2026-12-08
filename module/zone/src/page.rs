@@ -105,7 +105,7 @@ fn list_row(ui: &mut egui::Ui, label: &str, note: &str, settings: &mut Settings,
     let width = menu_width(ui);
     let combo = egui::ComboBox::from_id_salt(("zone_list", field.key)).selected_text(shown).width(width).height(360.0).show_ui(ui, |ui| {
         for (place, (v, name)) in entries.iter().enumerate() {
-            let mut row = ui.selectable_label(*v == value, name);
+            let mut row = sango_ui::widget::menu_row(ui, *v == value, name);
             if let Some(hint) = hints.get(place) {
                 row = row.on_hover_text(*hint);
             }
@@ -541,7 +541,7 @@ impl ZonePage {
         let menu = |ui: &mut egui::Ui, id: &str, value: &mut usize| {
             let combo = egui::ComboBox::from_id_salt(id).selected_text(format!("Camera {value}")).width(130.0).height(420.0).show_ui(ui, |ui| {
                 for (n, name) in &entries {
-                    ui.selectable_value(value, *n, name);
+                    sango_ui::widget::menu_value(ui, value, *n, name);
                 }
             });
             let values: Vec<usize> = entries.iter().map(|(n, _)| *n).collect();

@@ -788,7 +788,7 @@ impl EffectPage {
                 let width = (ui.available_width() - 20.0).clamp(160.0, 420.0);
                 let combo = egui::ComboBox::from_id_salt("effect_layer").width(width).selected_text(labels[self.layer].as_str()).show_ui(ui, |ui| {
                     for (layer, label) in labels.iter().enumerate() {
-                        ui.selectable_value(&mut self.layer, layer, label);
+                        sango_ui::widget::menu_value(ui, &mut self.layer, layer, label);
                     }
                 });
                 let places: Vec<usize> = (0..count).collect();
@@ -983,11 +983,12 @@ fn shape_card(ui: &mut egui::Ui, effect: &mut Effect, layer: usize) {
         ui.set_min_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.label(widget::title("Shape")).on_hover_text("The area where the particles appear.");
-            egui::ComboBox::from_id_salt(("effect_shape_kind", layer)).selected_text(kind.name()).width(120.0).show_ui(ui, |ui| {
+            let combo = egui::ComboBox::from_id_salt(("effect_shape_kind", layer)).selected_text(kind.name()).width(120.0).show_ui(ui, |ui| {
                 for choice in &choices {
-                    ui.selectable_value(&mut new_kind, *choice, choice.name());
+                    sango_ui::widget::menu_value(ui, &mut new_kind, *choice, choice.name());
                 }
             });
+            sango_ui::focus::combo_arrows(ui, &combo.response, &mut new_kind, &choices);
             if choices.len() <= 1 {
                 widget::help(ui, "The shapes that this layer can take need no more room than the shape that the file had when you opened it: the file keeps its size. A point cannot become another shape.");
             }

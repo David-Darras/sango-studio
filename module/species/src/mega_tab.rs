@@ -293,7 +293,7 @@ impl Species {
                                     .width(170.0)
                                     .show_ui(ui, |ui| {
                                         for (value, name) in GAME_KINDS {
-                                            ui.selectable_value(&mut kind, value, name);
+                                            sango_ui::widget::menu_value(ui, &mut kind, value, name);
                                         }
                                     });
                                 let values: Vec<_> = GAME_KINDS.iter().map(|(v, _)| *v).collect();
@@ -375,7 +375,7 @@ impl Species {
                                     .width(170.0)
                                     .show_ui(ui, |ui| {
                                         for (value, name) in KINDS {
-                                            ui.selectable_value(&mut kind, value, name);
+                                            sango_ui::widget::menu_value(ui, &mut kind, value, name);
                                         }
                                     });
                                 let values: Vec<_> = KINDS.iter().map(|(v, _)| *v).collect();

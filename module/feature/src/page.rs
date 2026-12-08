@@ -66,7 +66,7 @@ fn choice_menu(ui: &mut egui::Ui, key: &str, value: &mut i32, names: &[&str]) {
     let shown = usize::try_from(*value).ok().and_then(|at| names.get(at)).map_or_else(|| format!("Value {value}"), |name| name.to_string());
     let combo = egui::ComboBox::from_id_salt(("feature", key)).selected_text(shown).width(260.0).height(360.0).show_ui(ui, |ui| {
         for (at, name) in names.iter().enumerate() {
-            ui.selectable_value(value, at as i32, *name);
+            sango_ui::widget::menu_value(ui, value, at as i32, *name);
         }
     });
     let values: Vec<i32> = (0..names.len() as i32).collect();

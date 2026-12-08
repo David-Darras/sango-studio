@@ -1335,7 +1335,7 @@ impl ModelTab {
             }
             let selected = self.playing.as_ref().map_or("Rest pose".to_string(), |p| short_motion(p.battle, p.index));
             let combo = egui::ComboBox::from_id_salt("model_motion").selected_text(selected).width(340.0).height(360.0).show_ui(ui, |ui| {
-                if ui.selectable_label(self.playing.is_none(), "Rest pose").clicked() {
+                if sango_ui::widget::menu_row(ui, self.playing.is_none(), "Rest pose").clicked() {
                     chosen = Some(None);
                 }
                 let mut section = None;
@@ -1347,7 +1347,7 @@ impl ModelTab {
                         ui.label(egui::RichText::new(if battle { "Battle" } else { "Pokémon-Amie" }).strong().size(12.0).color(color::MUTED));
                     }
                     let is_selected = self.playing.as_ref().is_some_and(|p| p.battle == battle && p.index == index);
-                    if ui.selectable_label(is_selected, short_motion(battle, index)).clicked() {
+                    if sango_ui::widget::menu_row(ui, is_selected, short_motion(battle, index)).clicked() {
                         chosen = Some(Some((battle, index)));
                     }
                 }

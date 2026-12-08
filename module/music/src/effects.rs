@@ -371,8 +371,8 @@ impl Effects {
                     self.export(!self.wav);
                 }
                 let formats = egui::ComboBox::from_id_salt("effect_format").width(52.0).selected_text(if self.wav { "WAV" } else { "MP3" }).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.wav, false, "MP3");
-                    ui.selectable_value(&mut self.wav, true, "WAV");
+                    sango_ui::widget::menu_value(ui, &mut self.wav, false, "MP3");
+                    sango_ui::widget::menu_value(ui, &mut self.wav, true, "WAV");
                 });
                 sango_ui::focus::combo_arrows(ui, &formats.response, &mut self.wav, &[false, true]);
                 formats.response.on_hover_text("The format of the file that Export writes.");

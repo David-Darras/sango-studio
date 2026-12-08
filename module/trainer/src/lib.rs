@@ -212,7 +212,7 @@ fn choice(ui: &mut egui::Ui, id: impl std::hash::Hash, value: &mut u8, list: &[&
     let shown = list.get(*value as usize).copied().unwrap_or("?");
     let combo = egui::ComboBox::from_id_salt(id).selected_text(shown).width(width).show_ui(ui, |ui| {
         for (number, name) in list.iter().enumerate() {
-            ui.selectable_value(value, number as u8, *name);
+            sango_ui::widget::menu_value(ui, value, number as u8, *name);
         }
     });
     if let Some(to) = sango_ui::focus::nav(ui, &combo.response, *value as usize, list.len(), false) {
@@ -574,7 +574,7 @@ impl Trainer {
                 let shown = data::WEATHERS.iter().find(|(value, _)| *value == extras.weather).map_or("?", |(_, name)| *name);
                 let combo = egui::ComboBox::from_id_salt("trainer_weather").selected_text(shown).width(190.0).show_ui(ui, |ui| {
                     for (value, name) in data::WEATHERS {
-                        ui.selectable_value(&mut extras.weather, value, name);
+                        sango_ui::widget::menu_value(ui, &mut extras.weather, value, name);
                     }
                 });
                 let at = data::WEATHERS.iter().position(|(value, _)| *value == extras.weather).unwrap_or(0);

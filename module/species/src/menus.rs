@@ -126,8 +126,29 @@ pub fn pokemon_menu_of(ui: &mut egui::Ui, id_salt: &str, value: &mut (usize, usi
     }
     if widget::is_active(ui, id) && widget::page_has_focus(ui) && !open {
         widget::glow(ui, rect, 6.0);
+        widget::scroll_active_into_view(ui, &button);
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter) || i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
             ui.memory_mut(|m| m.open_popup(popup_id));
+        }
+        // With the list closed, the arrows choose the line before or after, in the order of the list.
+        let step = sango_ui::focus::steps(ui, false);
+        if step != 0 {
+            if catalog.entries.is_empty() {
+                let session = Session { dump: catalog.source.dump.clone(), sd: catalog.source.sd.clone(), ..Session::default() };
+                catalog.entries = read_list_entries(catalog.species_garc.as_ref(), &session);
+            }
+            let entries = &catalog.entries;
+            let mut places: Vec<usize> = (0..entries.len()).filter(|&p| listed(entries[p].species, entries[p].form) && allowed.is_none_or(|test| test(entries[p].species, entries[p].form))).collect();
+            sort_entries(&mut places, entries, catalog.sort.0, catalog.sort.1);
+            let mut lines: Vec<(usize, usize)> = if none.is_some() { vec![(0, 0)] } else { Vec::new() };
+            lines.extend(places.iter().map(|&p| (entries[p].species, entries[p].form)));
+            let to = match lines.iter().position(|line| line == value) {
+                Some(at) => sango_ui::focus::stepped(at, step, lines.len()),
+                None => (!lines.is_empty()).then_some(0),
+            };
+            if let Some(to) = to {
+                *value = lines[to];
+            }
         }
     }
     let now_open = ui.memory(|m| m.is_popup_open(popup_id));
@@ -279,10 +300,125 @@ pub fn move_menu_of(ui: &mut egui::Ui, id_salt: &str, value: &mut u16, width: f3
 #[cfg(test)]
 mod test {
     use super::*;
+    use std::cell::Cell;
+
+    /// The menus share one catalog: one test of the menus runs at a time.
+    static TURN: Mutex<()> = Mutex::new(());
+
+    fn key(key: egui::Key) -> egui::Event {
+        egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }
+    }
+
+    /// Runs one frame of a menu that starts at the top left of the page.
+    fn frame_of(ctx: &egui::Context, events: Vec<egui::Event>, draw: &mut dyn FnMut(&mut egui::Ui)) {
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0))), events, ..Default::default() };
+        let _ = ctx.run(input, |ctx| {
+            widget::set_page_focus(ctx, true);
+            egui::CentralPanel::default().show(ctx, |ui| draw(ui));
+        });
+    }
+
+    /// A click on the menu, which opens the list, then a second click, which closes it and leaves the focus on the menu.
+    fn click_twice(ctx: &egui::Context, draw: &mut dyn FnMut(&mut egui::Ui)) {
+        let at = egui::pos2(40.0, 20.0);
+        let click = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        frame_of(ctx, Vec::new(), draw);
+        for _ in 0..2 {
+            frame_of(ctx, vec![egui::Event::PointerMoved(at), click(true)], draw);
+            frame_of(ctx, vec![click(false)], draw);
+            frame_of(ctx, Vec::new(), draw);
+        }
+        assert!(!ctx.memory(|m| m.any_popup_open()), "the list is closed");
+    }
+
+    /// With the list closed, the arrows change the Pokémon and the move of a menu that has the focus.
+    #[test]
+    fn the_arrows_walk_the_menus_while_closed() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let dump = std::env::var_os("SANGO_DUMP").map(|folder| sango_core::Dump::open(folder.to_str().unwrap_or_default()));
+        let Some(Ok(dump)) = dump else { return };
+        set_source(&Session { dump: Some(dump), ..Session::default() });
+
+        let ctx = egui::Context::default();
+        let value = Cell::new((25usize, 0usize));
+        let mut draw = |ui: &mut egui::Ui| {
+            let mut now = value.get();
+            pokemon_menu(ui, "arrows", &mut now, 300.0, Some(&|_, form| form == 0), None);
+            value.set(now);
+        };
+        click_twice(&ctx, &mut draw);
+        frame_of(&ctx, vec![key(egui::Key::ArrowDown)], &mut draw);
+        frame_of(&ctx, vec![key(egui::Key::ArrowDown)], &mut draw);
+        frame_of(&ctx, vec![key(egui::Key::ArrowUp)], &mut draw);
+        assert_eq!(value.get(), (26, 0));
+
+        let ctx = egui::Context::default();
+        let chosen = Cell::new(33u16);
+        let mut draw = |ui: &mut egui::Ui| {
+            let mut now = chosen.get();
+            move_menu(ui, "arrows", &mut now, 300.0);
+            chosen.set(now);
+        };
+        click_twice(&ctx, &mut draw);
+        frame_of(&ctx, vec![key(egui::Key::ArrowDown)], &mut draw);
+        let after_one = chosen.get();
+        frame_of(&ctx, vec![key(egui::Key::ArrowDown)], &mut draw);
+        frame_of(&ctx, vec![key(egui::Key::ArrowUp)], &mut draw);
+        assert_ne!(after_one, 33);
+        assert_eq!(chosen.get(), after_one);
+        // Enter opens the list, the arrows change the move and the list stays open, then Enter closes it.
+        frame_of(&ctx, vec![key(egui::Key::Enter)], &mut draw);
+        frame_of(&ctx, Vec::new(), &mut draw);
+        frame_of(&ctx, vec![key(egui::Key::ArrowDown)], &mut draw);
+        assert!(ctx.memory(|m| m.any_popup_open()));
+        frame_of(&ctx, vec![key(egui::Key::Enter)], &mut draw);
+        frame_of(&ctx, Vec::new(), &mut draw);
+        assert!(!ctx.memory(|m| m.any_popup_open()));
+        assert_ne!(chosen.get(), after_one);
+    }
+
+    /// The plain list of choices of the evolutions and the learnset: the arrows walk it closed when it shows a value, and open when
+    /// it adds a line.
+    #[test]
+    fn the_arrows_walk_a_list_of_choices() {
+        use crate::learnset::{choose, Choice};
+        let choices: Vec<Choice> = (0..40).map(|value| Choice { label: format!("Choice {value}"), kind: None, value }).collect();
+        let id = egui::Id::new("arrows_choices");
+        let draw_menu = |ui: &mut egui::Ui, current: Option<usize>| {
+            let anchor = ui.add_sized([300.0, 30.0], egui::Button::new("Menu"));
+            choose(ui, id, &anchor, &choices, current)
+        };
+        let ctx = egui::Context::default();
+        let value = Cell::new(5);
+        let mut draw = |ui: &mut egui::Ui| {
+            if let Some(new) = draw_menu(ui, Some(value.get())) {
+                value.set(new);
+            }
+        };
+        click_twice(&ctx, &mut draw);
+        frame_of(&ctx, vec![key(egui::Key::ArrowDown)], &mut draw);
+        frame_of(&ctx, vec![key(egui::Key::ArrowDown)], &mut draw);
+        assert_eq!(value.get(), 7);
+
+        let ctx = egui::Context::default();
+        let added = Cell::new(None);
+        let mut draw = |ui: &mut egui::Ui| added.set(draw_menu(ui, None).or(added.get()));
+        let at = egui::pos2(40.0, 20.0);
+        let click = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        frame_of(&ctx, Vec::new(), &mut draw);
+        frame_of(&ctx, vec![egui::Event::PointerMoved(at), click(true)], &mut draw);
+        frame_of(&ctx, vec![click(false)], &mut draw);
+        frame_of(&ctx, vec![key(egui::Key::ArrowDown)], &mut draw);
+        frame_of(&ctx, vec![key(egui::Key::ArrowDown)], &mut draw);
+        frame_of(&ctx, vec![key(egui::Key::Enter)], &mut draw);
+        frame_of(&ctx, Vec::new(), &mut draw);
+        assert_eq!(added.get(), Some(2));
+    }
 
     /// The menu draws closed and open without the dump, and a click on the button opens its list.
     #[test]
     fn the_pokemon_menu_opens_and_keeps_its_value() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         set_source(&Session::default());
         let ctx = egui::Context::default();
         let mut value = (25, 0);

@@ -583,11 +583,13 @@ impl Choreography {
             egui::Grid::new("choreography_new").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
                 ui.label("For the new move");
                 let shown = moves.iter().find(|(id, _)| *id == window.id).map_or_else(String::new, |(_, name)| name.clone());
-                egui::ComboBox::from_id_salt("choreography_new_move").selected_text(shown).width(240.0).show_ui(ui, |ui| {
+                let combo = egui::ComboBox::from_id_salt("choreography_new_move").selected_text(shown).width(240.0).show_ui(ui, |ui| {
                     for (id, name) in &moves {
-                        ui.selectable_value(&mut window.id, *id, name);
+                        sango_ui::widget::menu_value(ui, &mut window.id, *id, name);
                     }
                 });
+                let ids: Vec<_> = moves.iter().map(|(id, _)| *id).collect();
+                sango_ui::focus::combo_arrows(ui, &combo.response, &mut window.id, &ids);
                 ui.end_row();
                 ui.label("Starts from");
                 window.start.ui(ui, "choreography_new");

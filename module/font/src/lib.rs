@@ -245,7 +245,7 @@ impl FontPage {
             ui.add(egui::TextEdit::singleline(&mut self.game_filter).hint_text("Search").desired_width(300.0));
             let filter = self.game_filter.to_lowercase();
             for entry in self.entries.iter().filter(|e| filter.is_empty() || label(e).to_lowercase().contains(&filter)) {
-                if ui.selectable_label(self.chosen == (entry.id, entry.language), label(entry)).clicked() {
+                if sango_ui::widget::menu_row(ui, self.chosen == (entry.id, entry.language), label(entry)).clicked() {
                     self.chosen = (entry.id, entry.language);
                     picked = true;
                 }
@@ -393,7 +393,7 @@ impl FontPage {
             let combo = egui::ComboBox::from_id_salt("font_pc_choice").selected_text(shown).width(260.0).height(360.0).show_ui(ui, |ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.pc_filter).hint_text("Search").desired_width(230.0));
                 let filter = self.pc_filter.to_lowercase();
-                if ui.selectable_label(false, "A .ttf or .otf file").clicked() {
+                if sango_ui::widget::menu_row(ui, false, "A .ttf or .otf file").clicked() {
                     if let Some(path) = rfd::FileDialog::new().set_title("Font of the computer").add_filter("Font", &["ttf", "otf"]).pick_file() {
                         let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                         let list = self.system.get_or_insert_with(Vec::new);
@@ -402,7 +402,7 @@ impl FontPage {
                     }
                 }
                 for (i, font) in system.iter().enumerate().filter(|(_, f)| filter.is_empty() || f.name.to_lowercase().contains(&filter)) {
-                    ui.selectable_value(&mut self.pc_choice, Some(i), &font.name);
+                    sango_ui::widget::menu_value(ui, &mut self.pc_choice, Some(i), &font.name);
                 }
             });
             let values: Vec<_> = (0..system.len()).map(Some).collect();

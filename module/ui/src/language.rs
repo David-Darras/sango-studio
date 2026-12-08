@@ -115,7 +115,7 @@ pub fn menu(ui: &mut egui::Ui, id: impl std::hash::Hash, language: &mut usize, w
                 for place in order() {
                     ui.horizontal(|ui| {
                         tag(ui, place);
-                        ui.selectable_value(language, place, LANGUAGES[place].name);
+                        crate::widget::menu_value(ui, language, place, LANGUAGES[place].name);
                     });
                 }
             });

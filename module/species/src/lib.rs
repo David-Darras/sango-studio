@@ -1594,9 +1594,9 @@ fn height_field(ui: &mut egui::Ui, id_salt: &str, cm_value: &mut u16) {
             .selected_text(unit_label)
             .width(42.0)
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut new_unit, HeightUnit::Meters, "m");
-                ui.selectable_value(&mut new_unit, HeightUnit::Centimeters, "cm");
-                ui.selectable_value(&mut new_unit, HeightUnit::Inches, "in");
+                sango_ui::widget::menu_value(ui, &mut new_unit, HeightUnit::Meters, "m");
+                sango_ui::widget::menu_value(ui, &mut new_unit, HeightUnit::Centimeters, "cm");
+                sango_ui::widget::menu_value(ui, &mut new_unit, HeightUnit::Inches, "in");
             });
         sango_ui::focus::combo_arrows(ui, &combo.response, &mut new_unit, &[HeightUnit::Meters, HeightUnit::Centimeters, HeightUnit::Inches]);
         if new_unit != unit {
@@ -1652,8 +1652,8 @@ fn weight_field(ui: &mut egui::Ui, id_salt: &str, hg_value: &mut u16) {
             .selected_text(unit_label)
             .width(46.0)
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut new_unit, WeightUnit::Kg, "kg");
-                ui.selectable_value(&mut new_unit, WeightUnit::Lbs, "lbs");
+                sango_ui::widget::menu_value(ui, &mut new_unit, WeightUnit::Kg, "kg");
+                sango_ui::widget::menu_value(ui, &mut new_unit, WeightUnit::Lbs, "lbs");
             });
         sango_ui::focus::combo_arrows(ui, &combo.response, &mut new_unit, &[WeightUnit::Kg, WeightUnit::Lbs]);
         if new_unit != unit {
@@ -1846,6 +1846,7 @@ fn color_menu(ui: &mut egui::Ui, id: &str, value: &mut u8) {
         ui.spacing_mut().item_spacing.y = 3.0;
         for place in 0..POKEDEX_COLORS.len() {
             let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+            sango_ui::widget::scroll_to_chosen(ui, &response, *value == place as u8);
             ui.painter().rect_filled(rect, 4.0, swatch(place));
             if *value == place as u8 {
                 widget::glow(ui, rect, 5.0);
@@ -2151,8 +2152,8 @@ fn group_characteristics(ui: &mut egui::Ui, d: &mut SpeciesData, shape: &mut u8)
                         number(ui, &mut d.hatch_time, 255.0);
                     }
                     let combo = egui::ComboBox::from_id_salt("hatch_unit_menu").width(72.0).selected_text(if steps_unit { "steps" } else { "cycles" }).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut steps_unit, false, "cycles");
-                        ui.selectable_value(&mut steps_unit, true, "steps");
+                        sango_ui::widget::menu_value(ui, &mut steps_unit, false, "cycles");
+                        sango_ui::widget::menu_value(ui, &mut steps_unit, true, "steps");
                     });
                     sango_ui::focus::combo_arrows(ui, &combo.response, &mut steps_unit, &[false, true]);
                     ui.data_mut(|data| data.insert_temp(unit_id, steps_unit));

@@ -495,7 +495,7 @@ impl StatusPage {
                 let shown = list.iter().find(|(v, _)| *v == slot).map(|(_, name)| *name).unwrap_or("?");
                 let combo = egui::ComboBox::from_id_salt("status_custom_slot").selected_text(shown).show_ui(ui, |ui| {
                     for (value, name) in &list {
-                        ui.selectable_value(&mut slot, *value, *name);
+                        sango_ui::widget::menu_value(ui, &mut slot, *value, *name);
                     }
                 });
                 let values: Vec<i16> = list.iter().map(|(v, _)| *v).collect();

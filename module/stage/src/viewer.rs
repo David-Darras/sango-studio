@@ -353,7 +353,7 @@ impl StageViewer {
                 .selected_text(forms.get(choice.form).cloned().unwrap_or_default())
                 .show_ui(ui, |ui| {
                     for (form, name) in forms.iter().enumerate() {
-                        ui.selectable_value(&mut choice.form, form, name);
+                        sango_ui::widget::menu_value(ui, &mut choice.form, form, name);
                     }
                 })
                 .response;
@@ -391,7 +391,7 @@ impl StageViewer {
                 .height(320.0)
                 .show_ui(ui, |ui| {
                     for (number, place) in PLACES.iter().enumerate() {
-                        ui.selectable_value(&mut self.place, number, place.name);
+                        sango_ui::widget::menu_value(ui, &mut self.place, number, place.name);
                     }
                 })
                 .response;

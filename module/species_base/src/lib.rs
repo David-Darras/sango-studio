@@ -696,6 +696,7 @@ pub fn type_menu_of(ui: &mut egui::Ui, id: &str, value: &mut u8, first: Option<u
             ui.horizontal(|ui| {
                 for &place in row {
                     let (rect, response) = ui.allocate_exact_size(size + egui::vec2(6.0, 4.0), egui::Sense::click());
+                    sango_ui::widget::scroll_to_chosen(ui, &response, *value == place);
                     if *value == place {
                         widget::glow(ui, rect, 5.0);
                     } else if response.hovered() {

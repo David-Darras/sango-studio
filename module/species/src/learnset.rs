@@ -305,6 +305,31 @@ pub(crate) struct Choice {
     pub(crate) value: usize,
 }
 
+/// The keys of a menu that shows a value, while its list is closed: a click gives it the focus, Enter and Space open the list,
+/// and the arrows give the step to the value before or after.
+fn closed_menu_step(ui: &mut egui::Ui, id: egui::Id, anchor: &egui::Response) -> isize {
+    let open = ui.memory(|m| m.is_popup_open(id));
+    if !sango_ui::focus::focus(ui, id, anchor.rect, anchor.clicked(), true, Some(anchor)) || open {
+        return 0;
+    }
+    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter) || i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
+        ui.memory_mut(|m| m.open_popup(id));
+        return 0;
+    }
+    sango_ui::focus::steps(ui, false)
+}
+
+/// The line after `step` in `lines`, from the line `current` (the first line when `current` is not in the list).
+fn line_after<T: Copy + PartialEq>(lines: &[T], current: T, step: isize) -> Option<T> {
+    if step == 0 {
+        return None;
+    }
+    match lines.iter().position(|&line| line == current) {
+        Some(at) => sango_ui::focus::stepped(at, step, lines.len()).map(|to| lines[to]),
+        None => lines.first().copied(),
+    }
+}
+
 /// A list of choices that opens under `anchor` when it is clicked: a search box, then the entries that match,
 /// each with the type of its move. Gives back the value of the chosen entry.
 pub(crate) fn choose(ui: &mut egui::Ui, id: egui::Id, anchor: &egui::Response, options: &[Choice], current: Option<usize>) -> Option<usize> {
@@ -312,8 +337,17 @@ pub(crate) fn choose(ui: &mut egui::Ui, id: egui::Id, anchor: &egui::Response, o
         ui.memory_mut(|m| m.toggle_popup(id));
     }
     let mut picked = None;
+    // The value that the arrows chose: it does not close the list.
+    let mut arrowed = None;
+    // A menu without a value is a button that adds a line: the arrows work only in its open list.
+    if let Some(current) = current {
+        let step = closed_menu_step(ui, id, anchor);
+        arrowed = line_after(&options.iter().map(|c| c.value).collect::<Vec<_>>(), current, step);
+    }
     let search_id = id.with("search");
     let focus_id = id.with("focused");
+    let place_id = id.with("place");
+    let opened_id = id.with("opened");
     let mut search: String = ui.data_mut(|d| d.get_temp(search_id).unwrap_or_default());
     let shown = egui::popup::popup_below_widget(ui, id, anchor, egui::popup::PopupCloseBehavior::CloseOnClickOutside, |ui| {
         const WIDTH: f32 = 320.0;
@@ -330,17 +364,40 @@ pub(crate) fn choose(ui: &mut egui::Ui, id: egui::Id, anchor: &egui::Response, o
             ui.label(widget::hint("No match."));
             return;
         }
-        if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-            picked = Some(found[0].value);
+        // The line of the keys: the one of the value, or the one that the arrows reached in a menu without a value.
+        let of_value = current.and_then(|value| found.iter().position(|c| c.value == value));
+        let mut place = of_value.unwrap_or_else(|| ui.data(|d| d.get_temp::<usize>(place_id)).unwrap_or(0)).min(found.len() - 1);
+        let step = sango_ui::focus::steps(ui, false);
+        if let Some(to) = sango_ui::focus::stepped(place, step, found.len()) {
+            place = to;
+            if current.is_some() {
+                arrowed = Some(found[place].value);
+            }
+        }
+        ui.data_mut(|d| d.insert_temp(place_id, place));
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+            if of_value.is_some() {
+                ui.memory_mut(|m| m.close_popup());
+            } else {
+                picked = Some(found[place].value);
+            }
         }
         // The list has its own height: the room that the popup leaves is not enough to show many rows.
         let height = (found.len() as f32 * CHOICE_HEIGHT).min(340.0);
         ui.allocate_ui(egui::vec2(WIDTH, height), |ui| {
-            egui::ScrollArea::vertical().id_salt(id.with("list")).auto_shrink([false, false]).show_rows(ui, CHOICE_HEIGHT, found.len(), |ui, range| {
+            let mut area = egui::ScrollArea::vertical().id_salt(id.with("list")).auto_shrink([false, false]);
+            // The list shows the line of the keys after an arrow, and at the opening.
+            let opened = ui.data(|d| d.get_temp::<bool>(opened_id).unwrap_or(false));
+            if step != 0 || !opened {
+                area = area.vertical_scroll_offset(((place as f32 + 0.5) * CHOICE_HEIGHT - height / 2.0).max(0.0));
+                ui.data_mut(|d| d.insert_temp(opened_id, true));
+            }
+            area.show_rows(ui, CHOICE_HEIGHT, found.len(), |ui, range| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                for choice in &found[range] {
+                for at in range {
+                    let choice = found[at];
                     let (rect, response) = ui.allocate_exact_size(egui::vec2(WIDTH - 14.0, CHOICE_HEIGHT), egui::Sense::click());
-                    if Some(choice.value) == current {
+                    if at == place && (of_value.is_some() || current.is_none()) {
                         ui.painter().rect_filled(rect, egui::Rounding::same(6.0), color::ACCENT_SOFT);
                     } else if response.hovered() {
                         ui.painter().rect_filled(rect, egui::Rounding::same(6.0), color::SURFACE_STRONG);
@@ -373,9 +430,11 @@ pub(crate) fn choose(ui: &mut egui::Ui, id: egui::Id, anchor: &egui::Response, o
         ui.data_mut(|d| {
             d.remove::<String>(search_id);
             d.remove::<bool>(focus_id);
+            d.remove::<usize>(place_id);
+            d.remove::<bool>(opened_id);
         });
     }
-    picked
+    picked.or(arrowed)
 }
 
 /// The state of the Learnset tab.
@@ -831,6 +890,22 @@ impl Learnset {
         let mut sort_column: MoveSortColumn = ui.data_mut(|d| d.get_temp(sort_col_id).unwrap_or(MoveSortColumn::Move));
         let mut sort_descending: bool = ui.data_mut(|d| d.get_temp(sort_desc_id).unwrap_or(false));
 
+        let place_id = id.with("place");
+        let opened_id = id.with("opened");
+        // The move that the arrows chose: it does not close the list.
+        let mut arrowed = None;
+        if let Some(current) = current {
+            let step = closed_menu_step(ui, id, anchor);
+            if step != 0 {
+                let mut lines = self.matching_moves("");
+                if let Some(allowed) = allowed {
+                    lines.retain(|&m| allowed(m));
+                }
+                self.sort_moves(&mut lines, sort_column, sort_descending);
+                arrowed = line_after(&lines, current, step);
+            }
+        }
+
         let shown = egui::popup::popup_below_widget(
             ui,
             id,
@@ -886,19 +961,36 @@ impl Learnset {
                     return;
                 }
 
-                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    picked = Some(matches[0]);
+                let of_value = current.and_then(|value| matches.iter().position(|&m| m == value));
+                let mut place = of_value.unwrap_or_else(|| ui.data(|d| d.get_temp::<usize>(place_id)).unwrap_or(0)).min(matches.len() - 1);
+                let step = sango_ui::focus::steps(ui, false);
+                if let Some(to) = sango_ui::focus::stepped(place, step, matches.len()) {
+                    place = to;
+                    if current.is_some() {
+                        arrowed = Some(matches[place]);
+                    }
+                }
+                ui.data_mut(|d| d.insert_temp(place_id, place));
+                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+                    if of_value.is_some() {
+                        ui.memory_mut(|m| m.close_popup());
+                    } else {
+                        picked = Some(matches[place]);
+                    }
                 }
 
                 let height = (matches.len() as f32 * MOVE_ROW_HEIGHT).min(340.0);
                 ui.allocate_ui(egui::vec2(MOVE_PICKER_WIDTH, height), |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt(id.with("list"))
-                        .auto_shrink([false, false])
-                        .show_rows(ui, MOVE_ROW_HEIGHT, matches.len(), |ui, range| {
+                    let mut area = egui::ScrollArea::vertical().id_salt(id.with("list")).auto_shrink([false, false]);
+                    let opened = ui.data(|d| d.get_temp::<bool>(opened_id).unwrap_or(false));
+                    if step != 0 || !opened {
+                        area = area.vertical_scroll_offset(((place as f32 + 0.5) * MOVE_ROW_HEIGHT - height / 2.0).max(0.0));
+                        ui.data_mut(|d| d.insert_temp(opened_id, true));
+                    }
+                    area.show_rows(ui, MOVE_ROW_HEIGHT, matches.len(), |ui, range| {
                             ui.spacing_mut().item_spacing.y = 0.0;
-                            for place in range {
-                                let move_id = matches[place];
+                            for at in range {
+                                let move_id = matches[at];
                                 let (rect, response) = ui.allocate_exact_size(
                                     egui::vec2(MOVE_PICKER_WIDTH - 14.0, MOVE_ROW_HEIGHT),
                                     egui::Sense::click(),
@@ -906,7 +998,7 @@ impl Learnset {
                                 if !ui.is_rect_visible(rect) {
                                     continue;
                                 }
-                                if Some(move_id) == current {
+                                if at == place && (of_value.is_some() || current.is_none()) {
                                     ui.painter().rect_filled(rect, egui::Rounding::same(6.0), color::ACCENT_SOFT);
                                 } else if response.hovered() {
                                     ui.painter().rect_filled(rect, egui::Rounding::same(6.0), color::SURFACE_STRONG);
@@ -935,10 +1027,12 @@ impl Learnset {
             ui.data_mut(|d| {
                 d.remove::<String>(search_id);
                 d.remove::<bool>(focus_id);
+                d.remove::<usize>(place_id);
+                d.remove::<bool>(opened_id);
             });
         }
 
-        picked
+        picked.or(arrowed)
     }
 
     /// The name of a move in its column. With `popup_id`, a click opens the sortable move dropdown and gives the chosen move.

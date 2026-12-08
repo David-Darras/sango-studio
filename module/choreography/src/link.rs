@@ -103,11 +103,13 @@ impl Start {
         names.push("An empty choreography".to_string());
         names.push("A copy of a move of the game".to_string());
         ui.vertical(|ui| {
-            egui::ComboBox::from_id_salt((id_salt, "start")).selected_text(names[self.choice.min(names.len() - 1)].clone()).width(260.0).show_ui(ui, |ui| {
+            let combo = egui::ComboBox::from_id_salt((id_salt, "start")).selected_text(names[self.choice.min(names.len() - 1)].clone()).width(260.0).show_ui(ui, |ui| {
                 for (at, name) in names.iter().enumerate() {
-                    ui.selectable_value(&mut self.choice, at, name);
+                    sango_ui::widget::menu_value(ui, &mut self.choice, at, name);
                 }
             });
+            let places: Vec<usize> = (0..names.len()).collect();
+            sango_ui::focus::combo_arrows(ui, &combo.response, &mut self.choice, &places);
             match self.choice {
                 at if at < TEMPLATES.len() => {
                     ui.label(sango_ui::widget::hint(TEMPLATES[at].help));

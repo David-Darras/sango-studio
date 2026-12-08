@@ -244,8 +244,8 @@ impl CryTab {
                     self.status = Some(self.export(species, form));
                 }
                 let combo = egui::ComboBox::from_id_salt("cry_export_format").width(52.0).selected_text(if !self.wav { "MP3" } else { "WAV" }).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.wav, true, "WAV");
-                    ui.selectable_value(&mut self.wav, false, "MP3");
+                    sango_ui::widget::menu_value(ui, &mut self.wav, true, "WAV");
+                    sango_ui::widget::menu_value(ui, &mut self.wav, false, "MP3");
                 });
                 sango_ui::focus::combo_arrows(ui, &combo.response, &mut self.wav, &[true, false]);
             });

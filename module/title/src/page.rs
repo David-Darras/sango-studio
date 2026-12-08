@@ -144,7 +144,7 @@ fn number_menu(ui: &mut egui::Ui, id: impl std::hash::Hash, value: &mut i32, ent
     let shown = entries.iter().find(|(number, _)| number == value).map_or_else(|| format!("Value {value}"), |(_, name)| name.to_string());
     let combo = egui::ComboBox::from_id_salt(id).selected_text(shown).width(width).height(360.0).show_ui(ui, |ui| {
         for (number, name) in entries {
-            ui.selectable_value(value, *number, *name);
+            sango_ui::widget::menu_value(ui, value, *number, *name);
         }
     });
     let values: Vec<i32> = entries.iter().map(|(number, _)| *number).collect();

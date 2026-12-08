@@ -817,7 +817,7 @@ impl Viewer {
             if text.chars().count() > 38 { format!("{}...", text.chars().take(36).collect::<String>()) } else { text }
         }).width(300.0).show_ui(ui, |ui| {
             for (i, (id, label)) in labels.iter().enumerate() {
-                if ui.selectable_label(i == selected, format!("{id}: {label}")).clicked() {
+                if sango_ui::widget::menu_row(ui, i == selected, format!("{id}: {label}")).clicked() {
                     self.script_sel = i;
                 }
             }
@@ -833,7 +833,7 @@ impl Viewer {
                     ui.label(format!("Step {}", i + 1));
                     let combo = egui::ComboBox::from_id_salt(("script_action", i)).selected_text(ACTIONS[step.action as usize]).width(230.0).show_ui(ui, |ui| {
                         for (k, name) in ACTIONS.iter().enumerate() {
-                            if ui.selectable_label(step.action as usize == k, *name).clicked() && step.action as usize != k {
+                            if sango_ui::widget::menu_row(ui, step.action as usize == k, *name).clicked() && step.action as usize != k {
                                 step.action = k as u8;
                                 changed = true;
                             }
@@ -1859,7 +1859,7 @@ impl Viewer {
                 .selected_text(self.ev.at().map_or("-".to_string(), |z| text(z)))
                 .show_ui(ui, |ui| {
                     for (i, z) in self.ev.maps.iter().enumerate() {
-                        ui.selectable_value(&mut self.ev.map, i, text(z));
+                        sango_ui::widget::menu_value(ui, &mut self.ev.map, i, text(z));
                     }
                 });
             let values: Vec<usize> = (0..self.ev.maps.len()).collect();
@@ -2026,7 +2026,7 @@ fn choice(ui: &mut egui::Ui, label: &str, value: &mut u16, options: &[(u16, Stri
         let combo = egui::ComboBox::from_id_salt(label).selected_text(current).width(190.0).show_ui(ui, |ui| {
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                 for (v, name) in options {
-                    if ui.selectable_label(*value == *v, format!("{v}: {name}")).clicked() {
+                    if sango_ui::widget::menu_row(ui, *value == *v, format!("{v}: {name}")).clicked() {
                         *value = *v;
                         changed = true;
                     }
@@ -2051,7 +2051,7 @@ fn choice_by_name(ui: &mut egui::Ui, label: &str, value: &mut u16, options: &[(u
         let combo = egui::ComboBox::from_id_salt(label).selected_text(current).width(250.0).show_ui(ui, |ui| {
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                 for (v, name) in options {
-                    if ui.selectable_label(*value == *v, name).clicked() {
+                    if sango_ui::widget::menu_row(ui, *value == *v, name).clicked() {
                         *value = *v;
                         changed = true;
                     }

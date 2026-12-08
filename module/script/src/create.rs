@@ -260,7 +260,7 @@ fn condition_fields(ui: &mut egui::Ui, condition: &mut Condition) {
     let mut kind = condition.kind();
     let combo = egui::ComboBox::from_id_salt("condition").selected_text(condition.label()).show_ui(ui, |ui| {
         for place in 0..Condition::KINDS {
-            if ui.selectable_label(kind == place, Condition::of_kind(place).label()).clicked() {
+            if sango_ui::widget::menu_row(ui, kind == place, Condition::of_kind(place).label()).clicked() {
                 kind = place;
             }
         }
@@ -281,7 +281,7 @@ fn condition_fields(ui: &mut egui::Ui, condition: &mut Condition) {
             number_field(ui, "variable", variable, 511);
             let combo = egui::ComboBox::from_id_salt("compare").selected_text(compare.label()).show_ui(ui, |ui| {
                 for option in Compare::ALL {
-                    ui.selectable_value(compare, option, option.label());
+                    sango_ui::widget::menu_value(ui, compare, option, option.label());
                 }
             });
             sango_ui::focus::combo_arrows(ui, &combo.response, compare, &Compare::ALL);

@@ -840,13 +840,19 @@ impl Move {
                     ui.horizontal(|ui| {
                         ui.label("The Pokémon plays").on_hover_text("The animation of the Pokémon that uses the move: Idle, Idle B, an attack... The choreography has a step for it at its first frame.");
                         let mut chosen = None;
-                        egui::ComboBox::from_id_salt("move_animation_pose").selected_text(shown).width(200.0).height(360.0).show_ui(ui, |ui| {
+                        let combo = egui::ComboBox::from_id_salt("move_animation_pose").selected_text(shown).width(200.0).height(360.0).show_ui(ui, |ui| {
                             for (number, name) in &poses {
-                                if ui.selectable_label(now == Some(*number), *name).clicked() {
+                                if sango_ui::widget::menu_row(ui, now == Some(*number), *name).clicked() {
                                     chosen = Some(*number);
                                 }
                             }
                         });
+                        let numbers: Vec<i32> = poses.iter().map(|(number, _)| *number).collect();
+                        // A pose that is not in the list stays until the first arrow, which starts from the first row.
+                        let mut arrow = now.unwrap_or_else(|| numbers.first().copied().unwrap_or(0));
+                        if sango_ui::focus::combo_arrows(ui, &combo.response, &mut arrow, &numbers) {
+                            chosen = Some(arrow);
+                        }
                         if let Some(pose) = chosen {
                             choreography.set_attacker_animation(pose);
                             self.animation_status = Some(match sango_choreography::write_move_choreography(sd, id, &mut choreography) {
