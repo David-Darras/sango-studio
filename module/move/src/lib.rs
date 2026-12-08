@@ -24,6 +24,7 @@ mod csv;
 mod custom;
 pub mod data;
 mod picker;
+mod rules;
 mod texts;
 mod tools;
 
@@ -114,6 +115,17 @@ pub struct Move {
     draft: Option<(u16, Vec<sango_rules::Rule>)>,
     /// Undo and redo of the data of the open move.
     history: sango_ui::history::History<MoveData>,
+    /// The last value that the user changed, and what the move was before.
+    rule_edit: Option<RuleEdit>,
+}
+
+/// A value that the user changed. While the same value changes (a bar that is dragged, the arrows in a list), the rules apply
+/// to the move as it was before: going back to the first value gives the whole move back.
+struct RuleEdit {
+    id: usize,
+    key: &'static str,
+    before: MoveData,
+    after: MoveData,
 }
 
 impl Default for Move {
@@ -147,6 +159,7 @@ impl Default for Move {
             game_rules: sango_rules::game_files::Store::new(&sango_rules::game_files::MOVES),
             draft: None,
             history: Default::default(),
+            rule_edit: None,
         }
     }
 }
@@ -891,6 +904,7 @@ impl Move {
     /// their own. All of it shows at once in a window of a usual size.
     fn page_view(&mut self, ui: &mut egui::Ui, session: &Session) {
         let Some(mut data) = self.data.take() else { return };
+        let drawn = data.clone();
         let height = ui.available_height();
         let _shown = egui::ScrollArea::vertical().id_salt("move_page").auto_shrink([false, false]).show(ui, |ui| {
             let all = ui.available_width();
@@ -951,10 +965,28 @@ impl Move {
         }
         // A reset or an import reads the files again: the data of this frame is then forgotten.
         if self.loaded.is_some() {
+            self.keep_coherent(&drawn, &mut data);
             // Ctrl+Z and Ctrl+Y on the data of the open move.
             self.history.track(ui, self.id as u64, &mut data);
             self.data = Some(data);
         }
+    }
+
+    /// When the user changed one value, the other values follow it (see [`rules`]). `drawn` is the move before the change.
+    fn keep_coherent(&mut self, drawn: &MoveData, data: &mut MoveData) {
+        let mut changed = DEFS.iter().filter(|d| d.get(&drawn.bytes) != d.get(&data.bytes));
+        let (Some(def), None) = (changed.next(), changed.next()) else { return };
+        let before = match &self.rule_edit {
+            Some(edit) if edit.id == self.id && edit.key == def.key && edit.after == *drawn => edit.before.clone(),
+            _ => drawn.clone(),
+        };
+        let after = rules::follow(&before, def.key, def.get(&data.bytes));
+        let others: Vec<&str> = DEFS.iter().filter(|d| d.key != def.key && d.get(&drawn.bytes) != d.get(&after.bytes)).map(|d| d.label).collect();
+        if !others.is_empty() {
+            self.status = Some((true, format!("Also changed to match: {}.", others.join(", "))));
+        }
+        *data = after.clone();
+        self.rule_edit = Some(RuleEdit { id: self.id, key: def.key, before, after });
     }
 
     /// The card of the Pokémon that learn the open move, for each way to learn it, in `height` points.
