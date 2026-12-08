@@ -13,16 +13,16 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! The Weather page.
+//! The pages Battle Weather and Overworld Weather.
 //!
-//! The game has two weather systems that do not share their files:
+//! The game has two weather systems that do not share their files, and each one has its page:
 //!
 //! - **Battle**: the weather of a battle (Rain, Hail...). Its effects are files of the archive of the battle backgrounds (`a/1/3/6`, the
 //!   same archive as the Environment page). The game chooses the files of each weather in its code.
-//! - **World**: the weather of a map (Rain, Fog...). Its effects are packs of the archive `a/0/6/0`: one pack for each weather, with the
+//! - **Overworld**: the weather of a map (Rain, Fog...). Its effects are packs of the archive `a/0/6/0`: one pack for each weather, with the
 //!   particles (an effect), a 3D model that covers the screen, and a 3D model for the splashes on the ground.
 //!
-//! The page edits the effects with the editor of the Effect page, and the pictures of the 3D parts of the world weather. A changed file
+//! A page edits the effects with the editor of the Effect page; the page of the overworld also edits the pictures of the 3D parts. A changed file
 //! goes on the SD card (`battle/background/<n>.bin` for the battles, `weather/world/<n>.bin` for the world), and the plugin reads it in
 //! place of the file of the game. The map that has a weather is chosen on the Zone page.
 
@@ -118,57 +118,84 @@ struct Pictures {
     status: Option<(bool, String)>,
 }
 
-/// One line of the list of the page: a file of a weather, in the battles (0) or in the world (1).
+/// One line of the list of a page: a file of a weather.
 struct Entry {
-    system: usize,
     file: usize,
     label: String,
 }
 
-/// The files of the weather that the page edits, in the order of the list.
-fn entries() -> Vec<Entry> {
-    let mut list = Vec::new();
-    for weather in &BATTLE {
-        let effects: Vec<_> = weather.files.iter().filter(|f| f.2 == Kind::Effect).collect();
-        for &&(file, what, _) in &effects {
-            let label = if effects.len() > 1 { format!("Battle: {} - {what}", weather.name) } else { format!("Battle: {}", weather.name) };
-            list.push(Entry { system: 0, file, label });
-        }
-    }
-    for weather in &WORLD {
-        if let Some(file) = weather.file {
-            list.push(Entry { system: 1, file, label: format!("World: {}", weather.name) });
-        }
-    }
-    list
+/// The two systems of the game.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum System {
+    Battle,
+    Overworld,
 }
 
-/// The Weather page.
+impl System {
+    fn title(self) -> &'static str {
+        match self {
+            System::Battle => "Battle Weather",
+            System::Overworld => "Overworld Weather",
+        }
+    }
+
+    /// The files of the weather that the page edits, in the order of the list.
+    fn entries(self) -> Vec<Entry> {
+        let mut list = Vec::new();
+        match self {
+            System::Battle => {
+                for weather in &BATTLE {
+                    let effects: Vec<_> = weather.files.iter().filter(|f| f.2 == Kind::Effect).collect();
+                    for &&(file, what, _) in &effects {
+                        let label = if effects.len() > 1 { format!("{} - {what}", weather.name) } else { weather.name.to_string() };
+                        list.push(Entry { file, label });
+                    }
+                }
+            }
+            System::Overworld => {
+                for weather in &WORLD {
+                    if let Some(file) = weather.file {
+                        list.push(Entry { file, label: weather.name.to_string() });
+                    }
+                }
+            }
+        }
+        list
+    }
+}
+
+/// The page of the weather of one system.
 pub struct WeatherPage {
+    system: System,
     entries: Vec<Entry>,
     /// The line of the list that is chosen, and the one that the open file was chosen for.
     selected: usize,
     applied: Option<usize>,
-    battle: EffectPage,
-    world: EffectPage,
+    effect: EffectPage,
     pictures: Pictures,
     retired: sango_ui::retired::Retired,
 }
 
-impl Default for WeatherPage {
-    fn default() -> Self {
-        let entries = entries();
-        let files = |system: usize| -> Vec<(usize, String)> { entries.iter().filter(|e| e.system == system).map(|e| (e.file, e.label.clone())).collect() };
-        let (battle_files, world_files) = (files(0), files(1));
-        WeatherPage {
-            entries,
-            selected: 0,
-            applied: None,
-            battle: EffectPage::with_source(Source { title: "Weather", archive: BATTLE_ARCHIVE, folder: BATTLE_FOLDER, files: Some(battle_files), packed: false, compressed: false }),
-            world: EffectPage::with_source(Source { title: "Weather", archive: WORLD_ARCHIVE, folder: WORLD_FOLDER, files: Some(world_files), packed: true, compressed: true }),
-            pictures: Pictures::default(),
-            retired: Default::default(),
-        }
+impl WeatherPage {
+    /// The page of the weather of the battles.
+    pub fn battle() -> Self {
+        Self::new(System::Battle)
+    }
+
+    /// The page of the weather of the maps.
+    pub fn overworld() -> Self {
+        Self::new(System::Overworld)
+    }
+
+    fn new(system: System) -> Self {
+        let entries = system.entries();
+        let files = Some(entries.iter().map(|e| (e.file, e.label.clone())).collect());
+        let title = system.title();
+        let source = match system {
+            System::Battle => Source { title, archive: BATTLE_ARCHIVE, folder: BATTLE_FOLDER, files, packed: false, compressed: false },
+            System::Overworld => Source { title, archive: WORLD_ARCHIVE, folder: WORLD_FOLDER, files, packed: true, compressed: true },
+        };
+        WeatherPage { system, entries, selected: 0, applied: None, effect: EffectPage::with_source(source), pictures: Pictures::default(), retired: Default::default() }
     }
 }
 
@@ -183,14 +210,10 @@ fn sum(parts: &[(usize, &[u8])]) -> u64 {
 }
 
 impl WeatherPage {
-    fn active(&mut self) -> &mut EffectPage {
-        if self.entries[self.selected].system == 0 { &mut self.battle } else { &mut self.world }
-    }
-
     /// The pictures of the 3D parts of the open pack: they are read again when the parts or the file change.
     fn refresh_pictures(&mut self, ctx: &egui::Context) {
-        let file = self.world.file();
-        let parts = self.world.other_parts();
+        let file = self.effect.file();
+        let parts = self.effect.other_parts();
         let stamp = (file, sum(&parts));
         if self.pictures.made_for == Some(stamp) {
             return;
@@ -230,9 +253,9 @@ impl WeatherPage {
             if let Some(path) = rfd::FileDialog::new().add_filter("PNG picture", &["png"]).pick_file() {
                 let result = (|| -> Result<(), String> {
                     let image = image::open(&path).map_err(|e| e.to_string())?.to_rgba8();
-                    let bytes = self.world.other_parts().into_iter().find(|(n, _)| *n == part).map(|(_, b)| b.to_vec()).ok_or("This part is not in the pack.")?;
+                    let bytes = self.effect.other_parts().into_iter().find(|(n, _)| *n == part).map(|(_, b)| b.to_vec()).ok_or("This part is not in the pack.")?;
                     let new = sango_core::model::replace_texture(&bytes, &name, &flip_rows(image.as_raw(), image.width() as usize))?;
-                    self.world.set_part(part, &new)
+                    self.effect.set_part(part, &new)
                 })();
                 self.pictures.status = Some(match result {
                     Ok(()) => (true, format!("{name} is replaced.")),
@@ -281,6 +304,11 @@ fn pictures_card(pictures: &Pictures, ui: &mut egui::Ui) -> (Option<usize>, Opti
 
 impl Module for WeatherPage {
     fn title(&self) -> &str {
+        self.system.title()
+    }
+
+    fn side_name(&self) -> &str {
+        // The section of the side bar says which weather it is.
         "Weather"
     }
 
@@ -289,37 +317,36 @@ impl Module for WeatherPage {
     }
 
     fn unsaved(&self) -> bool {
-        self.battle.unsaved() || self.world.unsaved()
+        self.effect.unsaved()
     }
 
     fn save_changes(&mut self, ctx: &egui::Context, session: &mut Session) {
-        self.battle.save_changes(ctx, session);
-        self.world.save_changes(ctx, session);
+        self.effect.save_changes(ctx, session);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, session: &mut Session) {
         self.retired.tick(ui.ctx());
-        ui.heading("Weather");
+        ui.heading(self.system.title());
         if session.dump.is_none() {
             widget::missing_card(ui, session.missing().unwrap_or("Choose the dump of the game on the Home page."));
             return;
         }
-        let (system, file) = (self.entries[self.selected].system, self.entries[self.selected].file);
+        let overworld = self.system == System::Overworld;
         if self.applied != Some(self.selected) {
-            self.active().choose(file);
+            self.effect.choose(self.entries[self.selected].file);
             self.applied = Some(self.selected);
         }
         let names: Vec<String> = self.entries.iter().map(|e| e.label.clone()).collect();
         let selected = self.selected;
-        if system == 1 {
+        if overworld {
             self.refresh_pictures(ui.ctx());
         }
         let (mut export, mut import) = (None, None);
-        let page = if system == 0 { &mut self.battle } else { &mut self.world };
+        let page = &mut self.effect;
         page.set_picker(&names, selected + 1);
         let pictures = &self.pictures;
         page.show_with(ui, session, false, &mut |ui| {
-            if system == 1 && !pictures.rows.is_empty() {
+            if overworld && !pictures.rows.is_empty() {
                 (export, import) = pictures_card(pictures, ui);
             }
         });
@@ -332,7 +359,7 @@ impl Module for WeatherPage {
         }
         // The window of the changes was answered with Stay: the list shows the file that is still open.
         if !asking && self.applied == Some(self.selected) && open != self.entries[self.selected].file {
-            if let Some(at) = self.entries.iter().position(|e| e.system == system && e.file == open) {
+            if let Some(at) = self.entries.iter().position(|e| e.file == open) {
                 self.selected = at;
                 self.applied = Some(at);
             }
@@ -393,51 +420,43 @@ mod test {
         assert_eq!(checked, 8, "the eight packs of the world weather were checked");
     }
 
-    /// With the dump: with the keys alone, the list of the weathers opens the files of the battles and of the world.
+    /// With the dump: with the keys alone, the list of each page opens the files of its weathers.
     #[test]
     fn the_keys_reach_the_list() {
         let Ok(root) = std::env::var("SANGO_DUMP") else { return };
         let folder = std::env::temp_dir().join(format!("sango_weather_keys_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
-        let sd = SdCard::open_with(&folder.to_string_lossy(), Some(folder.join("work"))).unwrap();
-        let mut session = Session { dump: Some(Dump::open(&root).unwrap()), sd: Some(sd), focus_page: true, ..Session::default() };
-        let mut page = WeatherPage::default();
-        let ctx = egui::Context::default();
-        let mut frame = |page: &mut WeatherPage, key: Option<(egui::Key, egui::Modifiers)>| {
-            let events = key.map(|(key, modifiers)| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
-            let modifiers = key.map_or_else(Default::default, |(_, modifiers)| modifiers);
-            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1326.0, 785.0))), events: events.into_iter().collect(), modifiers, ..Default::default() };
-            let _ = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    widget::update_navigation(ui);
-                    page.ui(ui, &mut session);
+        let dump = Dump::open(&root).unwrap();
+        for mut page in [WeatherPage::battle(), WeatherPage::overworld()] {
+            let sd = SdCard::open_with(&folder.to_string_lossy(), Some(folder.join("work"))).unwrap();
+            let mut session = Session { dump: Some(dump.clone()), sd: Some(sd), focus_page: true, ..Session::default() };
+            let ctx = egui::Context::default();
+            let mut frame = |page: &mut WeatherPage, key: Option<(egui::Key, egui::Modifiers)>| {
+                let events = key.map(|(key, modifiers)| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
+                let modifiers = key.map_or_else(Default::default, |(_, modifiers)| modifiers);
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1326.0, 785.0))), events: events.into_iter().collect(), modifiers, ..Default::default() };
+                let _ = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        widget::update_navigation(ui);
+                        page.ui(ui, &mut session);
+                    });
                 });
-            });
-        };
-        let active = || ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("sango_active_widget")));
-        let down = (egui::Key::ArrowDown, egui::Modifiers::NONE);
-        for _ in 0..3 {
+            };
+            let active = || ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("sango_active_widget")));
+            for _ in 0..3 {
+                frame(&mut page, None);
+            }
+            // The focus starts on the list of the weathers; Down chooses the next one and opens its file.
+            assert!(active().is_some(), "the list has the focus");
+            assert_eq!(page.selected, 0);
+            frame(&mut page, Some((egui::Key::ArrowDown, egui::Modifiers::NONE)));
             frame(&mut page, None);
-        }
-        // The focus starts on the list of the weathers; Down chooses the next one and opens its file.
-        assert!(active().is_some(), "the list has the focus");
-        assert_eq!(page.selected, 0);
-        frame(&mut page, Some(down));
-        frame(&mut page, None);
-        assert_eq!(page.selected, 1);
-        assert_eq!(page.battle.file(), page.entries[1].file);
-        // The weathers of the world are in the same list.
-        let first_world = page.entries.iter().position(|e| e.system == 1).unwrap();
-        for _ in first_world - 1..first_world {
-            frame(&mut page, Some(down));
             frame(&mut page, None);
+            assert_eq!(page.selected, 1, "{}", page.title());
+            assert_eq!(page.effect.file(), page.entries[1].file);
+            assert!(!page.unsaved(), "the keys that choose change nothing");
         }
-        page.selected = first_world;
-        frame(&mut page, None);
-        frame(&mut page, None);
-        assert_eq!(page.world.file(), page.entries[first_world].file);
-        assert!(!page.unsaved(), "the keys that choose change nothing");
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

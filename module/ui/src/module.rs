@@ -24,6 +24,12 @@ pub trait Module {
     fn title(&self) -> &str;
 
     /// One or two characters for the button of the side bar.
+    /// The name of the button of the side bar, under the title of its section: shorter than the title when the section already says
+    /// a part of it.
+    fn side_name(&self) -> &str {
+        self.title()
+    }
+
     fn icon(&self) -> &str;
 
     /// True when the page has changes that are not saved: the application writes them at once.

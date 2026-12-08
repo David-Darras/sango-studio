@@ -23,7 +23,7 @@ use sango_ui::{widget, Module, Session};
 const SIDE_BAR_WIDTH: f32 = 184.0;
 
 /// The sections of the side bar: the place of their first page in [`App::pages`], and their title.
-const SECTIONS: [(usize, &str); 5] = [(1, "Tools"), (7, "Pokémon"), (17, "Battle"), (22, "Overworld"), (32, "Look and sound")];
+const SECTIONS: [(usize, &str); 5] = [(1, "Tools"), (7, "Pokémon"), (17, "Battle"), (23, "Overworld"), (33, "Look and sound")];
 
 struct App {
     modules: Vec<Box<dyn Module>>,
@@ -157,6 +157,7 @@ impl App {
             Box::new(sango_choreography::Choreography::with_viewer(Box::new(sango_stage::StageViewer::default()))),
             Box::new(sango_effect::EffectPage::default()),
             Box::new(sango_battle::BattlePage::default()),
+            Box::new(sango_weather::WeatherPage::battle()),
             Box::new(sango_camera::CameraPage::default()),
             // Overworld.
             Box::new(sango_overworld::Overworld::default()),
@@ -168,7 +169,7 @@ impl App {
             Box::new(sango_story::StoryPage::default()),
             Box::new(sango_character::Character::default()),
             Box::new(sango_player::PlayerPage::default()),
-            Box::new(sango_weather::WeatherPage::default()),
+            Box::new(sango_weather::WeatherPage::overworld()),
             // Look and sound.
             Box::new(sango_layout::LayoutPage::default()),
             Box::new(sango_music::MusicPage::default()),
@@ -234,7 +235,7 @@ impl App {
                         ui.add_space(2.0);
                     }
                     let selected = i == self.current;
-                    let response = widget::side_button(ui, module.icon(), module.title(), selected);
+                    let response = widget::side_button(ui, module.icon(), module.side_name(), selected);
                     if response.clicked() {
                         clicked = Some(i);
                     }
@@ -1595,8 +1596,9 @@ mod side_bar_test {
         let first: Vec<&str> = SECTIONS.iter().map(|(place, _)| pages[*place].title()).collect();
         assert_eq!(first, ["Save", "Species", "Trainer", "World", "Layout"]);
         assert_eq!(pages[0].title(), "Home");
-        assert_eq!(pages.len(), 37);
+        assert_eq!(pages.len(), 38);
         let section = |title: &str| section_of(pages.iter().position(|page| page.title() == title).expect(title));
         assert_eq!((section("Formula"), section("World"), section("Map Properties")), ("Pokémon", "Overworld", "Overworld"));
+        assert_eq!((section("Battle Weather"), section("Overworld Weather")), ("Battle", "Overworld"));
     }
 }
