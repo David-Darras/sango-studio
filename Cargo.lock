@@ -3212,6 +3212,7 @@ dependencies = [
  "image",
  "rfd",
  "sango-core",
+ "sango-feature",
  "sango-layout",
  "sango-music",
  "sango-species",

@@ -21,5 +21,7 @@
 
 mod list;
 mod page;
+mod title;
 
 pub use page::FeaturePage;
+pub use title::TitleOptions;

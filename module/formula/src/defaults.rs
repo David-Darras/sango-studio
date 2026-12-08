@@ -33,14 +33,3 @@ pub const STATS: [(&str, &str); 6] = [
 
 /// The names that the text file uses for the statistics.
 pub const KEYS: [&str; 6] = ["hp", "attack", "defense", "special_attack", "special_defense", "speed"];
-
-/// A shiny Pokémon is one where the test of the game gives a number under this limit, out of 65536.
-pub const SHINY_GAME: u32 = 16;
-
-/// The number of values of the test of the shiny chance.
-pub const SHINY_OUT_OF: u32 = 65536;
-
-/// The chance of the game, in percent.
-pub fn shiny_game_percent() -> f64 {
-    f64::from(SHINY_GAME) / f64::from(SHINY_OUT_OF) * 100.0
-}

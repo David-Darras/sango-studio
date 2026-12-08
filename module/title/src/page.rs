@@ -26,9 +26,11 @@ use sango_ui::theme::color;
 use sango_ui::{egui, focus, widget, Module, Session};
 use std::path::PathBuf;
 
-const TABS: [&str; 4] = ["Pictures", "Pokémon", "Top screen", "Bottom screen"];
+const TABS: [&str; 5] = ["Pictures", "Pokémon", "Top screen", "Bottom screen", "Options"];
 const PICTURES: usize = 0;
 const POKEMON: usize = 1;
+/// The settings of the plugin for the title screen.
+const OPTIONS: usize = 4;
 /// The frame where each sequence goes when the player presses a button on the title screen: the game has these numbers.
 const BUTTON_FRAMES: [i32; 2] = [3030, 3450];
 const LABEL_WIDTH: f32 = 330.0;
@@ -87,15 +89,17 @@ pub struct TitlePage {
     drag: Option<Drag>,
     status: Option<(bool, String)>,
     reset_open: bool,
-    /// What the button Reset puts back: the chosen picture, all the pictures, the top screen, the bottom screen.
-    reset_parts: [bool; 4],
+    /// What the button Reset puts back: the chosen picture, all the pictures, the top screen, the bottom screen, the options.
+    reset_parts: [bool; 5],
     history: History<Option<[Sequence; 2]>>,
     steps: Steps<Replaced>,
+    /// The tab Options.
+    options: sango_feature::TitleOptions,
 }
 
 impl Default for TitlePage {
     fn default() -> Self {
-        TitlePage { opened_for: None, store: None, error: None, tab: PICTURES, version: 0, pending: None, doc: None, saved: None, language: sango_ui::language::preferred(), picture: 0, shown: None, revision: 0, changed: (u64::MAX, Vec::new()), last_frame: 0, selected: [None; 2], preview_on: true, preview: Default::default(), zoom: 0.3, new_kind: 28, drag: None, status: None, reset_open: false, reset_parts: [false; 4], history: History::default(), steps: Steps::default() }
+        TitlePage { opened_for: None, store: None, error: None, tab: PICTURES, version: 0, pending: None, doc: None, saved: None, language: sango_ui::language::preferred(), picture: 0, shown: None, revision: 0, changed: (u64::MAX, Vec::new()), last_frame: 0, selected: [None; 2], preview_on: true, preview: Default::default(), zoom: 0.3, new_kind: 28, drag: None, status: None, reset_open: false, reset_parts: [false; 5], history: History::default(), steps: Steps::default(), options: Default::default() }
     }
 }
 
@@ -214,6 +218,7 @@ impl TitlePage {
         self.picture = 0;
         self.revision += 1;
         self.steps.clear();
+        self.options.read(sd);
         match Store::open(dump) {
             Ok(store) => {
                 self.store = Some(store);
@@ -239,8 +244,26 @@ impl TitlePage {
         }
     }
 
+    /// True when a sequence of the open title screen is not saved.
     fn dirty(&self) -> bool {
         self.doc != self.saved
+    }
+
+    /// Saves the sequences and the options.
+    fn save_all(&mut self, sd: &SdCard) {
+        let options = self.options.dirty();
+        if self.dirty() {
+            self.save(sd);
+            if self.dirty() {
+                return;
+            }
+        }
+        if options {
+            self.status = Some(match self.options.save(sd) {
+                Ok(()) => (true, "Saved. Restart the game to see the change.".to_string()),
+                Err(message) => (false, message),
+            });
+        }
     }
 
     fn save(&mut self, sd: &SdCard) {
@@ -277,7 +300,10 @@ impl TitlePage {
 
     fn export(&mut self, sd: Option<&SdCard>) {
         let Some(store) = &self.store else { return };
-        let result = if self.tab == PICTURES {
+        let result = if self.tab == OPTIONS {
+            let Some(path) = rfd::FileDialog::new().set_title("Export the options of the title screen").set_file_name(sango_feature::TitleOptions::file_name()).add_filter("Settings", &["ini"]).save_file() else { return };
+            std::fs::write(&path, self.options.text()).map(|()| path).map_err(|e| e.to_string())
+        } else if self.tab == PICTURES {
             let Some(picture) = store.pictures.get(self.picture) else { return };
             let Some(path) = rfd::FileDialog::new().set_title("Export the picture").set_file_name(format!("{}.png", picture.label.replace([':', '/'], ""))).add_filter("PNG", &["png"]).save_file() else { return };
             store.picture(sd, picture).and_then(|(width, height, rgba)| {
@@ -298,7 +324,16 @@ impl TitlePage {
     }
 
     fn import(&mut self, sd: &SdCard) {
-        if self.tab == PICTURES {
+        if self.tab == OPTIONS {
+            let Some(path) = rfd::FileDialog::new().set_title("Import options of the title screen").add_filter("Settings", &["ini"]).pick_file() else { return };
+            self.status = Some(match std::fs::read_to_string(&path) {
+                Ok(text) => match self.options.take(&text) {
+                    0 => (true, "Imported. Save to put it on the SD card.".to_string()),
+                    wrong => (true, format!("Imported. Save to put it on the SD card. {wrong} line(s) that are not understood are left out.")),
+                },
+                Err(error) => (false, format!("{}: {error}", path.display())),
+            });
+        } else if self.tab == PICTURES {
             let Some(picture) = self.store.as_ref().and_then(|s| s.pictures.get(self.picture)).cloned() else { return };
             let Some(path) = rfd::FileDialog::new().set_title("Import a picture").add_filter("PNG", &["png"]).pick_file() else { return };
             let result = image::open(&path).map_err(|e| format!("{}: {e}", path.display())).and_then(|image| {
@@ -356,7 +391,14 @@ impl TitlePage {
 
     /// Puts the checked parts back to the game.
     fn reset(&mut self, sd: &SdCard) {
-        let [chosen, pictures, top, bottom] = self.reset_parts;
+        let [chosen, pictures, top, bottom, options] = self.reset_parts;
+        if options {
+            self.options.reset();
+            if let Err(message) = self.options.save(sd) {
+                self.status = Some((false, message));
+                return;
+            }
+        }
         if chosen && !pictures {
             let Some(picture) = self.store.as_ref().and_then(|s| s.pictures.get(self.picture)).cloned() else { return };
             if let Err(message) = self.change_pictures(sd, vec![picture.path()], |store| store.reset_picture(sd, &picture)) {
@@ -386,11 +428,12 @@ impl TitlePage {
         if top || bottom {
             self.save(sd);
         }
-        self.status = Some((true, "The title screen of the game is back for these parts. Restart the game to see it.".to_string()));
+        self.status = Some((true, "The game is back for these parts of the title screen. Restart the game to see it.".to_string()));
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui, sd: Option<&SdCard>) {
         let dirty = self.dirty();
+        let unsaved = self.unsaved();
         let mut clicks = widget::ActionClicks::default();
         if self.changed.0 != self.revision {
             if let Some(store) = &self.store {
@@ -400,12 +443,13 @@ impl TitlePage {
         let changed = self.store.as_ref().is_some_and(|store| match self.tab {
             PICTURES => self.changed.1.get(self.picture) == Some(&true),
             POKEMON => store.sequence_changed(sd, self.version, 1),
+            OPTIONS => self.options.on_card(),
             tab => store.sequence_changed(sd, self.version, tab - 2),
         });
         let mut version = self.version;
         widget::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(widget::hint("Title screen of")).on_hover_text("The game plays Alpha Sapphire. To play Omega Ruby: Features page, Start, videos Title Omega Ruby and Primo Groudon, and the cry of Groudon.");
+                ui.label(widget::hint("Title screen of")).on_hover_text("The game plays Alpha Sapphire. To play Omega Ruby: tab Options, videos Title Omega Ruby and Primo Groudon, and the cry of Groudon.");
                 let mut chosen = version as i32;
                 number_menu(ui, "title_version", &mut chosen, &[(0, VERSIONS[0]), (1, VERSIONS[1])], 180.0);
                 version = chosen as usize;
@@ -413,6 +457,7 @@ impl TitlePage {
                 let card = sd.is_some() && self.store.is_some();
                 let (export, import) = match self.tab {
                     PICTURES => ("Writes the chosen picture in a PNG file.", "Replaces the chosen picture by a PNG file of the same size."),
+                    OPTIONS => ("Writes the options of the title screen in a file.", "Reads a file of options."),
                     _ => ("Writes the cutscene of this screen in a file.", "Replaces the cutscene of this screen by a file."),
                 };
                 clicks = widget::action_bar(
@@ -421,7 +466,7 @@ impl TitlePage {
                         export: files.then_some(self.store.is_some()),
                         import: files.then_some(card),
                         reset: Some(card),
-                        save: Some(card && dirty),
+                        save: Some(card && unsaved),
                         notes: widget::ActionNotes { export, import, reset: "Puts the title screen back to the game: choose the parts in the window.", ..Default::default() },
                         ..Default::default()
                     },
@@ -439,10 +484,12 @@ impl TitlePage {
                             self.status = result.err().map(|message| (false, message));
                         }
                     }
+                } else if self.tab == OPTIONS {
+                    self.options.history_buttons(ui);
                 } else {
                     self.history.buttons(ui, self.doc.is_some());
                 }
-                if dirty {
+                if unsaved {
                     widget::badge(ui, "Not saved", color::AMBER);
                 } else if changed {
                     widget::badge(ui, "From the SD card", color::TEAL);
@@ -491,14 +538,14 @@ impl TitlePage {
         }
         if clicks.reset {
             // What the open tab shows is checked first.
-            self.reset_parts = [self.tab == PICTURES, false, self.tab == 2, self.tab == POKEMON || self.tab == 3];
+            self.reset_parts = [self.tab == PICTURES, false, self.tab == 2, self.tab == POKEMON || self.tab == 3, self.tab == OPTIONS];
             self.reset_open = true;
         }
         if let (true, Some(sd)) = (clicks.save, sd) {
-            self.save(sd);
+            self.save_all(sd);
         }
-        let [chosen, pictures, top, bottom] = &mut self.reset_parts;
-        if widget::reset_window(ui.ctx(), &mut self.reset_open, "The title screen", &mut [("Chosen picture", chosen), ("All the pictures", pictures), ("Top screen", top), ("Bottom screen and its Pokémon", bottom)]) {
+        let [chosen, pictures, top, bottom, options] = &mut self.reset_parts;
+        if widget::reset_window(ui.ctx(), &mut self.reset_open, "The title screen", &mut [("Chosen picture", chosen), ("All the pictures", pictures), ("Top screen", top), ("Bottom screen and its Pokémon", bottom), ("Options", options)]) {
             if let Some(sd) = sd {
                 self.reset(sd);
             }
@@ -899,6 +946,9 @@ impl TitlePage {
     fn tab_content(&mut self, ui: &mut egui::Ui, sd: Option<&SdCard>) {
         match self.tab {
             PICTURES => self.pictures_tab(ui, sd),
+            OPTIONS => {
+                egui::ScrollArea::vertical().id_salt("title_options_scroll").auto_shrink([false, false]).show(ui, |ui| self.options.ui(ui));
+            }
             POKEMON => {
                 egui::ScrollArea::vertical().id_salt("title_pokemon_scroll").auto_shrink([false, false]).show(ui, |ui| self.pokemon_tab(ui));
             }
@@ -927,12 +977,12 @@ impl Module for TitlePage {
     }
 
     fn unsaved(&self) -> bool {
-        self.dirty()
+        self.dirty() || self.options.dirty()
     }
 
     fn save_changes(&mut self, _ctx: &egui::Context, session: &mut Session) {
         if let Some(sd) = session.sd.as_ref() {
-            self.save(sd);
+            self.save_all(sd);
         }
     }
 
@@ -940,6 +990,7 @@ impl Module for TitlePage {
         self.doc = self.saved.clone();
         self.selected = [None; 2];
         self.history.clear();
+        self.options.discard();
         true
     }
 
@@ -978,7 +1029,7 @@ impl Module for TitlePage {
             widget::checkbox(ui, &mut self.preview_on, "Preview").on_hover_text("Plays the two screens of the title screen beside the tabs, with the changes that are not saved yet.");
         });
         ui.add_space(6.0);
-        if self.preview_on && ui.available_width() > 900.0 {
+        if self.preview_on && self.tab != OPTIONS && ui.available_width() > 900.0 {
             ui.horizontal_top(|ui| {
                 let width = ui.available_width() - 410.0;
                 ui.vertical(|ui| {
@@ -996,7 +1047,7 @@ impl Module for TitlePage {
             self.tab_content(ui, sd.as_ref());
         }
         // A drag is one step of the undo, and the steps take their order again at its end.
-        if self.tab != PICTURES && !ui.input(|i| i.pointer.any_down()) {
+        if self.tab != PICTURES && self.tab != OPTIONS && !ui.input(|i| i.pointer.any_down()) {
             if let Some(doc) = &mut self.doc {
                 for (screen, sequence) in doc.iter_mut().enumerate() {
                     let followed = sequence.settle(self.selected[screen]);
@@ -1035,7 +1086,7 @@ mod test {
         };
         for tab in 0..TABS.len() {
             page.tab = tab;
-            if tab >= 2 {
+            if tab == 2 || tab == 3 {
                 for place in [0, 5] {
                     page.selected[tab - 2] = Some(place);
                     frame(&mut page, Default::default());
@@ -1147,6 +1198,18 @@ mod test {
         frame(&mut page, None);
         assert_eq!(page.selected[1], Some(3));
         assert!(!page.unsaved(), "the keys that choose change nothing");
+        // The tab Options: from the tabs, the first list is reached and an arrow changes it.
+        page.tab = OPTIONS;
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("sango_active_widget"), widget::tab_id("title", OPTIONS)));
+        frame(&mut page, None);
+        frame(&mut page, None);
+        frame(&mut page, Some(down));
+        frame(&mut page, None);
+        assert_ne!(active(), Some(widget::tab_id("title", OPTIONS)), "Down leaves the tabs");
+        frame(&mut page, Some(down));
+        frame(&mut page, None);
+        assert!(page.unsaved(), "an arrow changes the first list");
+        assert!(page.discard_changes() && !page.unsaved());
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

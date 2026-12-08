@@ -15,10 +15,8 @@
 
 //! The Formula page: the user changes the formulas of the game.
 //!
-//! Two parts:
-//! - **Statistics**: the formula of each of the six statistics (HP, Attack, Defense, Sp. Atk, Sp. Def, Speed), before the nature. Each
-//!   formula is a text; the page checks it and tells what is wrong.
-//! - **Shiny**: the chance of a shiny Pokémon, in percent.
+//! The page has the formula of each of the six statistics (HP, Attack, Defense, Sp. Atk, Sp. Def, Speed), before the nature. Each
+//! formula is a text; the page checks it and tells what is wrong. The chance of a shiny Pokémon is a setting of the page Features.
 //!
 //! The files go on the SD card, in the folder `formula` (see `storage.rs`). The plugin reads them in the game. The natures have their own
 //! page (`sango-nature`).
@@ -27,14 +25,12 @@ mod defaults;
 mod expr;
 mod storage;
 
-use defaults::{shiny_game_percent, SHINY_OUT_OF, STATS};
+use defaults::STATS;
 use sango_core::SdCard;
 use sango_ui::theme::color;
 use sango_ui::{egui, widget, Module, Session};
 use std::path::PathBuf;
 use storage::Formulas;
-
-const TABS: [&str; 2] = ["Statistics", "Shiny"];
 
 /// The Formula page.
 pub struct Formula {
@@ -47,7 +43,6 @@ pub struct Formula {
     history: sango_ui::history::History<Formulas>,
     from_card: bool,
     status: Option<(bool, String)>,
-    tab: usize,
 }
 
 impl Default for Formula {
@@ -60,7 +55,6 @@ impl Default for Formula {
             history: Default::default(),
             from_card: false,
             status: None,
-            tab: 0,
         }
     }
 }
@@ -165,7 +159,7 @@ impl Formula {
         });
     }
 
-    fn statistics_tab(&mut self, ui: &mut egui::Ui) {
+    fn statistics(&mut self, ui: &mut egui::Ui) {
         widget::card(ui, |ui| {
             ui.label(widget::hint("Variables")).on_hover_text(
                 "Write the formula that gives the statistic before the nature (the Nature page then multiplies it). The variables are base, iv, ev, level \
@@ -200,45 +194,6 @@ impl Formula {
             });
             ui.add_space(4.0);
         }
-    }
-
-    fn shiny_tab(&mut self, ui: &mut egui::Ui) {
-        widget::card(ui, |ui| {
-            ui.label(widget::title("Chance of a shiny Pokémon"));
-            ui.label(widget::hint(
-                "The game gives each Pokémon a number and compares it with the numbers of the trainer. It makes a shiny Pokémon 16 times out of 65536, which is \
-                 1 out of 4096. Here you give the chance in percent: 100 % makes every Pokémon shiny, 0 % makes none. The setting of the menu of the plugin \
-                 (Shiny rate), when it is not off, has priority over this chance.",
-            ));
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                let game = shiny_game_percent();
-                let (_, back) = widget::field_name(ui, "Chance", self.formulas.shiny_percent != game);
-                if back {
-                    self.formulas.shiny_percent = game;
-                }
-                ui.add(egui::DragValue::new(&mut self.formulas.shiny_percent).speed(0.01).range(0.0..=100.0).max_decimals(6).suffix(" %"));
-                let threshold = self.formulas.threshold();
-                if threshold == 0 {
-                    ui.label("No Pokémon is shiny.");
-                } else if threshold >= SHINY_OUT_OF {
-                    ui.label("Every Pokémon is shiny.");
-                } else {
-                    let odds = f64::from(SHINY_OUT_OF) / f64::from(threshold);
-                    ui.label(format!("1 out of {:.1} ({} out of {})", odds, threshold, SHINY_OUT_OF));
-                }
-            });
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.label(widget::hint("Quick choice"));
-                for percent in [0.1, 1.0, 5.0, 10.0, 25.0, 50.0, 100.0] {
-                    if widget::button(ui, format!("{percent} %")) {
-                        self.formulas.shiny_percent = percent;
-                    }
-                }
-            });
-            ui.add_space(6.0);
-        });
     }
 }
 
@@ -284,14 +239,8 @@ impl Module for Formula {
             self.status = Some((true, "The formulas of the game are back. Save to keep them.".to_string()));
         }
         ui.add_space(6.0);
-        widget::tabs(ui, "formula", &TABS, &mut self.tab);
-        ui.add_space(6.0);
         egui::ScrollArea::vertical().id_salt("formula_scroll").auto_shrink([false, false]).show(ui, |ui| {
-            if self.tab == 0 {
-                self.statistics_tab(ui);
-            } else {
-                self.shiny_tab(ui);
-            }
+            self.statistics(ui);
         });
         // Ctrl+Z and Ctrl+Y on the formulas.
         self.history.track(ui, 0, &mut self.formulas);

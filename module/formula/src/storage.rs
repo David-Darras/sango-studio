@@ -15,11 +15,10 @@
 
 //! The formulas of the user: the text file that the page reads and the program file that the plugin reads.
 //!
-//! The text file `formula/formulas.txt` is the source: one line `name = formula` for each statistic that the user changed, and
-//! `shiny = percent` when the chance is not the one of the game. The program file `formula/formulas.bin` is made from it (the layout is in
+//! The text file `formula/formulas.txt` is the source: one line `name = formula` for each statistic that the user changed. The program file `formula/formulas.bin` is made from it (the layout is in
 //! `lib/include/pokemon/patch/studio_formulas.h` of the plugin). When nothing is changed, both files are removed.
 
-use crate::defaults::{shiny_game_percent, KEYS, SHINY_GAME, SHINY_OUT_OF, STATS};
+use crate::defaults::{KEYS, STATS};
 use crate::expr;
 use sango_core::SdCard;
 
@@ -31,14 +30,12 @@ pub const BIN_FILE: &str = "formula/formulas.bin";
 pub struct Formulas {
     /// The text of the formula of each statistic (the one of the game when the user did not change it).
     pub texts: [String; 6],
-    /// The chance of a shiny Pokémon, in percent.
-    pub shiny_percent: f64,
 }
 
 impl Formulas {
     /// The formulas of the game.
     pub fn game() -> Formulas {
-        Formulas { texts: STATS.map(|(_, text)| text.to_string()), shiny_percent: shiny_game_percent() }
+        Formulas { texts: STATS.map(|(_, text)| text.to_string()) }
     }
 
     /// True when the text is the formula of the game for this statistic (the spaces do not count).
@@ -49,12 +46,7 @@ impl Formulas {
 
     /// True when nothing is different from the game.
     pub fn is_game(&self) -> bool {
-        (0..6).all(|s| Formulas::is_game_text(s, &self.texts[s])) && self.threshold() == SHINY_GAME
-    }
-
-    /// The shiny chance in 65536ths: the limit of the test of the game.
-    pub fn threshold(&self) -> u32 {
-        (self.shiny_percent / 100.0 * f64::from(SHINY_OUT_OF)).round().clamp(0.0, f64::from(SHINY_OUT_OF)) as u32
+        (0..6).all(|s| Formulas::is_game_text(s, &self.texts[s]))
     }
 
     /// Reads the text or CSV file. A line that is not understood is an error (the page shows it).
@@ -75,8 +67,8 @@ impl Formulas {
                         continue;
                     }
                     let value = fields[1].trim();
+                    // An older file has the chance of a shiny Pokémon: the page Features has it now.
                     if key == "shiny" {
-                        formulas.shiny_percent = value.parse().map_err(|_| format!("Line {line_no}: the shiny chance is not a number."))?;
                         found_any = true;
                     } else if let Some(stat) = KEYS.iter().position(|k| *k == key) {
                         formulas.texts[stat] = value.to_string();
@@ -98,7 +90,7 @@ impl Formulas {
             let (key, value) = line.split_once('=').ok_or_else(|| format!("Line {}: a line is `name = formula`.", at + 1))?;
             let key = key.trim().to_lowercase();
             if key == "shiny" {
-                formulas.shiny_percent = value.trim().parse().map_err(|_| format!("Line {}: the shiny chance is not a number.", at + 1))?;
+                continue;
             } else if let Some(stat) = KEYS.iter().position(|k| *k == key) {
                 formulas.texts[stat] = value.trim().to_string();
             } else {
@@ -108,13 +100,12 @@ impl Formulas {
         Ok(formulas)
     }
 
-    /// The CSV file with all statistics and the shiny chance.
+    /// The CSV file with all statistics.
     pub fn to_csv(&self) -> String {
         let mut text = String::from("stat,formula\n");
         for stat in 0..6 {
             text += &format!("{},{}\n", KEYS[stat], sango_core::csv_text::quote(self.texts[stat].trim()));
         }
-        text += &format!("shiny,{}\n", self.shiny_percent);
         text
     }
 
@@ -125,9 +116,6 @@ impl Formulas {
             if !Formulas::is_game_text(stat, &self.texts[stat]) {
                 text += &format!("{} = {}\n", KEYS[stat], self.texts[stat].trim());
             }
-        }
-        if self.threshold() != SHINY_GAME {
-            text += &format!("shiny = {}\n", self.shiny_percent);
         }
         text
     }
@@ -147,8 +135,8 @@ impl Formulas {
         bytes.push(1);
         bytes.push(programs.len() as u8);
         bytes.extend_from_slice(&[0, 0]);
-        let threshold = if self.threshold() == SHINY_GAME { u32::MAX } else { self.threshold() };
-        bytes.extend_from_slice(&threshold.to_le_bytes());
+        // The place of the chance of a shiny Pokémon: all the bits set keep the one of the game.
+        bytes.extend_from_slice(&u32::MAX.to_le_bytes());
         for (stat, program) in programs {
             bytes.push(stat);
             bytes.push(program.len() as u8);
@@ -188,7 +176,6 @@ mod test {
     fn the_game_formulas_write_nothing() {
         let formulas = Formulas::game();
         assert!(formulas.is_game());
-        assert_eq!(formulas.threshold(), 16);
         assert_eq!(formulas.to_text().lines().count(), 1);
         // The spaces and the capitals do not make a change.
         let mut other = Formulas::game();
@@ -200,11 +187,9 @@ mod test {
     fn the_formulas_go_through_their_file() {
         let mut formulas = Formulas::game();
         formulas.texts[1] = "(3 * base + iv + ev / 4) * level / 100 + 5".to_string();
-        formulas.shiny_percent = 3.5;
         let again = Formulas::parse(&formulas.to_text()).unwrap();
         assert_eq!(again, formulas);
         assert!(!again.is_game());
-        assert_eq!(again.threshold(), 2294);
 
         let csv = formulas.to_csv();
         assert!(csv.contains("attack,(3 * base + iv + ev / 4) * level / 100 + 5"));
@@ -224,10 +209,6 @@ mod test {
         assert_eq!(&bin[8..12], &[0xFF, 0xFF, 0xFF, 0xFF]);
         // The statistic 5, then a program of 5 bytes: base, level, add.
         assert_eq!(&bin[12..], &[5, 5, 0x02, 0, 0x02, 3, 0x10]);
-        formulas.shiny_percent = 100.0;
-        assert_eq!(&formulas.to_bin().unwrap()[8..12], &65536u32.to_le_bytes());
-        formulas.shiny_percent = 0.0;
-        assert_eq!(&formulas.to_bin().unwrap()[8..12], &0u32.to_le_bytes());
     }
 
     #[test]
@@ -237,6 +218,7 @@ mod test {
         assert!(formulas.to_bin().unwrap_err().starts_with("HP:"));
         assert!(Formulas::parse("speed").is_err());
         assert!(Formulas::parse("luck = 3").is_err());
-        assert!(Formulas::parse("shiny = a lot").is_err());
+        // The line of an older file is left out.
+        assert!(Formulas::parse("shiny = 3.5").unwrap().is_game());
     }
 }

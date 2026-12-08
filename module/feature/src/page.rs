@@ -15,7 +15,7 @@
 
 //! The page: a tab for each kind of settings, and a widget for each setting.
 
-use crate::list::{self, Choices, Kind, Setting, Value, PATH, SETTINGS, TABS};
+use crate::list::{self, Choices, Kind, Setting, Value, OVERWORLD, OVERWORLD_PARTS, PATH, SETTINGS, TABS, TITLE_KEYS};
 use sango_core::{Dump, SdCard};
 use sango_ui::history::History;
 use sango_ui::theme::color;
@@ -29,6 +29,8 @@ pub struct FeaturePage {
     choices: Choices,
     saved: Choices,
     tab: usize,
+    /// The part of the tab Overworld that shows.
+    part: usize,
     status: Option<(bool, String)>,
     reset_open: bool,
     /// What the button Reset puts back: the open tab, every setting.
@@ -40,7 +42,7 @@ pub struct FeaturePage {
 
 impl Default for FeaturePage {
     fn default() -> Self {
-        FeaturePage { card: None, choices: Choices::new(), saved: Choices::new(), tab: 0, status: None, reset_open: false, reset_parts: [true, false], history: History::default(), dump: None }
+        FeaturePage { card: None, choices: Choices::new(), saved: Choices::new(), tab: 0, part: 0, status: None, reset_open: false, reset_parts: [true, false], history: History::default(), dump: None }
     }
 }
 
@@ -48,15 +50,30 @@ fn read(sd: &SdCard) -> Choices {
     sd.read(PATH).map_or_else(Choices::new, |bytes| list::parse(&String::from_utf8_lossy(&bytes)).0)
 }
 
-/// Writes the file, or removes it when no setting changes.
-fn write(sd: &SdCard, choices: &Choices) -> Result<(), String> {
+/// True for a setting of the page Features: the others are on the page Title Screen, which writes the same file.
+fn on_features(key: &str) -> bool {
+    !key.starts_with(TITLE_KEYS)
+}
+
+/// The settings of the file that a page shows.
+pub(crate) fn read_some(sd: &SdCard, shown: fn(&str) -> bool) -> Choices {
+    let mut choices = read(sd);
+    choices.retain(|key, _| shown(key));
+    choices
+}
+
+/// Writes the settings of one page and keeps the ones of the other page. Removes the file when no setting changes.
+pub(crate) fn write_some(sd: &SdCard, shown: fn(&str) -> bool, mine: &Choices) -> Result<(), String> {
+    let mut choices = read(sd);
+    choices.retain(|key, _| !shown(key));
+    choices.extend(mine.iter().filter(|(key, _)| shown(key)).map(|(key, value)| (key.clone(), *value)));
     if choices.is_empty() {
         if sd.read(PATH).is_none() {
             return Ok(());
         }
         sd.remove(PATH).map(|_| ())?;
     } else {
-        sd.write(PATH, list::format(choices).as_bytes()).map(|_| ())?;
+        sd.write(PATH, list::format(&choices).as_bytes()).map(|_| ())?;
     }
     sd.mark_changed(PATH)
 }
@@ -154,7 +171,7 @@ fn value_widget(ui: &mut egui::Ui, setting: &Setting, value: &mut Value) {
 
 impl FeaturePage {
     fn load(&mut self, sd: Option<&SdCard>) {
-        self.saved = sd.map_or_else(Choices::new, read);
+        self.saved = sd.map_or_else(Choices::new, |sd| read_some(sd, on_features));
         self.choices = self.saved.clone();
         self.history.clear();
         self.status = None;
@@ -171,7 +188,7 @@ impl FeaturePage {
     }
 
     fn save(&mut self, sd: &SdCard) {
-        match write(sd, &self.choices) {
+        match write_some(sd, on_features, &self.choices) {
             Ok(()) => {
                 let menu = self.sync_dynamax_menu(sd);
                 self.saved = self.choices.clone();
@@ -196,7 +213,8 @@ impl FeaturePage {
         let Some(path) = rfd::FileDialog::new().set_title("Import settings of the plugin").add_filter("Settings", &["ini"]).pick_file() else { return };
         match std::fs::read_to_string(&path) {
             Ok(text) => {
-                let (choices, wrong) = list::parse(&text);
+                let (mut choices, wrong) = list::parse(&text);
+                choices.retain(|key, _| on_features(key));
                 self.choices = choices;
                 let note = if wrong == 0 { String::new() } else { format!(" {wrong} line(s) that are not understood are left out.") };
                 self.status = Some((true, format!("Imported. Save to put it on the SD card.{note}")));
@@ -272,39 +290,45 @@ impl FeaturePage {
 
     /// The cards of the open tab: one for each group of settings.
     fn settings(&mut self, ui: &mut egui::Ui) {
-        let of_tab: Vec<&Setting> = SETTINGS.iter().filter(|setting| setting.tab == self.tab).collect();
-        for group in of_tab.chunk_by(|a, b| a.group == b.group) {
-            widget::card(ui, |ui| {
-                ui.set_width(720.0_f32.min(ui.available_width()));
-                ui.label(widget::title(group[0].group));
-                ui.add_space(4.0);
-                egui::Grid::new(("features", self.tab, group[0].group)).num_columns(2).spacing(egui::vec2(18.0, 8.0)).min_col_width(300.0).show(ui, |ui| {
-                    for setting in group {
-                        let normal = setting.kind.default_value();
-                        let changed = self.choices.contains_key(setting.key);
-                        let back = ui
-                            .horizontal(|ui| {
-                                let (name, back) = widget::field_name(ui, setting.name, changed);
-                                if !setting.note.is_empty() {
-                                    name.on_hover_text(setting.note);
-                                }
-                                back
-                            })
-                            .inner;
-                        let mut value = self.choices.get(setting.key).copied().unwrap_or(normal);
-                        value_widget(ui, setting, &mut value);
-                        // Only a value that is not the one of the game goes in the file.
-                        if back || value == normal {
-                            self.choices.remove(setting.key);
-                        } else {
-                            self.choices.insert(setting.key.to_string(), value);
-                        }
-                        ui.end_row();
+        let in_part = |group: &str| self.tab != OVERWORLD || OVERWORLD_PARTS[self.part].1.contains(&group);
+        let shown: Vec<&Setting> = SETTINGS.iter().filter(|setting| setting.tab == self.tab && in_part(setting.group)).collect();
+        setting_cards(ui, &shown, &mut self.choices);
+    }
+}
+
+/// The cards of a list of settings: one for each group.
+pub(crate) fn setting_cards(ui: &mut egui::Ui, settings: &[&Setting], choices: &mut Choices) {
+    for group in settings.chunk_by(|a, b| a.group == b.group) {
+        widget::card(ui, |ui| {
+            ui.set_width(720.0_f32.min(ui.available_width()));
+            ui.label(widget::title(group[0].group));
+            ui.add_space(4.0);
+            egui::Grid::new(("features", group[0].tab, group[0].group)).num_columns(2).spacing(egui::vec2(18.0, 8.0)).min_col_width(300.0).show(ui, |ui| {
+                for setting in group {
+                    let normal = setting.kind.default_value();
+                    let changed = choices.contains_key(setting.key);
+                    let back = ui
+                        .horizontal(|ui| {
+                            let (name, back) = widget::field_name(ui, setting.name, changed);
+                            if !setting.note.is_empty() {
+                                name.on_hover_text(setting.note);
+                            }
+                            back
+                        })
+                        .inner;
+                    let mut value = choices.get(setting.key).copied().unwrap_or(normal);
+                    value_widget(ui, setting, &mut value);
+                    // Only a value that is not the one of the game goes in the file.
+                    if back || value == normal {
+                        choices.remove(setting.key);
+                    } else {
+                        choices.insert(setting.key.to_string(), value);
                     }
-                });
+                    ui.end_row();
+                }
             });
-            ui.add_space(10.0);
-        }
+        });
+        ui.add_space(10.0);
     }
 }
 
@@ -351,7 +375,12 @@ impl Module for FeaturePage {
         ui.add_space(8.0);
         widget::tabs(ui, "features", &TABS, &mut self.tab);
         ui.add_space(6.0);
-        egui::ScrollArea::vertical().id_salt(("features_scroll", self.tab)).auto_shrink([false, false]).show(ui, |ui| self.settings(ui));
+        if self.tab == OVERWORLD {
+            let names = OVERWORLD_PARTS.map(|(name, _)| name);
+            widget::tabs(ui, "features_overworld", &names, &mut self.part);
+            ui.add_space(6.0);
+        }
+        egui::ScrollArea::vertical().id_salt(("features_scroll", self.tab, self.part)).auto_shrink([false, false]).show(ui, |ui| self.settings(ui));
         if !ui.input(|i| i.pointer.any_down()) {
             self.history.track(ui, 0, &mut self.choices);
         }
@@ -384,7 +413,7 @@ mod test {
         let (sd, folder) = card("save");
         let mut page = FeaturePage::default();
         page.choices.insert("battle.hp_gradient".to_string(), Value::Switch(true));
-        page.choices.insert("title.top_video".to_string(), Value::Whole(2));
+        page.choices.insert("system.game_speed".to_string(), Value::Whole(2));
         page.save(&sd);
         assert_eq!(read(&sd), page.choices);
         assert!(folder.join(PATH).exists(), "the plugin reads the file of the SD card");
@@ -392,10 +421,29 @@ mod test {
         page.tab = list::find("battle.hp_gradient").unwrap().tab;
         page.reset_parts = [true, false];
         page.reset(&sd);
-        assert_eq!(page.choices.keys().collect::<Vec<_>>(), ["title.top_video"]);
+        assert_eq!(page.choices.keys().collect::<Vec<_>>(), ["system.game_speed"]);
         page.reset_parts = [false, true];
         page.reset(&sd);
         assert!(sd.read(PATH).is_none() && !folder.join(PATH).exists());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn each_page_keeps_the_settings_of_the_other() {
+        let (sd, folder) = card("parts");
+        let mut title = crate::TitleOptions::default();
+        title.read(Some(&sd));
+        title.choices.insert("title.skip_menu".to_string(), Value::Switch(true));
+        let mut page = FeaturePage::default();
+        page.load(Some(&sd));
+        page.choices.insert("battle.hp_gradient".to_string(), Value::Switch(true));
+        title.save(&sd).unwrap();
+        // The page Features read the card before the other save: it still keeps it.
+        page.save(&sd);
+        assert_eq!(read(&sd).keys().collect::<Vec<_>>(), ["battle.hp_gradient", "title.skip_menu"]);
+        title.reset();
+        title.save(&sd).unwrap();
+        assert_eq!(read(&sd).keys().collect::<Vec<_>>(), ["battle.hp_gradient"]);
         let _ = std::fs::remove_dir_all(&folder);
     }
 
