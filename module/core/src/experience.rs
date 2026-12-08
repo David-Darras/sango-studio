@@ -178,6 +178,11 @@ impl ExperienceTable {
         Some(index)
     }
 
+    /// Removes the tables of the added rates from `count` on. The tables of the game stay.
+    pub fn truncate(&mut self, count: usize) {
+        self.curves.truncate(count.max(RATE_COUNT));
+    }
+
     /// The table of a Leveling rate (0 to 7, or higher for new rates).
     pub fn curve(&self, rate: usize) -> Option<&Curve> {
         self.curves.get(rate)

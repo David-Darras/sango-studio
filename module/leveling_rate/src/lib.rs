@@ -163,6 +163,8 @@ pub struct LevelingRate {
     history: sango_ui::history::History<Option<ExperienceTable>>,
     /// The rates that were read from the SD card.
     from_card: Vec<usize>,
+    /// The rates that the user added since the tables were read.
+    added: Vec<usize>,
     /// The Leveling rate of each species, from the species 1 on.
     rates: Vec<Option<u8>>,
     /// The rate of each species and form, for the list of the Pokémon of a rate.
@@ -203,6 +205,7 @@ impl Default for LevelingRate {
             romfs: None,
             history: Default::default(),
             from_card: Vec::new(),
+            added: Vec::new(),
             rates: Vec::new(),
             form_rates: Vec::new(),
             species_table: SpeciesTable::default(),
@@ -302,6 +305,7 @@ impl LevelingRate {
         match Garc::open(&dump.archive(experience::ARCHIVE)).and_then(|garc| ExperienceTable::from_garc(&garc)) {
             Ok(romfs) => {
                 let mut table = romfs.clone();
+                self.added.clear();
                 self.from_card = session.sd.as_ref().map_or_else(Vec::new, |sd| table.overlay_sd(sd));
                 self.saved = Some(table.clone());
                 self.table = Some(table);
@@ -342,9 +346,33 @@ impl LevelingRate {
         VIEWS.get(self.view).map_or(View::Total, |(_, view)| *view)
     }
 
-    /// The number of Leveling rates.
+    /// The number of places in the table: the rates of the game, then the added ones.
     fn rate_count(&self) -> usize {
         self.table.as_ref().map_or(LEVELING_RATE.len(), |t| t.count().min(MAX_RATES).max(LEVELING_RATE.len()))
+    }
+
+    /// True when the page has this rate: a rate of the game that a Pokémon uses, or an added rate. A deleted rate can keep
+    /// a place in the table, before another added rate: it is not shown.
+    fn exists(&self, rate: usize) -> bool {
+        if rate < LEVELING_RATE.len() {
+            return !is_unused_rate(rate);
+        }
+        self.table.as_ref().is_some_and(|t| t.curve(rate).is_some()) && (self.from_card.contains(&rate) || self.added.contains(&rate))
+    }
+
+    /// The rates of the page, in the order of their numbers.
+    fn rate_list(&self) -> Vec<usize> {
+        (0..self.rate_count()).filter(|&rate| self.exists(rate)).collect()
+    }
+
+    /// The number that the next added rate takes: the first free one.
+    fn free_rate(&self) -> Option<usize> {
+        (LEVELING_RATE.len()..MAX_RATES).find(|&rate| !self.exists(rate))
+    }
+
+    /// True when Save has something to write for this rate.
+    fn to_save(&self, rate: usize) -> bool {
+        self.exists(rate) && (self.changed(rate) || (self.added.contains(&rate) && !self.from_card.contains(&rate)))
     }
 
     /// The name of a Leveling rate.
@@ -356,11 +384,25 @@ impl LevelingRate {
         }
     }
 
-    /// The name of a new rate, which the user can change. It is kept at once: it is not a part of the table of the game.
-    fn name_row(&mut self, ui: &mut egui::Ui, session: &Session) {
-        let Some(sd) = session.sd.as_ref().filter(|_| self.rate >= LEVELING_RATE.len()) else { return };
-        ui.add_space(6.0);
+    /// The menu of the Leveling rates and, for an added rate, the box of its name. The name is kept at once: it is not a
+    /// part of the table of the game.
+    fn rate_row(&mut self, ui: &mut egui::Ui, session: &Session) {
+        // A rate that is gone (deleted, or undone) gives the first one.
+        if !self.exists(self.rate) {
+            self.rate = 0;
+        }
+        let rates = self.rate_list();
+        let names: Vec<String> = rates.iter().map(|&rate| self.rate_name(rate)).collect();
         ui.horizontal(|ui| {
+            ui.label("Leveling rate");
+            let menu = egui::ComboBox::from_id_salt("leveling_rate_menu").width(240.0).height(420.0).selected_text(self.rate_name(self.rate)).show_ui(ui, |ui| {
+                for (&rate, name) in rates.iter().zip(&names) {
+                    widget::menu_value(ui, &mut self.rate, rate, name);
+                }
+            });
+            sango_ui::focus::combo_arrows(ui, &menu.response, &mut self.rate, &rates);
+            let Some(sd) = session.sd.as_ref().filter(|_| self.rate >= LEVELING_RATE.len()) else { return };
+            ui.add_space(12.0);
             ui.label("Name of this rate").on_hover_text("The name in the menus of Sango Studio. The game does not show it. It is kept at once.");
             let mut name = self.names.get(&self.rate).cloned().unwrap_or_default();
             if ui.add(egui::TextEdit::singleline(&mut name).hint_text(format!("Rate {}", self.rate)).char_limit(24).desired_width(240.0)).changed() {
@@ -413,29 +455,6 @@ impl LevelingRate {
         }
     }
 
-    /// The buttons that choose the Leveling rate.
-    fn rate_tabs(&mut self, ui: &mut egui::Ui) {
-        let count = self.rate_count();
-        // The two rates that no Pokémon uses have no tab.
-        if is_unused_rate(self.rate) {
-            self.rate = 0;
-        }
-        egui::Frame::none()
-            .fill(color::SURFACE)
-            .stroke(egui::Stroke::new(1.0_f32, color::BORDER))
-            .rounding(egui::Rounding::same(12.0))
-            .inner_margin(egui::Margin::same(6.0))
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                    for place in (0..count).filter(|&rate| !is_unused_rate(rate)) {
-                        let name = self.rate_name(place);
-                        self.rate = tab(ui, ("leveling_rate_tab", place), &name, place, self.rate);
-                    }
-                });
-            });
-    }
-
     /// The buttons that choose the view of the graph.
     fn view_tabs(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
@@ -446,13 +465,14 @@ impl LevelingRate {
         });
     }
 
-    /// The buttons of every page (see `widget::action_bar`) and the state. Returns what the user asked: (new_rate, export, import, reset, save).
-    fn tool_bar(&mut self, ui: &mut egui::Ui, can_save: bool) -> (bool, bool, bool, bool, bool) {
-        let at_limit = self.rate_count() >= MAX_RATES;
-        let changed = (0..self.rate_count()).any(|rate| self.changed(rate));
+    /// The buttons of every page (see `widget::action_bar`) and the state. Returns what the user asked.
+    fn tool_bar(&mut self, ui: &mut egui::Ui, can_save: bool) -> widget::ActionClicks {
+        let at_limit = self.free_rate().is_none();
+        let own_rate = self.rate >= LEVELING_RATE.len() && self.exists(self.rate);
+        let changed = (0..self.rate_count()).any(|rate| self.to_save(rate));
         let mut clicks = widget::ActionClicks::default();
         ui.horizontal_wrapped(|ui| {
-            clicks = widget::action_bar(ui, widget::ActionBar { new: Some(("+ New leveling rate", can_save && !at_limit)), export: Some(true), import: Some(can_save), reset: Some(can_save), save: Some(can_save && changed), ..Default::default() });
+            clicks = widget::action_bar(ui, widget::ActionBar { new: Some(("+ New leveling rate", can_save && !at_limit)), delete: Some(can_save && own_rate), export: Some(true), import: Some(can_save), reset: Some(can_save), save: Some(can_save && changed), ..Default::default() });
             self.history.buttons(ui, true);
             if changed {
                 widget::badge(ui, "Not saved", color::AMBER);
@@ -465,7 +485,7 @@ impl LevelingRate {
         if let Some((ok, message)) = &self.status {
             ui.label(egui::RichText::new(message).color(if *ok { color::GREEN } else { color::ROSE }).size(13.5));
         }
-        (clicks.new, clicks.export, clicks.import, clicks.reset, clicks.save)
+        clicks
     }
 
     /// The graph: the levels on the horizontal axis, a value on the vertical axis, one curve for each rate.
@@ -550,7 +570,7 @@ impl LevelingRate {
             painter.rect_filled(band, egui::Rounding::ZERO, chosen_color.linear_multiply(0.10));
         }
         // The other rates, thin.
-        for other in (0..self.rate_count()).filter(|&other| other != self.rate && !is_unused_rate(other)) {
+        for other in self.rate_list().into_iter().filter(|&other| other != self.rate) {
             if let Some(curve) = table.curve(other) {
                 painter.add(egui::Shape::line(line(curve), egui::Stroke::new(1.5_f32, rate_color(other).linear_multiply(0.75))));
             }
@@ -581,7 +601,7 @@ impl LevelingRate {
 
         // The legend: a click on a name chooses the rate.
         let mut x = plot.left();
-        for rate in (0..self.rate_count()).filter(|&rate| !is_unused_rate(rate)) {
+        for rate in self.rate_list() {
             let name = self.rate_name(rate);
             let text_rect = painter.text(egui::pos2(x + 14.0, rect.top() + 12.0), egui::Align2::LEFT_CENTER, &name, egui::FontId::proportional(12.5), if rate == self.rate { color::TEXT } else { color::MUTED });
             let swatch = egui::Rect::from_center_size(egui::pos2(x + 5.0, text_rect.center().y), egui::vec2(10.0, 10.0));
@@ -593,17 +613,15 @@ impl LevelingRate {
             }
             if legend.clicked() {
                 self.rate = rate;
-                // The tab of the rate becomes the active widget, or it would give the old rate back at the next frame.
-                widget::set_active_id(ui, egui::Id::new(("leveling_rate_tab", rate)));
             }
             x = text_rect.right() + 22.0;
         }
 
         // The numbers of the rates at the column under the pointer.
         if let Some(level) = shown {
-            let count = self.rate_count();
-            let rows: Vec<(usize, String)> = (0..count)
-                .filter(|&rate| !is_unused_rate(rate))
+            let rows: Vec<(usize, String)> = self
+                .rate_list()
+                .into_iter()
                 .map(|rate| (rate, table.curve(rate).and_then(|curve| view.value(curve, level)).map_or("-".to_string(), thousands)))
                 .collect();
             let title = view.describe(level);
@@ -621,28 +639,30 @@ impl LevelingRate {
         }
     }
 
-    /// The numbers of the chosen point, and the box "Between two levels".
+    /// The numbers of the chosen point, and the box "Between two levels". The two cards are above the graph and keep their
+    /// height when a value changes, or the graph would move under the pointer.
     fn numbers(&mut self, ui: &mut egui::Ui) {
         let view = self.current_view();
         let rate = self.rate;
         let game = self.romfs.as_ref().and_then(|romfs| romfs.curve(rate)).cloned();
         let Some(curve) = self.table.as_mut().and_then(|table| table.curves_mut().get_mut(rate)) else { return };
         let editable = view.editable();
-        if !editable.is_empty() {
-            self.selected = clamp_level(self.selected, &editable);
-            let half = (ui.available_width() - 10.0) / 2.0;
-            let card_width = (half - 36.0).max(160.0);
-            ui.horizontal_top(|ui| {
-                widget::card(ui, |ui| {
+        self.selected = clamp_level(self.selected, &editable);
+        let half = (ui.available_width() - 10.0) / 2.0;
+        let card_width = (half - 36.0).max(160.0);
+        ui.horizontal_top(|ui| {
+            widget::card(ui, |ui| {
+                ui.vertical(|ui| {
                     ui.set_width(card_width);
                     ui.label(widget::title("Point"));
-                    ui.horizontal_wrapped(|ui| {
+                    let mut changed = false;
+                    let mut other = String::new();
+                    ui.horizontal(|ui| {
                         ui.label(widget::hint("Level"));
                         let mut level = self.selected as u32;
                         if widget::spin(ui, &mut level, *editable.start() as f64, *editable.end() as f64) {
                             self.selected = level as usize;
                         }
-                        let mut changed = false;
                         match view {
                             View::Total => {
                                 // Blue with ↺ when the point is not the one of the game.
@@ -657,12 +677,12 @@ impl LevelingRate {
                                     changed = curve.set_experience(self.selected, value, TOTAL_CAP, true);
                                 }
                                 let next = if self.selected < MAX_LEVEL { curve.between(self.selected, self.selected + 1) } else { None };
-                                ui.label(widget::hint(&format!("To the next level: {}", next.map_or("-".to_string(), thousands))));
+                                other = format!("To the next level: {}", next.map_or("-".to_string(), thousands));
                             }
-                            _ => {
+                            View::Gain => {
                                 let game_value = game.as_ref().and_then(|g| g.between(self.selected, self.selected + 1));
                                 let now = curve.between(self.selected, self.selected + 1);
-                                let (_, back) = widget::field_name(ui, "Experience to the next level", game_value.is_some() && game_value != now);
+                                let (_, back) = widget::field_name(ui, "To the next level", game_value.is_some() && game_value != now);
                                 if let (true, Some(value)) = (back, game_value) {
                                     changed = curve.set_gain(self.selected, value, TOTAL_CAP);
                                 }
@@ -670,45 +690,34 @@ impl LevelingRate {
                                 if widget::spin(ui, &mut value, 0.0, TOTAL_CAP as f64) {
                                     changed = curve.set_gain(self.selected, value, TOTAL_CAP);
                                 }
-                                ui.label(widget::hint(&format!("Total at level {}: {}", self.selected + 1, thousands(curve.experience(self.selected + 1).unwrap_or(0)))));
+                                other = format!("Total at level {}: {}", self.selected + 1, thousands(curve.experience(self.selected + 1).unwrap_or(0)));
                             }
                         }
-                        if changed {
-                            self.status = None;
-                        }
                     });
+                    ui.label(widget::hint(&other));
+                    if changed {
+                        self.status = None;
+                    }
                 });
-                ui.add_space(10.0);
-                widget::card(ui, |ui| {
+            });
+            ui.add_space(10.0);
+            widget::card(ui, |ui| {
+                ui.vertical(|ui| {
                     ui.set_width(card_width);
                     ui.label(widget::title("Between two levels"));
-                    ui.horizontal_wrapped(|ui| {
+                    ui.horizontal(|ui| {
                         ui.label(widget::hint("From level"));
                         widget::spin(ui, &mut self.from, 1.0, MAX_LEVEL as f64);
                         ui.label(widget::hint("to level"));
                         widget::spin(ui, &mut self.to, 1.0, MAX_LEVEL as f64);
                     });
                     match curve.between(self.from as usize, self.to as usize) {
-                        Some(gain) => ui.label(egui::RichText::new(format!("{} experience", thousands(gain))).strong().size(18.0)),
+                        Some(gain) => ui.label(egui::RichText::new(format!("{} experience", thousands(gain))).strong()),
                         None => ui.label(widget::hint("The first level must not be above the second one.")),
                     };
                 });
             });
-        } else {
-            widget::card(ui, |ui| {
-                ui.label(widget::title("Between two levels"));
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(widget::hint("From level"));
-                    widget::spin(ui, &mut self.from, 1.0, MAX_LEVEL as f64);
-                    ui.label(widget::hint("to level"));
-                    widget::spin(ui, &mut self.to, 1.0, MAX_LEVEL as f64);
-                });
-                match curve.between(self.from as usize, self.to as usize) {
-                    Some(gain) => ui.label(egui::RichText::new(format!("{} experience", thousands(gain))).strong().size(18.0)),
-                    None => ui.label(widget::hint("The first level must not be above the second one.")),
-                };
-            });
-        }
+        });
     }
 
     /// The Pokémon that use the chosen rate. A click opens the Species page on that Pokémon.
@@ -739,29 +748,69 @@ impl LevelingRate {
 
     /// Duplicates the current curve or a default curve to create a new custom leveling rate.
     fn add_rate(&mut self) {
-        if self.rate_count() >= MAX_RATES {
-            self.status = Some((false, format!("The maximum limit of {MAX_RATES} leveling rates has been reached.")));
-            return;
-        }
-        let Some(table) = self.table.as_mut() else { return };
-        let template = table.curve(self.rate).cloned().or_else(|| table.curve(0).cloned());
-        let Some(curve) = template else { return };
-        let Some(new_id) = table.push_curve(curve) else {
+        let Some(new_id) = self.free_rate() else {
             self.status = Some((false, format!("The maximum limit of {MAX_RATES} leveling rates has been reached.")));
             return;
         };
+        let Some(table) = self.table.as_mut() else { return };
+        let template = table.curve(self.rate).cloned().or_else(|| table.curve(0).cloned());
+        let Some(curve) = template else { return };
+        // The number of a deleted rate has its place in the table already.
+        if !table.set_curve(new_id, curve.clone()) && table.push_curve(curve) != Some(new_id) {
+            return;
+        }
+        self.added.push(new_id);
         self.rate = new_id;
         self.status = Some((true, format!("Leveling rate {new_id} was added. Edit its curve and click Save.")));
+    }
+
+    /// Deletes the open rate when it is an added one that no Pokémon uses: its file and its name leave the SD card at once.
+    fn delete_rate(&mut self, sd: &SdCard) {
+        let rate = self.rate;
+        if rate < LEVELING_RATE.len() || !self.exists(rate) {
+            return;
+        }
+        let name = self.rate_name(rate);
+        let users = species_of_rate(&self.form_rates, rate).len();
+        if users > 0 {
+            self.status = Some((false, format!("{name} is used by {users} Pokémon (the list on this page). Give them another leveling rate first.")));
+            return;
+        }
+        if let Err(message) = sd.remove(&experience::sd_path(rate)).and_then(|_| sango_species::set_rate_name(sd, rate, "")) {
+            self.status = Some((false, message));
+            return;
+        }
+        self.names.remove(&rate);
+        self.from_card.retain(|&other| other != rate);
+        self.added.retain(|&other| other != rate);
+        // The places after the last rate leave the table. A place before another rate takes the table of the first rate,
+        // like when the card is read.
+        let end = self.rate_list().last().map_or(0, |&last| last + 1).max(LEVELING_RATE.len());
+        for table in [&mut self.table, &mut self.saved].into_iter().flatten() {
+            if let Some(first) = table.curve(0).cloned() {
+                table.set_curve(rate, first);
+            }
+            table.truncate(end);
+        }
+        // Undo would give back a table of a rate that is gone.
+        self.history = Default::default();
+        self.rate = 0;
+        self.status = Some((true, format!("{name} was deleted.")));
     }
 
     /// Writes the six real tables to a CSV file that the user chooses.
     fn export_csv(&mut self) {
         let Some(table) = &self.table else { return };
         let Some(path) = rfd::FileDialog::new().add_filter("CSV", &["csv"]).set_file_name("leveling_rates.csv").save_file() else { return };
-        self.status = Some(match std::fs::write(&path, csv::export(table)) {
+        self.status = Some(match std::fs::write(&path, csv::export(table, &self.added_rates())) {
             Ok(()) => (true, format!("Exported 100 levels to {}.", path.display())),
             Err(error) => (false, format!("{}: {error}", path.display())),
         });
+    }
+
+    /// The added rates of the page.
+    fn added_rates(&self) -> Vec<usize> {
+        self.rate_list().into_iter().filter(|&rate| rate >= LEVELING_RATE.len()).collect()
     }
 
     /// Reads a CSV file that the user chooses, checks it, and writes the changed tables on the SD card.
@@ -786,7 +835,8 @@ impl LevelingRate {
             if rate >= MAX_RATES {
                 continue;
             }
-            if table.curve(rate) == Some(&curve) && saved.curve(rate) == Some(&curve) {
+            let kept = rate < LEVELING_RATE.len() || self.from_card.contains(&rate);
+            if kept && table.curve(rate) == Some(&curve) && saved.curve(rate) == Some(&curve) {
                 continue;
             }
             curve.save(sd, rate)?;
@@ -811,7 +861,7 @@ impl LevelingRate {
     fn save(&mut self, session: &Session) {
         let (Some(table), Some(sd)) = (&self.table, &session.sd) else { return };
         let mut written = Vec::new();
-        for rate in (0..self.rate_count()).filter(|&rate| self.changed(rate)) {
+        for rate in (0..self.rate_count()).filter(|&rate| self.to_save(rate)) {
             let Some(curve) = table.curve(rate) else { continue };
             if let Err(message) = curve.save(sd, rate) {
                 self.status = Some((false, message));
@@ -861,11 +911,12 @@ impl Module for LevelingRate {
 
     fn discard_changes(&mut self) -> bool {
         self.table = self.saved.clone();
+        self.added.clear();
         true
     }
 
     fn unsaved(&self) -> bool {
-        (0..self.rate_count()).any(|rate| self.changed(rate))
+        (0..self.rate_count()).any(|rate| self.to_save(rate))
     }
 
     fn title(&self) -> &str {
@@ -906,24 +957,26 @@ impl Module for LevelingRate {
         if self.table.is_none() {
             return;
         }
-        let (new_rate, export, import, reset, save) = self.tool_bar(ui, session.sd.is_some());
+        let clicks = self.tool_bar(ui, session.sd.is_some());
         ui.add_space(8.0);
-        self.rate_tabs(ui);
-        self.name_row(ui, session);
-        if new_rate {
+        self.rate_row(ui, session);
+        if clicks.new {
             self.add_rate();
         }
-        if export {
+        if let (true, Some(sd)) = (clicks.delete, &session.sd) {
+            self.delete_rate(sd);
+        }
+        if clicks.export {
             self.export_csv();
         }
-        if import {
+        if clicks.import {
             self.import_csv(session);
         }
-        self.reset_open |= reset;
+        self.reset_open |= clicks.reset;
         if widget::reset_window(ui.ctx(), &mut self.reset_open, "The leveling rate that is open", &mut []) {
             self.reset();
         }
-        if save {
+        if clicks.save {
             self.save(session);
         }
         ui.add_space(8.0);
@@ -934,22 +987,22 @@ impl Module for LevelingRate {
                     ui.vertical(|ui| {
                         let width = ui.available_width() - LIST_CARD_WIDTH - 10.0;
                         ui.set_width(width);
+                        self.numbers(ui);
+                        ui.add_space(8.0);
                         self.view_tabs(ui);
                         ui.add_space(6.0);
                         self.graph(ui, width);
-                        ui.add_space(8.0);
-                        self.numbers(ui);
                     });
                     ui.add_space(10.0);
                     ui.vertical(|ui| self.species_list(ui));
                 });
             } else {
                 let width = ui.available_width();
+                self.numbers(ui);
+                ui.add_space(8.0);
                 self.view_tabs(ui);
                 ui.add_space(6.0);
                 self.graph(ui, width);
-                ui.add_space(8.0);
-                self.numbers(ui);
                 ui.add_space(10.0);
                 self.species_list(ui);
             }
@@ -1084,8 +1137,6 @@ mod test {
             input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1900.0, 1000.0)));
             input.events = events;
             let _ = ctx.run(input, |ctx| {
-                // The tab of the chosen rate is the active widget: another active tab would give its rate back at each frame.
-                ctx.data_mut(|d| d.insert_temp(egui::Id::new("sango_active_widget"), egui::Id::new(("leveling_rate_tab", page.rate))));
                 egui::CentralPanel::default().show(ctx, |ui| page.ui(ui, session));
             });
         };
@@ -1099,6 +1150,7 @@ mod test {
         // The mouse takes a point and moves it up by `lift` points, in three frames.
         let drag = |page: &mut LevelingRate, session: &mut Session, level: usize, lift: f32| {
             frame(page, session, vec![]);
+            let place = page.plot;
             let (axis, _) = page.axis();
             let view = page.current_view();
             let curve = page.table.as_ref().unwrap().curve(page.rate).unwrap();
@@ -1106,11 +1158,15 @@ mod test {
             let press = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
             let target = egui::pos2(start.x, start.y - lift);
             frame(page, session, vec![egui::Event::PointerMoved(start)]);
+            // The pointer rests: at its first frame, the box of numbers is still under it.
+            frame(page, session, vec![]);
             frame(page, session, vec![press(start, true)]);
             frame(page, session, vec![egui::Event::PointerMoved(egui::pos2(start.x, start.y - lift / 2.0))]);
             frame(page, session, vec![egui::Event::PointerMoved(target)]);
             frame(page, session, vec![press(target, false)]);
             assert_eq!(page.dragging, None);
+            frame(page, session, vec![]);
+            assert_eq!(page.plot, place, "the graph moved when a value changed");
         };
 
         // View "Experience by level": the point of the level 50 goes up, and the points above it follow if needed.
@@ -1150,7 +1206,7 @@ mod test {
         assert_eq!(again.from_card, [0, 1]);
 
         // A CSV file goes out and comes back through the page: a changed column is written on the SD card.
-        let text = csv::export(page.table.as_ref().unwrap());
+        let text = csv::export(page.table.as_ref().unwrap(), &[]);
         let sd = session.sd.as_ref().unwrap();
         assert_eq!(page.import_text(&text, sd), Ok(0));
         let edited = text.replacen("100,", "100,0,", 1);
@@ -1205,6 +1261,93 @@ mod test {
         assert!(!page.unsaved());
         assert!(folder.join("leveling_rate").join("8.bin").exists());
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn an_added_rate_is_deleted_with_its_file() {
+        let bytes: Vec<u8> = (0..=MAX_LEVEL as u32).flat_map(|n| (n * 1000).to_le_bytes()).collect();
+        let table = ExperienceTable::from_curves(vec![Curve::from_bytes(&bytes).unwrap(); 8]).unwrap();
+        let mut page = LevelingRate::default();
+        (page.table, page.saved, page.romfs) = (Some(table.clone()), Some(table.clone()), Some(table));
+        let folder = std::env::temp_dir().join(format!("sango_test_delete_rate_{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let sd = sango_core::SdCard::open(folder.to_str().unwrap()).unwrap();
+        let session = Session { sd: Some(sd.clone()), ..Session::default() };
+        let file = |rate: usize| folder.join("leveling_rate").join(format!("{rate}.bin")).exists();
+
+        page.add_rate();
+        page.add_rate();
+        page.save(&session);
+        assert!(file(8) && file(9));
+        sango_species::set_rate_name(&sd, 8, "Mine").unwrap();
+
+        // A rate of the game is not deleted.
+        page.rate = 0;
+        page.delete_rate(&sd);
+        assert_eq!(page.rate_list(), [0, 1, 2, 3, 4, 5, 8, 9]);
+        // A rate that a Pokémon uses is not deleted.
+        page.form_rates = vec![(1, 0, 8)];
+        page.rate = 8;
+        page.delete_rate(&sd);
+        assert!(file(8) && page.status.as_ref().is_some_and(|(ok, _)| !ok));
+        // A rate before another one: its file and its name go, its number is free again.
+        page.form_rates.clear();
+        page.delete_rate(&sd);
+        assert!(!file(8) && file(9) && sango_species::rate_names(&sd).is_empty());
+        assert_eq!(page.rate_list(), [0, 1, 2, 3, 4, 5, 9]);
+        assert!(!page.unsaved());
+        page.add_rate();
+        assert_eq!(page.rate, 8);
+        assert!(page.unsaved(), "a new rate is saved even when its table is the one of the first rate");
+        page.delete_rate(&sd);
+        assert!(!page.unsaved());
+        // The last one leaves the table.
+        page.rate = 9;
+        page.delete_rate(&sd);
+        assert!(!file(9));
+        assert_eq!((page.rate_count(), page.rate), (8, 0));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn the_menu_of_the_rates_follows_the_arrows() {
+        let bytes: Vec<u8> = (0..=MAX_LEVEL as u32).flat_map(|n| (n * 1000).to_le_bytes()).collect();
+        let table = ExperienceTable::from_curves(vec![Curve::from_bytes(&bytes).unwrap(); 8]).unwrap();
+        let mut page = LevelingRate::default();
+        (page.table, page.saved) = (Some(table.clone()), Some(table));
+        let session = Session { focus_page: true, ..Session::default() };
+        let ctx = egui::Context::default();
+        let mut menu = egui::Rect::NOTHING;
+        let frame = |page: &mut LevelingRate, menu: &mut egui::Rect, events: Vec<egui::Event>| {
+            let mut input = egui::RawInput::default();
+            input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+            input.events = events;
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    widget::set_page_focus(ui.ctx(), true);
+                    widget::update_navigation(ui);
+                    let top = ui.cursor().min;
+                    page.rate_row(ui, &session);
+                    *menu = egui::Rect::from_min_max(top, egui::pos2(top.x + 360.0, ui.cursor().min.y));
+                });
+            });
+        };
+        frame(&mut page, &mut menu, vec![]);
+        // A click on the menu gives it the focus (and opens its list, which Enter closes).
+        let place = egui::pos2(menu.left() + 150.0, menu.top() + 10.0);
+        let press = |pressed| egui::Event::PointerButton { pos: place, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        frame(&mut page, &mut menu, vec![egui::Event::PointerMoved(place)]);
+        frame(&mut page, &mut menu, vec![press(true)]);
+        frame(&mut page, &mut menu, vec![press(false)]);
+        // The arrows work with the list open, then with it closed.
+        frame(&mut page, &mut menu, vec![key(egui::Key::ArrowDown)]);
+        assert_eq!(page.rate, 1);
+        frame(&mut page, &mut menu, vec![key(egui::Key::Enter)]);
+        frame(&mut page, &mut menu, vec![key(egui::Key::ArrowDown)]);
+        assert_eq!(page.rate, 2);
+        frame(&mut page, &mut menu, vec![key(egui::Key::ArrowUp)]);
+        assert_eq!(page.rate, 1);
     }
 
     #[test]

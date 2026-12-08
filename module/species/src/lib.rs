@@ -1699,19 +1699,22 @@ fn leveling_rate_names(ctx: &egui::Context, sd: Option<&sango_core::SdCard>) -> 
     let mut names: Vec<String> = names::LEVELING_RATE.iter().enumerate().map(|(rate, &s)| if names::is_unused_rate(rate) { String::new() } else { s.to_string() }).collect();
     if let Some(sd) = sd {
         let mut max_rate = names.len();
+        let mut files = Vec::new();
         for path in sd.files_in("leveling_rate") {
             let Some(file_name) = path.strip_prefix("leveling_rate/").and_then(|p| p.strip_suffix(".bin")) else { continue };
             let Ok(rate) = file_name.parse::<usize>() else { continue };
             if rate >= sango_core::experience::MAX_RATES {
                 continue;
             }
+            files.push(rate);
             if rate + 1 > max_rate {
                 max_rate = rate + 1;
             }
         }
         let own = sango_species_base::rate_names(sd);
         for rate in names.len()..max_rate {
-            names.push(own.get(&rate).cloned().unwrap_or_else(|| format!("Rate {rate}")));
+            let name = || own.get(&rate).cloned().unwrap_or_else(|| format!("Rate {rate}"));
+            names.push(if files.contains(&rate) { name() } else { String::new() });
         }
     }
     let names = std::sync::Arc::new(names);
@@ -2092,6 +2095,10 @@ fn group_characteristics(ui: &mut egui::Ui, d: &mut SpeciesData, shape: &mut u8)
                 for r in rate_refs.len()..=(d.leveling_rate as usize) {
                     rate_refs.push(format!("Rate {r}"));
                 }
+            }
+            // The rate of this species is named even when it has no table.
+            if let Some(name) = rate_refs.get_mut(d.leveling_rate as usize).filter(|name| name.is_empty() && d.leveling_rate >= 8) {
+                *name = format!("Rate {}", d.leveling_rate);
             }
             let rate_strs: Vec<&str> = rate_refs.iter().map(|s| s.as_str()).collect();
             line_with_note(

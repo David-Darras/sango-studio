@@ -44,11 +44,10 @@ pub const COLUMNS: [&str; 6] = ["medium_fast", "erratic", "fluctuating", "medium
 /// The header line of a file that has all the rates.
 pub const HEADER: &str = "level,medium_fast,erratic,fluctuating,medium_slow,fast,slow";
 
-/// Writes the tables of the Leveling rates as the text of a file.
-pub fn export(table: &ExperienceTable) -> String {
+/// Writes the tables of the Leveling rates as the text of a file: the six rates of the game, then the added ones.
+pub fn export(table: &ExperienceTable, added: &[usize]) -> String {
     let mut header = String::from(HEADER);
-    let count = table.count();
-    for rate in 8..count {
+    for &rate in added {
         let _ = write!(header, ",rate_{rate}");
     }
     let mut text = header;
@@ -59,7 +58,7 @@ pub fn export(table: &ExperienceTable) -> String {
             let value = table.curve(rate).and_then(|curve| curve.experience(level)).unwrap_or(0);
             let _ = write!(text, ",{value}");
         }
-        for rate in 8..count {
+        for &rate in added {
             let value = table.curve(rate).and_then(|curve| curve.experience(level)).unwrap_or(0);
             let _ = write!(text, ",{value}");
         }
@@ -157,7 +156,7 @@ mod test {
     #[test]
     fn the_export_and_the_import_give_the_same_tables() {
         let table = sample();
-        let text = export(&table);
+        let text = export(&table, &[]);
         assert_eq!(text.lines().count(), 101);
         assert_eq!(text.lines().next(), Some(HEADER));
         assert_eq!(text.lines().nth(1), Some("1,0,0,0,0,0,0"));
@@ -180,7 +179,7 @@ mod test {
 
     #[test]
     fn a_wrong_file_is_refused_with_its_line() {
-        let good = export(&sample());
+        let good = export(&sample(), &[]);
         let change = |from: &str, to: &str| good.replacen(from, to, 1);
         let error = |text: String| parse(&text).unwrap_err();
         assert!(error(String::new()).contains("empty"));
@@ -203,7 +202,7 @@ mod test {
 
     #[test]
     fn windows_line_ends_and_empty_lines_are_accepted() {
-        let text = export(&sample()).replace('\n', "\r\n") + "\r\n\r\n";
+        let text = export(&sample(), &[]).replace('\n', "\r\n") + "\r\n\r\n";
         assert_eq!(parse(&text).unwrap().len(), 6);
     }
 
@@ -215,7 +214,7 @@ mod test {
         table.push_curve(custom_curve.clone());
         assert_eq!(table.count(), 9);
 
-        let text = export(&table);
+        let text = export(&table, &[8]);
         assert!(text.starts_with("level,medium_fast,erratic,fluctuating,medium_slow,fast,slow,rate_8\n"));
         let parsed = parse(&text).unwrap();
         assert_eq!(parsed.len(), 7);
@@ -230,7 +229,7 @@ mod test {
         let dump = sango_core::Dump::open(&root).unwrap();
         let garc = sango_core::Garc::open(&dump.archive(sango_core::experience::ARCHIVE)).unwrap();
         let table = ExperienceTable::from_garc(&garc).unwrap();
-        let text = export(&table);
+        let text = export(&table, &[]);
         // Bulbapedia: at the level 100, Medium Slow has 1,059,860 and Erratic 600,000.
         assert!(text.lines().last().unwrap().starts_with("100,1000000,600000,1640000,1059860,800000,1250000"));
         for (rate, curve) in parse(&text).unwrap() {
