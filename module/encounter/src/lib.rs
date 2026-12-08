@@ -212,7 +212,7 @@ impl EncounterPage {
                 let zone = self.zone;
                 self.refresh_changed();
                 self.load(zone);
-                self.status = Some((true, "The wild Pokémon of the game are back.".to_string()));
+                self.status = Some((true, if self.game.is_some() { "The wild Pokémon of the game are back." } else { "The map has no wild Pokémon, as in the game." }.to_string()));
             }
             Err(message) => self.status = Some((false, message)),
         }

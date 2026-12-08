@@ -707,6 +707,10 @@ fn ray_triangle(origin: Vec3, direction: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Opt
     (t > 0.0).then_some(t)
 }
 
+/// The grounds where wild Pokémon appear: the kind of the tile, and its name. The long grass uses the list "Special grass" of the
+/// page Encounter, the others the list "Grass".
+const WILD_GROUNDS: [(u32, &str); 7] = [(32, "Grass"), (31, "Ash grass"), (39, "Long grass"), (36, "Cave floor"), (37, "Indoor floor"), (43, "Sand"), (45, "Snow")];
+
 /// The size of a tile, and the number of tiles of a side of a block.
 const BLOCK_HALF: f32 = 360.0;
 /// How high the squares of the tiles float above the ground.
@@ -734,6 +738,24 @@ fn tile_squares(tiles: &[u32], (width, height): (usize, usize), heights: &[f32],
             out.extend_from_slice(&[a, b, c, a, c, d]);
         }
     }
+}
+
+/// The tile whose square (see [`tile_squares`]) a ray meets first: column and row.
+fn tile_under((width, height): (usize, usize), heights: &[f32], origin: Vec3, direction: Vec3) -> Option<(usize, usize)> {
+    let side = BLOCK_HALF * 2.0 / width as f32;
+    let corner = |i: usize, j: usize| Vec3::new(-BLOCK_HALF + side * i as f32, heights[j * (width + 1) + i] + TILE_LIFT, -BLOCK_HALF + side * j as f32);
+    let mut best: Option<(f32, (usize, usize))> = None;
+    for row in 0..height {
+        for column in 0..width {
+            let (a, b, c, d) = (corner(column, row), corner(column + 1, row), corner(column + 1, row + 1), corner(column, row + 1));
+            for distance in [ray_triangle(origin, direction, a, b, c), ray_triangle(origin, direction, a, c, d)].into_iter().flatten() {
+                if best.is_none_or(|(nearest, _)| distance < nearest) {
+                    best = Some((distance, (column, row)));
+                }
+            }
+        }
+    }
+    best.map(|(_, tile)| tile)
 }
 
 /// The height of the ground at the corners of the tiles, read from the
@@ -788,7 +810,8 @@ fn tile_style(value: u32) -> (String, [u8; 4]) {
     match value >> 24 {
         0 => ("free to walk".into(), [120, 120, 120, 70]),
         1 => ("blocked (cannot walk)".into(), [235, 50, 50, 120]),
-        31..=37 => ("tall grass".into(), [50, 205, 70, 120]),
+        31..=35 => ("tall grass".into(), [50, 205, 70, 120]),
+        id if WILD_GROUNDS.iter().any(|(kind, _)| *kind == id) => (WILD_GROUNDS.iter().find(|(kind, _)| *kind == id).map_or_else(String::new, |(_, name)| name.to_lowercase()), [50, 205, 70, 120]),
         104..=127 => ("ledge (jump)".into(), [245, 160, 40, 140]),
         144..=159 => ("water".into(), [50, 120, 245, 130]),
         id => (format!("other kind {id}"), [205, 80, 225, 120]),
@@ -2498,8 +2521,11 @@ impl Viewer {
             for t in mesh.indices.chunks_exact(3) {
                 // (A tile of ground or a piece of grass that was put on a tile is ground, not an object.)
                 let owner = self.editor.owner(i, t[0] as usize).filter(|&o| self.editor.instances.get(o).is_some_and(|inst| inst.replaces.is_none()));
-                if ground && (owner.is_some() || self.editor.is_selectable(i) || part != 1) {
+                if ground && (self.editor.is_selectable(i) || part != 1) {
                     break;
+                }
+                if ground && owner.is_some() {
+                    continue;
                 }
                 let (Some(a), Some(b), Some(c)) =
                     (mesh.positions.get(t[0] as usize), mesh.positions.get(t[1] as usize), mesh.positions.get(t[2] as usize))
@@ -2548,7 +2574,7 @@ impl Viewer {
     fn ground_heights(&self) -> Vec<f32> {
         let (width, height) = self.editor.grid();
         let side = BLOCK_HALF * 2.0 / width as f32;
-        let mut heights = vec![0.0; (width + 1) * (height + 1)];
+        let mut heights = corner_heights(&self.editor);
         for j in 0..=height {
             for i in 0..=width {
                 let origin = Vec3::new(-BLOCK_HALF + side * i as f32, 1000.0, -BLOCK_HALF + side * j as f32);
@@ -2594,22 +2620,16 @@ impl Viewer {
 
     /// Paints the tile under a ray, or takes its attribute with the pipette.
     fn paint_tile(&mut self, origin: Vec3, direction: Vec3, frame: &Frame) {
-        let mut origin = origin;
-        let mut found = self.ground_hit(origin, direction);
+        // The click goes on the colored squares: every tile has one, also where the block has no ground.
+        let tile_at = |viewer: &Self, origin: Vec3| viewer.heights.as_ref().and_then(|heights| tile_under(viewer.editor.grid(), heights, origin, direction));
+        let mut found = tile_at(self, origin);
         if found.is_none() {
             if let Some(shift) = self.enter_world_block(origin, direction, frame) {
-                origin -= shift;
-                found = self.ground_hit(origin, direction);
+                found = tile_at(self, origin - shift);
             }
         }
-        let Some(hit) = found else { return };
-        let (width, height) = self.editor.grid();
-        let side = BLOCK_HALF * 2.0 / width as f32;
-        let (column, row) = (((hit.point.x + BLOCK_HALF) / side).floor(), ((hit.point.z + BLOCK_HALF) / side).floor());
-        if column < 0.0 || row < 0.0 || column >= width as f32 || row >= height as f32 {
-            return;
-        }
-        let (column, row) = (column as usize, row as usize);
+        let Some((column, row)) = found else { return };
+        let width = self.editor.grid().0;
         if self.pipette {
             self.brush = self.editor.tiles[row * width + column];
             self.pipette = false;
@@ -3003,7 +3023,7 @@ impl Viewer {
             let is_grass = |v: u32| (31..=37).contains(&(v >> 24));
             let value = if has_grass {
                 let common = self.editor.tiles.iter().copied().filter(|&v| is_grass(v)).max_by_key(|&v| self.editor.tiles.iter().filter(|&&w| w == v).count());
-                Some(common.unwrap_or((31 << 24) | (self.plain_value() & 0x00FF_FFFF)))
+                Some(common.unwrap_or((32 << 24) | (self.plain_value() & 0x00FF_FFFF)))
             } else if is_grass(old) {
                 Some(self.plain_value())
             } else {
@@ -3086,7 +3106,7 @@ impl Viewer {
                         let old = self.editor.tiles[r * width + c];
                         let value = if add {
                             let common = self.editor.tiles.iter().copied().filter(|&v| is_grass(v)).max_by_key(|&v| self.editor.tiles.iter().filter(|&&w| w == v).count());
-                            Some(common.unwrap_or((31 << 24) | (self.plain_value() & 0x00FF_FFFF)))
+                            Some(common.unwrap_or((32 << 24) | (self.plain_value() & 0x00FF_FFFF)))
                         } else if is_grass(old) {
                             Some(self.plain_value())
                         } else {
@@ -3110,6 +3130,36 @@ impl Viewer {
 
     /// The value of a free tile (the most common one among the tiles that are
     /// not a wall, an encounter or water).
+    /// The brush that makes wild Pokémon appear on a ground, without a picture of grass, and the link to the list of the
+    /// Pokémon of the map.
+    fn wild_ground_ui(&mut self, ui: &mut egui::Ui) {
+        let mut kind = if self.grass_tool.is_none() && self.height_tool.is_none() { self.brush >> 24 } else { 0 };
+        if !WILD_GROUNDS.iter().any(|(id, _)| *id == kind) {
+            kind = 0;
+        }
+        let before = kind;
+        ui.horizontal(|ui| {
+            ui.label("Wild Pokémon on");
+            let name = |kind: u32| WILD_GROUNDS.iter().find(|(id, _)| *id == kind).map_or("choose a ground", |(_, name)| *name);
+            let combo = egui::ComboBox::from_id_salt("wild_ground").selected_text(name(kind)).show_ui(ui, |ui| {
+                for (id, name) in WILD_GROUNDS {
+                    sango_ui::widget::menu_value(ui, &mut kind, id, name);
+                }
+            });
+            let values: Vec<u32> = WILD_GROUNDS.iter().map(|(id, _)| *id).collect();
+            sango_ui::focus::combo_arrows(ui, &combo.response.on_hover_text("A brush that makes wild Pokémon appear on the tiles. The picture of the ground stays."), &mut kind, &values);
+        });
+        if kind != before {
+            self.brush = (kind << 24) | (self.plain_value() & 0x00FF_FFFF);
+            self.grass_tool = None;
+            self.height_tool = None;
+            self.pipette = false;
+        }
+        if sango_ui::widget::button(ui, "Wild Pokémon of the map ↗") {
+            sango_ui::widget::open_page(ui.ctx(), "Encounter");
+        }
+    }
+
     fn plain_value(&self) -> u32 {
         let mut counts: std::collections::HashMap<u32, usize> = Default::default();
         for &v in &self.editor.tiles {
@@ -3401,6 +3451,7 @@ impl Viewer {
                                         self.pipette = false;
                                     }
                                 });
+                                self.wild_ground_ui(ui);
                                 ui.horizontal(|ui| {
                                     if ui.selectable_label(self.height_tool == Some(1.0), "Raise the ground").on_hover_text("Click or drag: the corners of the tiles go up (the walking height too)").clicked() {
                                         self.height_tool = if self.height_tool == Some(1.0) { None } else { Some(1.0) };
@@ -4108,5 +4159,25 @@ mod test_models {
         if let Ok(folder) = std::env::var("SANGO_GLB_OUT") {
             std::fs::write(format!("{folder}/block_1.glb"), file).unwrap();
         }
+    }
+}
+
+#[cfg(test)]
+mod test_tiles {
+    use super::*;
+
+    #[test]
+    fn a_ray_finds_the_tile_of_its_square() {
+        let grid = (40, 40);
+        let mut heights = vec![0.0; 41 * 41];
+        let side = BLOCK_HALF * 2.0 / 40.0;
+        let down = |column: usize, row: usize| Vec3::new(-BLOCK_HALF + side * (column as f32 + 0.3), 500.0, -BLOCK_HALF + side * (row as f32 + 0.6));
+        for (column, row) in [(0, 0), (39, 39), (7, 21)] {
+            assert_eq!(tile_under(grid, &heights, down(column, row), Vec3::NEG_Y), Some((column, row)));
+        }
+        // A corner that is high makes the squares around it lean: they are still found.
+        heights[21 * 41 + 7] = 90.0;
+        assert_eq!(tile_under(grid, &heights, down(7, 21), Vec3::NEG_Y), Some((7, 21)));
+        assert_eq!(tile_under(grid, &heights, Vec3::new(BLOCK_HALF + 5.0, 500.0, 0.0), Vec3::NEG_Y), None);
     }
 }

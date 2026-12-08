@@ -257,12 +257,16 @@ impl Zones {
     /// Writes the wild Pokémon of a map in the file of the SD card, with the rest of the map as it is there (the events that the
     /// World page wrote stay).
     pub fn write(&self, zone: usize, table: &Encounter) -> Result<usize, String> {
+        self.write_part(zone, &table.to_bytes())
+    }
+
+    fn write_part(&self, zone: usize, part: &[u8]) -> Result<usize, String> {
         let pack = self.pack(zone)?;
         let ranges = bundle::ranges(&pack.bytes)?;
         if ranges.len() <= PART_INDEX {
             return Err("This map has no place for a table of wild Pokémon.".into());
         }
-        let new_pack = bundle::replace_part_with(&pack.bytes, PART_INDEX, &table.to_bytes(), 4)?;
+        let new_pack = bundle::replace_part_with(&pack.bytes, PART_INDEX, part, 4)?;
         let bytes = if pack.compressed { lz::compress_lz11(&new_pack) } else { new_pack };
         std::fs::create_dir_all(&self.folder).map_err(|e| format!("{}: {e}", self.folder.display()))?;
         let path = self.file_of(zone);
@@ -273,33 +277,34 @@ impl Zones {
 
     /// Gives the map its wild Pokémon of the game again. When the rest of the file is the one of the game, the file leaves the SD card.
     pub fn reset(&self, zone: usize) -> Result<(), String> {
-        let Some(original) = self.game_table(zone)? else {
-            return Ok(());
-        };
         if !self.file_of(zone).exists() {
             return Ok(());
         }
         let game = self.garc.file_or_first(zone, 0).ok_or("This map is not in the archive.")?;
         let game_bytes = if lz::is_compressed(game) { lz::decompress(game)? } else { game.to_vec() };
+        // The part of the game: empty for a map without wild Pokémon.
+        let original = bundle::split(&game_bytes)?.1.get(PART_INDEX).map(|part| part.to_vec()).ok_or("This map has no place for a table of wild Pokémon.")?;
         let pack = self.pack(zone)?;
-        let restored = bundle::replace_part_with(&pack.bytes, PART_INDEX, &original.to_bytes(), 4)?;
+        let restored = bundle::replace_part_with(&pack.bytes, PART_INDEX, &original, 4)?;
         if restored == game_bytes {
             let path = self.file_of(zone);
             std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             remove_index(&self.folder, zone)
         } else {
-            self.write(zone, &original).map(|_| ())
+            self.write_part(zone, &original).map(|_| ())
         }
     }
 
-    /// The maps that have a table in the game, and the maps whose table the user changed.
+    /// The maps that have a table in the game, and the maps whose table the user changed or added.
     pub fn with_tables(&self) -> (Vec<usize>, Vec<usize>) {
         let mut game = Vec::new();
         let mut changed = Vec::new();
         for zone in 0..self.count() {
-            let Ok(Some(original)) = self.game_table(zone) else { continue };
-            game.push(zone);
-            if self.file_of(zone).exists() && self.table(zone).ok().flatten().is_some_and(|now| now != original) {
+            let Ok(original) = self.game_table(zone) else { continue };
+            if original.is_some() {
+                game.push(zone);
+            }
+            if self.file_of(zone).exists() && self.table(zone).ok().flatten().is_some_and(|now| Some(&now) != original.as_ref()) {
                 changed.push(zone);
             }
         }
@@ -454,6 +459,36 @@ mod test {
         assert!(!folder.join("zone").join(format!("{zone}.bin")).exists());
         assert_eq!(zones.table(zone).unwrap().unwrap(), original);
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_table_is_added_to_a_map_without_wild_pokemon_and_taken_away() {
+        let Ok(path) = std::env::var("SANGO_DUMP") else { return };
+        let dump = sango_core::Dump::open(&path).unwrap();
+        let card = std::env::temp_dir().join(format!("sango_encounter_added_{}", std::process::id()));
+        let zones = Zones::open(&dump, &card).unwrap();
+        let (game, _) = zones.with_tables();
+        let mut table = Encounter::default();
+        table.rates[0] = 10;
+        table.slots[0] = Slot { species: 25, form: 0, min_level: 3, max_level: 5 };
+        let empty: Vec<usize> = (0..zones.count()).filter(|zone| !game.contains(zone)).collect();
+        assert!(empty.len() > 300);
+        for zone in empty {
+            // The last files of the archive are not maps.
+            let parts = sango_core::bundle::ranges(&zones.pack(zone).unwrap().bytes).map_or(0, |ranges| ranges.len());
+            if parts <= PART_INDEX {
+                println!("file {zone} of {} is not a map ({parts} parts)", zones.count());
+                assert!(zone >= 536, "map {zone}");
+                continue;
+            }
+            zones.write(zone, &table).unwrap_or_else(|message| panic!("map {zone}: {message}"));
+            assert_eq!(zones.table(zone).unwrap().as_ref(), Some(&table), "map {zone}");
+            assert!(zones.file_of(zone).exists());
+            zones.reset(zone).unwrap();
+            assert_eq!(zones.table(zone).unwrap(), None, "map {zone}");
+            assert!(!zones.file_of(zone).exists(), "map {zone}: the file of the game is back");
+        }
+        let _ = std::fs::remove_dir_all(card);
     }
 
     #[test]
