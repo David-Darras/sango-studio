@@ -79,13 +79,16 @@ pub struct ScriptPage {
     scroll_assembly: bool,
     /// The line of the cursor of the assembly at the last frame: a new line is a new choice.
     cursor_line: Option<usize>,
+    /// True when the last frame showed a line of the choice in the Pawn text.
+    #[cfg(test)]
+    pawn_visible: bool,
     /// The tab "Create a script".
     creator: crate::create::Creator,
 }
 
 impl Default for ScriptPage {
     fn default() -> Self {
-        ScriptPage { history: Default::default(), reset_open: false, root: None, error: None, garcs: Vec::new(), items: Vec::new(), chosen: 0, tab: 0, text: String::new(), baseline: String::new(), built: None, status: None, search: String::new(), names: HashMap::new(), pawn: Vec::new(), assembly_lines: Vec::new(), pawn_from: String::new(), pawn_error: None, selected: None, scroll_pawn: false, scroll_assembly: false, cursor_line: None, creator: Default::default() }
+        ScriptPage { history: Default::default(), reset_open: false, root: None, error: None, garcs: Vec::new(), items: Vec::new(), chosen: 0, tab: 0, text: String::new(), baseline: String::new(), built: None, status: None, search: String::new(), names: HashMap::new(), pawn: Vec::new(), assembly_lines: Vec::new(), pawn_from: String::new(), pawn_error: None, selected: None, scroll_pawn: false, scroll_assembly: false, cursor_line: None, creator: Default::default(), #[cfg(test)] pawn_visible: false }
     }
 }
 
@@ -505,7 +508,9 @@ impl ScriptPage {
                 return;
             }
             ui.label(widget::hint("Pawn (read only)"));
-            let height = ui.text_style_height(&egui::TextStyle::Monospace) + 2.0;
+            // The choice can come from the click of this frame in the assembly: the one of the start of the frame is old.
+            let range = self.selected_range();
+            let height = ui.text_style_height(&egui::TextStyle::Monospace);
             let dark = ui.visuals().dark_mode;
             let plain = ui.visuals().text_color();
             let font = egui::TextStyle::Monospace.resolve(ui.style());
@@ -514,11 +519,17 @@ impl ScriptPage {
                 self.scroll_pawn = false;
                 if let Some(chosen) = range {
                     if let Some(row) = self.pawn.iter().position(|(_, at)| *at == Some(chosen.line)) {
-                        area = area.vertical_scroll_offset((row as f32 * height - 120.0).max(0.0));
+                        // The line goes in the middle of the view. The rows have a space between them.
+                        let step = height + ui.spacing().item_spacing.y;
+                        area = area.vertical_scroll_offset((row as f32 * step - (ui.available_height() - step) / 2.0).max(0.0));
                     }
                 }
             }
             let mut clicked = None;
+            #[cfg(test)]
+            {
+                self.pawn_visible = false;
+            }
             area.show_rows(ui, height, self.pawn.len(), |ui, rows| {
                 for row in rows {
                     let (line, at) = &self.pawn[row];
@@ -531,6 +542,10 @@ impl ScriptPage {
                     if chosen {
                         let rect = egui::Rect::from_min_max(egui::pos2(ui.min_rect().left(), response.rect.top()), egui::pos2(ui.max_rect().right(), response.rect.bottom()));
                         ui.painter().rect_filled(rect, 2.0, mark);
+                        #[cfg(test)]
+                        {
+                            self.pawn_visible |= ui.clip_rect().y_range().contains(response.rect.center().y);
+                        }
                     }
                     if response.clicked() {
                         // A line without instruction (a brace) chooses the line above it that has one.
@@ -733,6 +748,42 @@ mod test {
             .collect();
         assert_eq!(places.len(), 2);
         assert!(places[1] - places[0] > 20.0, "{places:?}");
+    }
+
+    #[test]
+    fn a_line_of_the_assembly_shows_its_pawn_line() {
+        let mut page = ScriptPage::default();
+        // A long script: the end of its text is far from the start.
+        page.text = format!(".code\n    proc\n{}    zero.pri\n    retn\n", "    zero.pri\n    stor.pri 0\n".repeat(300));
+        page.refresh_pawn();
+        assert!(page.pawn_error.is_none(), "{:?}", page.pawn_error);
+        let rows = page.pawn.len();
+        assert!(rows > 200, "{rows}");
+        let ctx = egui::Context::default();
+        let frame = |page: &mut ScriptPage| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 600.0))), ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| page.code_tab(ui));
+            });
+        };
+        frame(&mut page);
+        let editor = egui::Id::new("script_assembly_editor");
+        // The cursor goes down in the assembly, then up again: the Pawn text follows at once.
+        for part in [2, 3, 1] {
+            let row = rows * part / 4;
+            let at = page.pawn[..=row].iter().rev().find_map(|(_, at)| *at).unwrap();
+            let line = page.assembly_lines.iter().position(|a| *a == Some(at)).unwrap();
+            let place: usize = page.text.lines().take(line).map(|l| l.chars().count() + 1).sum();
+            let mut state = egui::text_edit::TextEditState::load(&ctx, editor).unwrap_or_default();
+            state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(place))));
+            state.store(&ctx, editor);
+            ctx.memory_mut(|memory| memory.request_focus(editor));
+            for _ in 0..3 {
+                frame(&mut page);
+            }
+            assert_eq!(page.cursor_line, Some(line));
+            assert!(page.pawn_visible, "the Pawn line of the line {line} of the assembly is not in the view");
+        }
     }
 
     #[test]
