@@ -1168,7 +1168,12 @@ fn param_widget(ui: &mut egui::Ui, id: &str, kind: ParamKind, value: &mut Value)
                 entries.extend(new);
             }
             let before = *v;
-            named_menu(ui, id, v, &entries, 300.0);
+            ui.horizontal(|ui| {
+                named_menu(ui, id, v, &entries, 300.0);
+                if kind == "effect" && *v > 0 {
+                    widget::link(ui, "Effect", *v as usize);
+                }
+            });
             let _ = asset_name;
             *v != before
         }
@@ -1197,6 +1202,20 @@ impl Module for Choreography {
 
     fn icon(&self) -> &str {
         if self.demo { "🎞" } else { "🎬" }
+    }
+
+    fn entry(&self) -> Option<usize> {
+        Some(self.file)
+    }
+
+    fn show_entry(&mut self, entry: usize) {
+        if entry != self.file {
+            self.file = entry;
+            self.choreography = None;
+            self.status = None;
+            self.selected = None;
+            self.history.clear();
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, session: &mut Session) {

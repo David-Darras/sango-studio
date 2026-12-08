@@ -927,6 +927,14 @@ impl Module for LevelingRate {
         "📈"
     }
 
+    fn entry(&self) -> Option<usize> {
+        Some(self.rate)
+    }
+
+    fn show_entry(&mut self, entry: usize) {
+        self.rate = entry;
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, session: &mut Session) {
         widget::set_page_focus(ui.ctx(), session.focus_page);
         widget::update_navigation(ui);

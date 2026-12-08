@@ -54,7 +54,7 @@ fn vs(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>, @location(2)
     var out: Out;
     out.position = u.matrix * vec4<f32>(position, 1.0);
     out.uv = uv;
-    out.colour = color;
+    out.color = color;
     out.world = position;
     return out;
 }
@@ -68,7 +68,7 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
     }
     let normal = normalize(cross(dpdx(in.world), dpdy(in.world)));
     let light = 0.6 + 0.4 * abs(dot(normal, normalize(vec3<f32>(0.4, 1.0, 0.3))));
-    var rgb = texel.rgb * in.colour.rgb * light;
+    var rgb = texel.rgb * in.color.rgb * light;
     if (u.params.y > 0.5) {
         rgb = mix(rgb, vec3<f32>(1.0, 0.85, 0.2), 0.55);
     }
@@ -90,13 +90,13 @@ struct Out {
 fn vs(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) color: vec4<f32>) -> Out {
     var out: Out;
     out.position = u.matrix * vec4<f32>(position, 1.0);
-    out.colour = color + vec4<f32>(uv.x * 0.0, 0.0, 0.0, 0.0);
+    out.color = color + vec4<f32>(uv.x * 0.0, 0.0, 0.0, 0.0);
     return out;
 }
 
 @fragment
 fn fs(in: Out) -> @location(0) vec4<f32> {
-    return in.colour;
+    return in.color;
 }
 "#;
 
@@ -4006,6 +4006,18 @@ impl Viewer {
             }
         }
         clicked
+    }
+}
+
+#[cfg(test)]
+mod test_shaders {
+    /// The graphics card reads the shaders only when the page opens: a wrong word in them then stops the application.
+    #[test]
+    fn the_shaders_are_correct() {
+        for shader in [super::SHADER, super::TILES_SHADER] {
+            let module = naga::front::wgsl::parse_str(shader).unwrap_or_else(|error| panic!("{}", error.emit_to_string(shader)));
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).expect("a valid shader");
+        }
     }
 }
 

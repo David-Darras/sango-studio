@@ -1046,6 +1046,16 @@ impl Learnset {
             ui.painter().rect_stroke(cell.shrink2(egui::vec2(0.0, 6.0)), egui::Rounding::same(6.0), egui::Stroke::new(1.0_f32, color::BORDER));
         }
         ui.painter().text(egui::pos2(cell.left() + 8.0, cell.center().y), egui::Align2::LEFT_CENTER, move_name(id), egui::FontId::proportional(15.0), color::TEXT);
+        // The link to the move, at the right of its name.
+        if id != 0 {
+            let at = egui::Rect::from_min_max(egui::pos2(cell.right() - 24.0, cell.top() + 6.0), egui::pos2(cell.right(), cell.bottom() - 6.0));
+            let link = ui.interact(at, interact_id.with("link"), egui::Sense::click());
+            let ink = if link.hovered() { color::ACCENT } else { color::MUTED };
+            ui.painter().text(at.center(), egui::Align2::CENTER_CENTER, "↗", egui::FontId::proportional(14.0), ink);
+            if link.on_hover_text("Open it in the page Move").clicked() {
+                widget::open_entry(ui.ctx(), "Move", id as usize);
+            }
+        }
         if let Some(pid) = popup_id {
             self.choose_move(ui, pid, &response, Some(id))
         } else {

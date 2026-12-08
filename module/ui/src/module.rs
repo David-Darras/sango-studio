@@ -41,6 +41,14 @@ pub trait Module {
         false
     }
 
+    /// The number of the entry that is open (a species, a move, a file), for the page history. None for a page without entries.
+    fn entry(&self) -> Option<usize> {
+        None
+    }
+
+    /// Opens the entry with this number: a link of another page or the page history asks for it.
+    fn show_entry(&mut self, _entry: usize) {}
+
     /// Draws the page in the central area.
     fn ui(&mut self, ui: &mut egui::Ui, session: &mut Session);
 }

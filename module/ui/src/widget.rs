@@ -175,8 +175,34 @@ pub fn missing_card(ui: &mut egui::Ui, message: &str) {
 
 /// Asks the application to show the page with this title (the title that the module gives).
 pub fn open_page(ctx: &egui::Context, title: &str) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new(OPEN_PAGE_KEY), title.to_string()));
+    ctx.data_mut(|d| {
+        d.remove::<usize>(egui::Id::new(OPEN_ENTRY_KEY));
+        d.insert_temp(egui::Id::new(OPEN_PAGE_KEY), title.to_string());
+    });
 }
+
+/// Asks the application to show an entry of the page with this title. The page opens it with [`crate::module::Module::show_entry`].
+pub fn open_entry(ctx: &egui::Context, title: &str, entry: usize) {
+    open_page(ctx, title);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(OPEN_ENTRY_KEY), entry));
+}
+
+/// A link to an entry of another page: a small button with an arrow, next to the field that names the entry.
+pub fn link(ui: &mut egui::Ui, title: &str, entry: usize) {
+    let (response, clicked) = button_response(ui, "↗", None);
+    response.on_hover_text(format!("Open it in the page {title}"));
+    if clicked {
+        open_entry(ui.ctx(), title, entry);
+    }
+}
+
+/// Takes the entry that goes with the page that was asked for (see [`open_entry`]).
+pub fn take_open_entry(ctx: &egui::Context) -> Option<usize> {
+    ctx.data_mut(|d| d.remove_temp::<usize>(egui::Id::new(OPEN_ENTRY_KEY)))
+}
+
+/// The key, in the memory of the interface, of the entry that was asked for.
+const OPEN_ENTRY_KEY: &str = "sango_open_entry";
 
 /// Takes the title of the page that was asked for, if any. The application calls it once per frame.
 pub fn take_open_page(ctx: &egui::Context) -> Option<String> {
@@ -1211,6 +1237,20 @@ mod test {
         assert_eq!(stepped(255.0, 1.0, 0.0, 255.0), 255.0);
         assert_eq!(stepped(0.0, -10.0, 0.0, 255.0), 0.0);
         assert_eq!(stepped(250.0, 10.0, 0.0, 255.0), 255.0);
+    }
+
+    #[test]
+    fn a_link_opens_its_entry_with_enter() {
+        let ctx = egui::Context::default();
+        let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        let _ = ctx.run(egui::RawInput { events: vec![enter], ..Default::default() }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                set_active_id(ui, ui.next_auto_id());
+                link(ui, "Move", 85);
+            });
+        });
+        assert_eq!(take_open_page(&ctx).as_deref(), Some("Move"));
+        assert_eq!(take_open_entry(&ctx), Some(85));
     }
 
     #[test]

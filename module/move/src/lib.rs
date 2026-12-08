@@ -624,6 +624,7 @@ impl Move {
                     let mut kind = (*value).clamp(0, 31) as u8;
                     sango_species_base::type_menu(ui, "move_type", &mut kind, None);
                     *value = kind as i32;
+                    widget::link(ui, "Type", kind as usize);
                 });
                 self.choice_line(ui, data, "category");
                 self.line(ui, data, "damage_kind", |ui, value, _| {
@@ -804,6 +805,11 @@ impl Move {
                 self.custom_language = language;
             } else {
                 self.texts.compact_ui(ui, session.sd.as_ref(), id, width);
+                // A new move has a card for its choreography instead (see `animation_card`).
+                ui.horizontal(|ui| {
+                    ui.label("Choreography").on_hover_text("The animation of the move in battle.");
+                    widget::link(ui, "Choreography", sango_choreography::file_of_move(id));
+                });
             }
         });
     }
@@ -1108,6 +1114,17 @@ impl Module for Move {
 
     fn icon(&self) -> &str {
         "💥"
+    }
+
+    fn entry(&self) -> Option<usize> {
+        Some(self.id)
+    }
+
+    fn show_entry(&mut self, entry: usize) {
+        if entry != self.id {
+            self.id = entry;
+            self.loaded = None;
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, session: &mut Session) {

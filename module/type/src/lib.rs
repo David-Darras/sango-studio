@@ -65,6 +65,8 @@ pub struct Type {
     tools: tools::Tools,
     /// The selected cell of the chart: the number of the attacking type and of the defending type.
     selected: (usize, usize),
+    /// The type that a link of another page asked for: its row has a frame until the user chooses a cell.
+    linked: Option<usize>,
     /// The English names of the types of the game, as the user has them.
     names: Vec<String>,
     /// The small window that draws an icon, when it is open.
@@ -86,6 +88,7 @@ impl Default for Type {
             status: None,
             tools: tools::Tools::default(),
             selected: (9, 11),
+            linked: None,
             names: Vec::new(),
             drawer: None,
         }
@@ -444,6 +447,7 @@ impl Type {
                 if response.clicked() || response.secondary_clicked() {
                     self.chart.set(attacking, defending, chart::next(value, response.secondary_clicked()));
                     selected = (row, column);
+                    self.linked = None;
                     widget::set_active_id(ui, grid_id);
                 }
                 let value = self.chart.get(attacking, defending);
@@ -467,6 +471,10 @@ impl Type {
                     response.on_hover_text(format!("{} attacking {}: {} (the game: {})", names[row], names[column], chart::text(value), game));
                 }
             }
+        }
+        if let Some(row) = self.linked.and_then(|linked| ids.iter().position(|&id| id == linked)) {
+            let line = egui::Rect::from_min_size(egui::pos2(rect.left(), rect.top() + HEAD_H + row as f32 * CELL_H), egui::vec2(HEAD_W + n as f32 * CELL_W, CELL_H));
+            ui.painter().rect_stroke(line, 6.0, egui::Stroke::new(2.0_f32, color::ACCENT));
         }
         // The keyboard.
         self.selected = (ids[selected.0], ids[selected.1]);
@@ -648,6 +656,15 @@ impl Module for Type {
 
     fn icon(&self) -> &str {
         "🔥"
+    }
+
+    fn entry(&self) -> Option<usize> {
+        Some(self.selected.0)
+    }
+
+    fn show_entry(&mut self, entry: usize) {
+        self.selected.0 = entry;
+        self.linked = Some(entry);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, session: &mut Session) {

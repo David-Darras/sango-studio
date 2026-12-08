@@ -3000,6 +3000,7 @@ dependencies = [
  "bytemuck",
  "eframe",
  "glam",
+ "naga",
  "png 0.17.16",
  "rfd",
  "sango-core",

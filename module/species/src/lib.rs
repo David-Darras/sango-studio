@@ -1749,6 +1749,13 @@ fn ability_picker(ui: &mut egui::Ui, id_salt: &str, value: &mut u8) {
     }
 }
 
+/// A link to an entry of another page. The entry 0 (no ability, no item) has no link.
+fn entry_link(ui: &mut egui::Ui, title: &str, entry: usize) {
+    if entry != 0 {
+        widget::link(ui, title, entry);
+    }
+}
+
 /// A drop-down list of items, with their pictures (see [`menus::item_menu`]).
 pub(crate) fn item_picker(ui: &mut egui::Ui, id_salt: &str, value: &mut u16) {
     menus::item_menu(ui, id_salt, value, 240.0, true);
@@ -1987,6 +1994,7 @@ fn group_characteristics(ui: &mut egui::Ui, d: &mut SpeciesData, shape: &mut u8)
                     let mut first = d.type_1;
                     type_menu(ui, "type_1", &mut first, None);
                     set_first_type(d, first);
+                    widget::link(ui, "Type", d.type_1 as usize);
                 },
             );
             line_with_note(
@@ -2000,6 +2008,7 @@ fn group_characteristics(ui: &mut egui::Ui, d: &mut SpeciesData, shape: &mut u8)
                 |ui| {
                     let first = d.type_1;
                     type_menu(ui, "type_2", &mut d.type_2, Some(first));
+                    widget::link(ui, "Type", d.type_2 as usize);
                 },
             );
             line_with_note(
@@ -2012,6 +2021,7 @@ fn group_characteristics(ui: &mut egui::Ui, d: &mut SpeciesData, shape: &mut u8)
                 }),
                 |ui| {
                     ability_picker(ui, "ability_1", &mut d.ability_1);
+                    entry_link(ui, "Ability", d.ability_1 as usize);
                 },
             );
             line_with_note(
@@ -2024,6 +2034,7 @@ fn group_characteristics(ui: &mut egui::Ui, d: &mut SpeciesData, shape: &mut u8)
                 }),
                 |ui| {
                     ability_picker(ui, "ability_2", &mut d.ability_2);
+                    entry_link(ui, "Ability", d.ability_2 as usize);
                 },
             );
             line_with_note(
@@ -2036,6 +2047,7 @@ fn group_characteristics(ui: &mut egui::Ui, d: &mut SpeciesData, shape: &mut u8)
                 }),
                 |ui| {
                     ability_picker(ui, "ability_hidden", &mut d.ability_hidden);
+                    entry_link(ui, "Ability", d.ability_hidden as usize);
                 },
             );
             line_with_note(
@@ -2072,6 +2084,7 @@ fn group_characteristics(ui: &mut egui::Ui, d: &mut SpeciesData, shape: &mut u8)
                 }),
                 |ui| {
                     item_picker(ui, "item_50", &mut d.item_50);
+                    entry_link(ui, "Item", d.item_50 as usize);
                 },
             );
             line_with_note(
@@ -2084,7 +2097,10 @@ fn group_characteristics(ui: &mut egui::Ui, d: &mut SpeciesData, shape: &mut u8)
                 }),
                 |ui| {
                     ui.vertical(|ui| {
-                        item_picker(ui, "item_5", &mut d.item_5);
+                        ui.horizontal(|ui| {
+                            item_picker(ui, "item_5", &mut d.item_5);
+                            entry_link(ui, "Item", d.item_5 as usize);
+                        });
                         ui.add_space(6.0);
                     });
                 },
@@ -2111,6 +2127,7 @@ fn group_characteristics(ui: &mut egui::Ui, d: &mut SpeciesData, shape: &mut u8)
                 }),
                 |ui| {
                     menu(ui, "leveling_rate", &mut d.leveling_rate, &rate_strs, 165.0);
+                    widget::link(ui, "Leveling Rate", d.leveling_rate as usize);
                 },
             );
             line_with_note(
@@ -2428,6 +2445,18 @@ impl Module for Species {
 
     fn icon(&self) -> &str {
         "🐾"
+    }
+
+    fn entry(&self) -> Option<usize> {
+        Some(form_key(self.species, self.form) as usize)
+    }
+
+    fn show_entry(&mut self, entry: usize) {
+        let (species, form) = from_form_key(entry as u16);
+        if (species, form) != (self.species, self.form) {
+            (self.species, self.form) = (species, form);
+            self.loaded = None;
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, session: &mut Session) {

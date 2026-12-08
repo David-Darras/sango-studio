@@ -15,3 +15,7 @@ glam = "0.29"
 png = "0.17"
 rfd.workspace = true
 serde_json = "1"
+
+[dev-dependencies]
+# To read the shaders in a test: the version that wgpu uses.
+naga = { version = "22", features = ["wgsl-in"] }

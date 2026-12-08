@@ -45,7 +45,41 @@ struct App {
     in_sight: Option<usize>,
     /// The list "Go to a page" (Ctrl+K), while it is open.
     jump: Option<Jump>,
+    /// The page history.
+    trail: Trail,
 }
+
+/// A step of the page history: a page and the entry that it showed.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Place {
+    page: usize,
+    entry: Option<usize>,
+}
+
+/// How the user goes to a page.
+#[derive(Clone, Copy)]
+enum Way {
+    /// A click, the list "Go to a page" or a link.
+    New,
+    /// The up and down arrows of the side bar.
+    Browse,
+    Back,
+    Forward,
+}
+
+/// The page history, as in a web browser.
+#[derive(Default)]
+struct Trail {
+    back: Vec<Place>,
+    forward: Vec<Place>,
+    /// The step that waits for the answer to the question about unsaved changes: the way, the entry to show and where the user was.
+    waiting: Option<(Way, Option<usize>, Place)>,
+    /// True while the open page was only passed by with the arrows of the side bar: it is not a step of the history.
+    passed: bool,
+}
+
+/// The most steps that the page history keeps.
+const HISTORY_LENGTH: usize = 64;
 
 /// The state of the list "Go to a page".
 #[derive(Default)]
@@ -76,7 +110,7 @@ impl App {
         let last = sango_core::remembered_page().and_then(|title| modules.iter().position(|m| m.title() == title));
         let current = std::env::var("SANGO_PAGE").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&i| i < modules.len()).or(last).unwrap_or(0);
         App { modules, current, session, frames: 0, side_bar_focus: true, warmed: 0, confirm_close: false,
-            pending_page: None, remembered: String::new(), in_sight: None, jump: None }
+            pending_page: None, remembered: String::new(), in_sight: None, jump: None, trail: Trail::default() }
     }
 
     /// All the pages, new and empty. The first one is Home. The pages go by section (see [`SECTIONS`]): the tools, what a Pokémon is,
@@ -156,6 +190,22 @@ impl App {
             let button = ui.add(egui::Button::new("Go to a page").min_size(egui::vec2(ui.available_width(), 0.0)).shortcut_text("Ctrl+K"));
             if button.on_hover_text("Opens a list of all the pages: type a part of a name, then Enter.").clicked() {
                 self.jump = Some(Jump::default());
+            }
+            // The page history, for the mouse: the keys use Alt+Left and Alt+Right.
+            let mut step = None;
+            ui.horizontal(|ui| {
+                let size = egui::vec2((ui.available_width() - ui.spacing().item_spacing.x) / 2.0, 0.0);
+                let back = ui.add_enabled(!self.trail.back.is_empty(), egui::Button::new("← Back").min_size(size));
+                if back.on_hover_text("The page that was open before (Alt+Left).").clicked() {
+                    step = Some(Way::Back);
+                }
+                let forward = ui.add_enabled(!self.trail.forward.is_empty(), egui::Button::new("Forward →").min_size(size));
+                if forward.on_hover_text("The page that Back left (Alt+Right).").clicked() {
+                    step = Some(Way::Forward);
+                }
+            });
+            if let Some(way) = step {
+                self.history_step(ctx, way);
             }
             ui.add_space(6.0);
             // The buttons scroll when the window is too low for all the pages.
@@ -286,16 +336,92 @@ impl App {
 
     /// Opens another page. When the open page has changes that are not saved, the window asks first (see [`App::page_guard`]).
     fn go_to(&mut self, ctx: &egui::Context, target: usize) {
-        if target == self.current || target >= self.modules.len() {
+        self.go(ctx, target, None, Way::New);
+    }
+
+    /// [`App::go_to`] with the entry that the page must show and the way, for the page history.
+    fn go(&mut self, ctx: &egui::Context, target: usize, entry: Option<usize>, way: Way) {
+        if target >= self.modules.len() {
             return;
         }
+        if target == self.current {
+            match way {
+                Way::Back => drop(self.trail.back.pop()),
+                Way::Forward => drop(self.trail.forward.pop()),
+                Way::New | Way::Browse => {}
+            }
+            if let Some(entry) = entry {
+                self.modules[target].show_entry(entry);
+            }
+            return;
+        }
+        let here = Place { page: self.current, entry: self.modules[self.current].entry() };
         if self.modules[self.current].unsaved() {
             self.pending_page = Some(target);
+            self.trail.waiting = Some((way, entry, here));
         } else {
-            self.current = target;
-            ctx.data_mut(|d| d.remove::<egui::Id>(egui::Id::new("sango_active_widget")));
+            self.arrive(ctx, target, entry, way, here);
         }
         ctx.request_repaint();
+    }
+
+    /// Shows the page and writes the step in the page history.
+    fn arrive(&mut self, ctx: &egui::Context, target: usize, entry: Option<usize>, way: Way, here: Place) {
+        let trail = &mut self.trail;
+        match way {
+            Way::New | Way::Browse => {
+                if !(matches!(way, Way::Browse) && trail.passed) {
+                    trail.back.push(here);
+                }
+                trail.forward.clear();
+            }
+            Way::Back => {
+                trail.back.pop();
+                trail.forward.push(here);
+            }
+            Way::Forward => {
+                trail.forward.pop();
+                trail.back.push(here);
+            }
+        }
+        trail.passed = matches!(way, Way::Browse);
+        // The arrows that come back to the page where they started make no step.
+        while trail.passed && trail.back.last().is_some_and(|place| place.page == target) {
+            trail.back.pop();
+        }
+        if trail.back.len() > HISTORY_LENGTH {
+            trail.back.remove(0);
+        }
+        self.current = target;
+        if let Some(entry) = entry {
+            self.modules[target].show_entry(entry);
+        }
+        ctx.data_mut(|d| d.remove::<egui::Id>(egui::Id::new("sango_active_widget")));
+    }
+
+    /// Goes to the page that was open before, or comes back from it.
+    fn history_step(&mut self, ctx: &egui::Context, way: Way) {
+        let steps = if matches!(way, Way::Back) { &self.trail.back } else { &self.trail.forward };
+        if let Some(&place) = steps.last() {
+            self.go(ctx, place.page, place.entry, way);
+        }
+    }
+
+    /// Alt+Left and Alt+Right, or the two side buttons of the mouse: the page history.
+    fn history_keys(&mut self, ctx: &egui::Context) {
+        if self.jump.is_some() || self.pending_page.is_some() {
+            return;
+        }
+        let (back, forward) = ctx.input_mut(|i| {
+            let back = i.consume_key(egui::Modifiers::ALT, egui::Key::ArrowLeft) || i.pointer.button_pressed(egui::PointerButton::Extra1);
+            let forward = i.consume_key(egui::Modifiers::ALT, egui::Key::ArrowRight) || i.pointer.button_pressed(egui::PointerButton::Extra2);
+            (back, forward)
+        });
+        if back {
+            self.history_step(ctx, Way::Back);
+        } else if forward {
+            self.history_step(ctx, Way::Forward);
+        }
     }
 
     /// Forgets the changes of a page: the page reads its files again, or it is made again from zero.
@@ -328,11 +454,15 @@ impl App {
     fn page_guard(&mut self, ctx: &egui::Context) {
         let Some(target) = self.pending_page else { return };
         match self.ask(ctx, self.current) {
-            Some(widget::Unsaved::Stay) => self.pending_page = None,
+            Some(widget::Unsaved::Stay) => {
+                self.pending_page = None;
+                self.trail.waiting = None;
+            }
             Some(_) => {
                 self.pending_page = None;
-                self.current = target;
-                ctx.data_mut(|d| d.remove::<egui::Id>(egui::Id::new("sango_active_widget")));
+                let here = Place { page: self.current, entry: None };
+                let (way, entry, here) = self.trail.waiting.take().unwrap_or((Way::New, None, here));
+                self.arrive(ctx, target, entry, way, here);
                 ctx.request_repaint();
             }
             None => {}
@@ -382,6 +512,12 @@ impl App {
             self.side_bar_focus = position.x < SIDE_BAR_WIDTH;
         }
 
+        self.history_keys(ctx);
+        // A page that the user works in is a step of the page history.
+        if !self.side_bar_focus {
+            self.trail.passed = false;
+        }
+
         if self.side_bar_focus {
             if !ctx.wants_keyboard_input() {
                 let step: isize = ctx.input_mut(|i| {
@@ -398,7 +534,7 @@ impl App {
                 });
                 if step != 0 {
                     let target = ((self.current as isize + step).rem_euclid(self.modules.len() as isize)) as usize;
-                    self.go_to(ctx, target);
+                    self.go(ctx, target, None, Way::Browse);
                 }
                 let enter_page = ctx.input_mut(|i| {
                     i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
@@ -470,19 +606,18 @@ impl App {
             ctx.request_repaint();
         }
 
-        // A page asked for another page by its title.
+        // A page asked for another page by its title, maybe for one of its entries.
         if let Some(title) = widget::take_open_page(ctx) {
+            let entry = widget::take_open_entry(ctx);
             if let Some(target) = self.modules.iter().position(|module| module.title() == title) {
                 self.side_bar_focus = false;
-                self.go_to(ctx, target);
+                self.go(ctx, target, entry, Way::New);
             }
         }
 
         if let Some(target) = ctx.data_mut(|d| d.remove_temp::<usize>(egui::Id::new("sango_switch_module"))) {
-            self.current = target;
             self.side_bar_focus = false;
-            ctx.data_mut(|d| d.remove::<egui::Id>(egui::Id::new("sango_active_widget")));
-            ctx.request_repaint();
+            self.go_to(ctx, target);
         }
     }
 }
@@ -607,6 +742,7 @@ mod test {
             side_bar_focus: false,
             confirm_close: false,
             pending_page: None,
+            trail: Default::default(),
             remembered: String::new(),
             in_sight: None,
             jump: None,
@@ -652,6 +788,81 @@ mod test {
         fn ui(&mut self, _ui: &mut egui::Ui, _session: &mut Session) {}
     }
 
+    /// A page with entries: it remembers the one that it shows.
+    struct Entries {
+        title: &'static str,
+        shown: std::rc::Rc<std::cell::Cell<usize>>,
+    }
+
+    impl Module for Entries {
+        fn title(&self) -> &str {
+            self.title
+        }
+        fn icon(&self) -> &str {
+            "E"
+        }
+        fn entry(&self) -> Option<usize> {
+            Some(self.shown.get())
+        }
+        fn show_entry(&mut self, entry: usize) {
+            self.shown.set(entry);
+        }
+        fn ui(&mut self, _ui: &mut egui::Ui, _session: &mut Session) {}
+    }
+
+    /// A link opens an entry of another page; Alt+Left and Alt+Right go back and forward in the pages, with their entries. The pages
+    /// that the arrows of the side bar only pass by are not steps of the history.
+    #[test]
+    fn links_and_the_page_history() {
+        let first = std::rc::Rc::new(std::cell::Cell::new(1));
+        let second = std::rc::Rc::new(std::cell::Cell::new(1));
+        let mut app = App {
+            modules: vec![Box::new(Entries { title: "First", shown: first.clone() }), Box::new(Entries { title: "Second", shown: second.clone() }), Box::new(Changed::default())],
+            current: 0,
+            session: Session::default(),
+            frames: 20,
+            warmed: 0,
+            side_bar_focus: false,
+            confirm_close: false,
+            pending_page: None,
+            trail: Default::default(),
+            remembered: String::new(),
+            in_sight: None,
+            jump: None,
+        };
+        let ctx = egui::Context::default();
+        let frame = |app: &mut App, key: Option<egui::Key>, modifiers: egui::Modifiers| {
+            let events = key.map(|key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }).into_iter().collect();
+            let _ = ctx.run(egui::RawInput { events, modifiers, ..Default::default() }, |ctx| app.update_ctx(ctx));
+        };
+        widget::open_entry(&ctx, "Second", 7);
+        frame(&mut app, None, egui::Modifiers::NONE);
+        assert_eq!((app.current, second.get()), (1, 7), "the link opens the entry");
+        first.set(3);
+        frame(&mut app, Some(egui::Key::ArrowLeft), egui::Modifiers::ALT);
+        assert_eq!((app.current, first.get()), (0, 1), "Back shows the page and the entry that were open");
+        second.set(2);
+        frame(&mut app, Some(egui::Key::ArrowRight), egui::Modifiers::ALT);
+        assert_eq!((app.current, second.get()), (1, 7), "Forward comes back");
+        // The arrows of the side bar pass by the pages: Back returns to where they started.
+        app.side_bar_focus = true;
+        frame(&mut app, Some(egui::Key::ArrowDown), egui::Modifiers::NONE);
+        frame(&mut app, Some(egui::Key::ArrowDown), egui::Modifiers::NONE);
+        assert_eq!(app.current, 0);
+        assert_eq!(app.trail.back.iter().map(|place| place.page).collect::<Vec<_>>(), [0, 1], "the page 2 was only passed by");
+        frame(&mut app, Some(egui::Key::ArrowLeft), egui::Modifiers::ALT);
+        assert_eq!(app.current, 1);
+    }
+
+    /// Every link of the pages names a page that is there.
+    #[test]
+    fn the_pages_of_the_links_exist() {
+        let pages = App::pages();
+        for title in ["Species", "Move", "Ability", "Item", "Type", "Leveling Rate", "Choreography", "Effect"] {
+            assert!(pages.iter().any(|page| page.title() == title), "{title}");
+        }
+    }
+
     /// Another page does not open while the open page has a change that is not saved: the window asks first.
     #[test]
     fn another_page_waits_for_the_answer_about_the_changes() {
@@ -664,6 +875,7 @@ mod test {
             side_bar_focus: true,
             confirm_close: false,
             pending_page: None,
+            trail: Default::default(),
             remembered: String::new(),
             in_sight: None,
             jump: None,
@@ -691,6 +903,7 @@ mod test {
             side_bar_focus: true,
             confirm_close: false,
             pending_page: None,
+            trail: Default::default(),
             remembered: String::new(),
             in_sight: None,
             jump: None,
@@ -742,6 +955,7 @@ mod test {
             side_bar_focus: false,
             confirm_close: false,
             pending_page: None,
+            trail: Default::default(),
             remembered: String::new(),
             in_sight: None,
             jump: None,
@@ -788,6 +1002,7 @@ mod test {
             side_bar_focus: true,
             confirm_close: false,
             pending_page: None,
+            trail: Default::default(),
             remembered: String::new(),
             in_sight: None,
             jump: None,
@@ -844,6 +1059,7 @@ mod test {
             side_bar_focus: true,
             confirm_close: false,
             pending_page: None,
+            trail: Default::default(),
             remembered: String::new(),
             in_sight: None,
             jump: None,
@@ -905,6 +1121,7 @@ mod test {
             side_bar_focus: false,
             confirm_close: false,
             pending_page: None,
+            trail: Default::default(),
             remembered: String::new(),
             in_sight: None,
             jump: None,
@@ -959,6 +1176,7 @@ mod test {
             side_bar_focus: false,
             confirm_close: false,
             pending_page: None,
+            trail: Default::default(),
             remembered: String::new(),
             in_sight: None,
             jump: None,
@@ -1012,6 +1230,7 @@ mod test {
             side_bar_focus: false,
             confirm_close: false,
             pending_page: None,
+            trail: Default::default(),
             remembered: String::new(),
             in_sight: None,
             jump: None,
@@ -1062,6 +1281,7 @@ mod test {
             side_bar_focus: true,
             confirm_close: false,
             pending_page: None,
+            trail: Default::default(),
             remembered: String::new(),
             in_sight: None,
             jump: None,
@@ -1135,6 +1355,7 @@ mod test {
             side_bar_focus: false,
             confirm_close: false,
             pending_page: None,
+            trail: Default::default(),
             remembered: String::new(),
             in_sight: None,
             jump: None,

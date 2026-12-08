@@ -1030,6 +1030,17 @@ impl Module for Item {
         "🎒"
     }
 
+    fn entry(&self) -> Option<usize> {
+        Some(self.item)
+    }
+
+    fn show_entry(&mut self, entry: usize) {
+        if entry != self.item {
+            self.item = entry;
+            self.loaded = None;
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, session: &mut Session) {
         widget::set_page_focus(ui.ctx(), session.focus_page);
         self.icon_editor_window(ui.ctx());

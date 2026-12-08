@@ -1353,6 +1353,14 @@ impl Module for EffectPage {
         "💫"
     }
 
+    fn entry(&self) -> Option<usize> {
+        Some(self.file)
+    }
+
+    fn show_entry(&mut self, entry: usize) {
+        self.choose(entry);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, session: &mut Session) {
         self.show(ui, session, true);
     }
