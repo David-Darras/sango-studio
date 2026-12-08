@@ -114,14 +114,8 @@ pub const GENDERS: [&str; 2] = ["Brendan", "May"];
 /// The length of an animation.
 pub const LENGTHS: [&str; 3] = ["The game chooses", "Long", "Short"];
 
-/// The kinds of battle.
-pub const FORMATS: [&str; 5] = ["Single", "Double", "Triple", "Rotation", "Horde"];
-
 /// The frames for a tile, by their place in the list of the plugin.
 pub const FRAMES: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "12"];
-
-/// The colors of the rain.
-pub const RAINS: [&str; 3] = ["Normal", "Toxic (purple)", "Radioactive (green)"];
 
 /// The kinds of tall grass.
 pub const GRASSES: [&str; 4] = ["All", "Green", "Ferns", "Ash"];
@@ -142,7 +136,7 @@ pub const WILD_STYLES: [&str; 2] = ["Each place has its own species", "A species
 pub const TABS: [&str; 9] = ["Graphics", "Start", "Battle", "Overworld", "Weather and time", "Maps", "Pokémon", "System", "Randomizer"];
 
 /// Every setting, in the order of the page.
-pub const SETTINGS: [Setting; 162] = [
+pub const SETTINGS: [Setting; 153] = [
     setting(0, "Outlines", "graphics.outlines", "Outlines", "The dark line around the 3D models. The game has it.", Kind::Switch(true)),
     setting(0, "Outlines", "graphics.outline_width", "Width of the outlines", "0: the width of the game.", Kind::Decimal { default: 0.0, min: 0.0, max: 10.0, step: 0.1 }),
     setting(0, "Outlines", "graphics.use_outline_color", "Another color for the outlines", "", Kind::Switch(false)),
@@ -174,12 +168,11 @@ pub const SETTINGS: [Setting; 162] = [
     setting(2, "Rules", "battle.one_mega_evolution", "One Mega Evolution in each battle", "", Kind::Switch(true)),
     setting(2, "Rules", "battle.unlimited_mega_evolution", "Every Mega Evolution is accepted", "Only when One Mega Evolution in each battle is off.", Kind::Switch(true)),
     setting(2, "Rules", "battle.same_catch_rate", "Same catch rate for every Ball", "", Kind::Switch(false)),
-    setting(2, "Rules", "battle.inverse_stats", "Physical and special stats swapped", "", Kind::Switch(false)),
-    setting(2, "Rules", "battle.metronome_only", "Every move is Metronome", "", Kind::Switch(false)),
     setting(2, "Rules", "battle.shared_team_hp", "The team faints together", "", Kind::Switch(false)),
     setting(2, "Rules", "battle.always_escape_wild", "Always run away from a wild Pokémon", "Run never fails in a wild battle, and no trapping ability or move stops it. A battle of the story that forbids it still forbids it.", Kind::Switch(false)),
     setting(2, "Rules", "battle.escape_from_trainers", "Run away from a trainer", "The Run command works in a trainer battle.", Kind::Switch(false)),
     setting(2, "Rules", "battle.dynamax", "Dynamax", "Adds a Dynamax button to the move choice (the Mega Evolution button moves to the left). Your Pokémon becomes big for 3 turns, once in a battle. Saving puts the new menu on the SD card.", Kind::Switch(false)),
+    setting(2, "Rules", "wild.inverse_teams", "Swap the two teams", "", Kind::Switch(false)),
     setting(2, "Screen", "battle.type_helper", "Effectiveness of the moves", "", Kind::Switch(false)),
     setting(2, "Screen", "battle.hp_gradient", "Color gradient of the HP bar", "", Kind::Switch(false)),
     setting(2, "Screen", "battle.real_sizes", "Pokémon at their real sizes", "", Kind::Switch(false)),
@@ -197,11 +190,6 @@ pub const SETTINGS: [Setting; 162] = [
     setting(2, "Animations", "battle.shiny_entry", "Bigger shiny effect", "", Kind::Switch(false)),
     setting(2, "Trainers", "battle.trainer_models", "Trainer models of X and Y", "It needs the files of the models on the SD card.", Kind::Switch(false)),
     setting(2, "Trainers", "battle.player_model", "Model of the player", "", Kind::Choice { default: 0, names: &PLAYER_MODELS }),
-    setting(2, "Wild battles", "wild.enabled", "Choose the wild Pokémon", "Every wild battle uses the values below.", Kind::Switch(false)),
-    setting(2, "Wild battles", "wild.species", "Wild Pokémon", "", Kind::Species(382)),
-    setting(2, "Wild battles", "wild.form", "Its form", "", Kind::Whole { default: 1, min: 0, max: 31 }),
-    setting(2, "Wild battles", "wild.format", "Kind of battle", "", Kind::Choice { default: 0, names: &FORMATS }),
-    setting(2, "Wild battles", "wild.inverse_teams", "Swap the two teams", "", Kind::Switch(false)),
     setting(3, "Walk", "overworld.run_animation", "Run animation for every character", "A character that runs and has no run animation walks faster.", Kind::Switch(false)),
     setting(3, "Walk", "overworld.auto_surf", "Surf by walking into water", "", Kind::Switch(false)),
     setting(3, "Walk", "overworld.fly_anywhere", "Fly from everywhere", "Inside and in the caves too.", Kind::Switch(false)),
@@ -224,8 +212,6 @@ pub const SETTINGS: [Setting; 162] = [
     setting(3, "People", "overworld.swarm", "People that circle the player", "", Kind::Switch(false)),
     setting(3, "People", "overworld.other_players", "Other players on the map", "", Kind::Switch(false)),
     setting(3, "People", "overworld.whos_that_pokemon", "Who's that Pokémon? game", "A character of Littleroot Town asks to name a Pokémon from its shape.", Kind::Switch(false)),
-    setting(3, "People", "overworld.example_characters", "Example characters of the plugin", "", Kind::Switch(false)),
-    setting(3, "Sango Studio", "overworld.reload_changed_map", "Reload the map after a change", "When you save the events or the wild Pokémon of the current map, the map loads again at your next step.", Kind::Switch(false)),
     setting(3, "Fly on a Pokémon", "flight.enabled", "Fly on a Pokémon", "", Kind::Switch(false)),
     setting(3, "Fly on a Pokémon", "flight.species", "Flying Pokémon", "", Kind::Species(398)),
     setting(3, "Fly on a Pokémon", "flight.size", "Its size", "", Kind::Decimal { default: 0.5, min: 0.1, max: 3.0, step: 0.1 }),
@@ -240,7 +226,6 @@ pub const SETTINGS: [Setting; 162] = [
     setting(3, "Ride a Pokémon", "ride.back", "Seat to the back", "", Kind::Decimal { default: 46.0, min: -100.0, max: 200.0, step: 2.0 }),
     setting(4, "Weather", "weather.keep_indoors", "Weather inside the buildings", "", Kind::Switch(false)),
     setting(4, "Weather", "weather.ignore_zone", "Maps do not change the weather", "", Kind::Switch(false)),
-    setting(4, "Weather", "weather.rain_color", "Color of the rain", "", Kind::Choice { default: 0, names: &RAINS }),
     setting(4, "Time", "time.enabled", "Choose the time of the day", "", Kind::Switch(false)),
     setting(4, "Time", "time.hour", "Hour", "", Kind::Whole { default: 12, min: 0, max: 23 }),
     setting(4, "Time", "time.minute", "Minute", "", Kind::Whole { default: 0, min: 0, max: 59 }),
