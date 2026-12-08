@@ -222,6 +222,23 @@ enum Grip {
     End,
 }
 
+/// The room, in points, at each side of a bar that still holds its edge.
+const EDGE_OUTSIDE: f32 = 4.0;
+
+/// What a drag that starts at `x` holds, for a bar from `left` to `right`: an edge near an end (inside or just outside the
+/// bar), else the whole bar. A very short bar is held whole from inside, and by its ends from just outside.
+fn grip_at(left: f32, right: f32, x: f32) -> Grip {
+    let width = right - left;
+    let inside = if width < 12.0 { 0.0 } else { (width / 3.0).min(8.0) };
+    if x < left + inside {
+        Grip::Start
+    } else if x > right - inside {
+        Grip::End
+    } else {
+        Grip::Move
+    }
+}
+
 /// A drag that is on: the step, what the mouse holds, the frames of the step when the drag started, and where the mouse was.
 #[derive(Clone, Copy, Debug)]
 struct Grab {
@@ -699,20 +716,20 @@ impl Choreography {
                         let chosen = self.selected == Some(place);
                         let (x0, x1) = (origin.x + step.start as f32 * self.zoom, origin.x + step.end.max(step.start) as f32 * self.zoom);
                         let bar = egui::Rect::from_min_max(egui::pos2(x0, top + 3.0), egui::pos2(x1.max(x0 + 4.0), top + ROW - 3.0));
-                        // A bar that is very short is still easy to catch.
-                        let hit = bar.expand2(egui::vec2(((10.0 - bar.width()) / 2.0).max(0.0), 0.0));
+                        // The edges are also held from just outside the bar.
+                        let hit = bar.expand2(egui::vec2(EDGE_OUTSIDE, 0.0));
                         let response = ui.interact(hit, ui.id().with(("choreography_bar", place)), egui::Sense::click_and_drag());
-                        let edge = (hit.width() / 3.0).min(7.0);
-                        let grip_at = |at: egui::Pos2| if hit.width() < 14.0 || (at.x > hit.left() + edge && at.x < hit.right() - edge) { Grip::Move } else if at.x <= hit.left() + edge { Grip::Start } else { Grip::End };
+                        let held = ui.data(|d| d.get_temp::<Grab>(grab_key)).filter(|grab| grab.place == place);
                         if let Some(at) = response.hover_pos() {
-                            ui.ctx().set_cursor_icon(match grip_at(at) {
+                            ui.ctx().set_cursor_icon(match held.map_or_else(|| grip_at(bar.left(), bar.right(), at.x), |grab| grab.grip) {
                                 Grip::Move => egui::CursorIcon::Grab,
                                 _ => egui::CursorIcon::ResizeHorizontal,
                             });
                         }
                         if response.drag_started() {
-                            if let Some(at) = response.interact_pointer_pos() {
-                                ui.data_mut(|d| d.insert_temp(grab_key, Grab { place, grip: grip_at(at), start: step.start, end: step.end, x: at.x }));
+                            // A drag is known after the mouse moved: what it holds is under the place of the press.
+                            if let Some(at) = ui.input(|i| i.pointer.press_origin()).or(response.interact_pointer_pos()) {
+                                ui.data_mut(|d| d.insert_temp(grab_key, Grab { place, grip: grip_at(bar.left(), bar.right(), at.x), start: step.start, end: step.end, x: at.x }));
                                 self.selected = Some(place);
                                 widget::set_active_id(ui, keys);
                             }
@@ -737,6 +754,10 @@ impl Choreography {
                         painter.rect_filled(bar, 3.0, colour);
                         if chosen {
                             painter.rect_stroke(bar.expand(1.0), 3.0, egui::Stroke::new(2.0_f32, color::TEXT));
+                        }
+                        #[cfg(test)]
+                        if chosen {
+                            ui.data_mut(|d| d.insert_temp(egui::Id::new("choreography_chosen_bar"), bar));
                         }
                         // The ends of the bar show where to hold it to stretch it.
                         if bar.width() >= 16.0 && (chosen || response.hovered()) {
@@ -1023,19 +1044,45 @@ fn note_of(name: &str) -> Option<&'static str> {
     })
 }
 
-/// A color of a step: a square that opens the color picker, then the three numbers for an exact color (1 is the full light, a
-/// bigger number glows).
+/// The text `#RRGGBB` of a color.
+fn hex_of(rgb: [u8; 3]) -> String {
+    format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2])
+}
+
+/// The color of a text `#RRGGBB`, with or without the `#`.
+fn hex_color(text: &str) -> Option<[u8; 3]> {
+    let digits = text.trim().trim_start_matches('#');
+    if digits.len() != 6 || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let value = u32::from_str_radix(digits, 16).ok()?;
+    Some([(value >> 16) as u8, (value >> 8) as u8, value as u8])
+}
+
+/// A color of a step: a square that opens the color picker, then the code `#RRGGBB` for an exact color. The file has one
+/// number from 0 to 1 for each part; it changes only when the user changes the color.
 fn colour_widget(ui: &mut egui::Ui, parts: &mut [f32; 3]) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
-        let mut shown = parts.map(|part| part.clamp(0.0, 1.0));
-        if egui::color_picker::color_edit_button_rgb(ui, &mut shown).on_hover_text("Choose the color").changed() {
-            *parts = shown;
+        let mut rgb = parts.map(|part| (part.clamp(0.0, 1.0) * 255.0).round() as u8);
+        if egui::color_picker::color_edit_button_srgb(ui, &mut rgb).on_hover_text("Choose the color").changed() {
+            *parts = rgb.map(|byte| f32::from(byte) / 255.0);
             changed = true;
         }
-        for (name, part) in ["R", "G", "B"].iter().zip(parts.iter_mut()) {
-            ui.label(widget::hint(name));
-            changed |= ui.add(egui::DragValue::new(part).speed(0.01).max_decimals(3)).changed();
+        // The text stays as typed while the box has the keys, also when it is not a whole code yet.
+        let id = ui.next_auto_id();
+        let mut typed = ui.data(|data| data.get_temp::<String>(id)).unwrap_or_else(|| hex_of(rgb));
+        let response = ui.add(egui::TextEdit::singleline(&mut typed).font(egui::TextStyle::Monospace).char_limit(7).desired_width(70.0));
+        if response.changed() {
+            if let Some(rgb) = hex_color(&typed) {
+                *parts = rgb.map(|byte| f32::from(byte) / 255.0);
+                changed = true;
+            }
+        }
+        if response.has_focus() {
+            ui.data_mut(|data| data.insert_temp(id, typed));
+        } else {
+            ui.data_mut(|data| data.remove::<String>(id));
         }
     });
     changed
@@ -1413,6 +1460,33 @@ mod order_test {
             });
         }
 
+        fn pointer(&mut self, event: egui::Event) {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 2400.0))), events: vec![event], ..Default::default() };
+            let Page { page, session, ctx } = self;
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    widget::set_page_focus(ui.ctx(), true);
+                    widget::update_navigation(ui);
+                    page.ui(ui, session);
+                });
+            });
+        }
+
+        /// A drag of the mouse from a place to another one.
+        fn drag(&mut self, from: egui::Pos2, to: egui::Pos2) {
+            let press = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            self.pointer(egui::Event::PointerMoved(from));
+            // The pointer rests: at its first frame, the box of the step is still under it.
+            for _ in 0..3 {
+                self.draw(None);
+            }
+            self.pointer(press(from, true));
+            self.pointer(egui::Event::PointerMoved(from.lerp(to, 0.5)));
+            self.pointer(egui::Event::PointerMoved(to));
+            self.pointer(press(to, false));
+            self.draw(None);
+        }
+
         fn steps(&self) -> &[move_choreography::Step] {
             &self.page.choreography.as_ref().unwrap().steps
         }
@@ -1462,6 +1536,38 @@ mod order_test {
         assert!(added && later && earlier, "added {added}, later {later}, earlier {earlier}");
     }
 
+    /// With the dump: the mouse pulls an end of a bar inward, past the middle of the grip, and the other end stays. The
+    /// middle of the bar moves the whole step.
+    #[test]
+    fn the_mouse_stretches_a_bar_by_its_end() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        for (end_held, from_end) in [(Grip::Start, 2.0), (Grip::End, 2.0), (Grip::Move, 0.0)] {
+            let mut page = Page::new(&root);
+            let long = page.steps().iter().position(|s| s.end - s.start >= 20).expect("a long step");
+            page.page.selected = Some(long);
+            // The timeline scrolls to the chosen step: its place is read when it rests.
+            for _ in 0..20 {
+                page.draw(None);
+            }
+            let before = page.steps()[long].clone();
+            let bar = page.ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("choreography_chosen_bar"))).expect("the bar");
+            let pixels = 5.0 * page.page.zoom;
+            let (from, delta) = match end_held {
+                Grip::Start => (egui::pos2(bar.left() + from_end, bar.center().y), pixels),
+                Grip::End => (egui::pos2(bar.right() - from_end, bar.center().y), -pixels),
+                Grip::Move => (bar.center(), pixels),
+            };
+            page.drag(from, from + egui::vec2(delta, 0.0));
+            let now = page.steps()[page.page.selected.unwrap()].clone();
+            let wanted = match end_held {
+                Grip::Start => (before.start + 5, before.end),
+                Grip::End => (before.start, before.end - 5),
+                Grip::Move => (before.start + 5, before.end + 5),
+            };
+            assert_eq!((now.start, now.end), wanted, "{end_held:?}");
+        }
+    }
+
     fn step(kind_name: &str, start: i32, end: i32) -> move_choreography::Step {
         let kind = schema::KINDS.iter().find(|kind| kind.name == kind_name).expect("a type of step of this name");
         move_choreography::MoveChoreography::new_step(kind.number, start, end).unwrap()
@@ -1477,6 +1583,30 @@ mod order_test {
     }
 
     /// The mouse holds the middle of a bar to move it, an end to stretch it. Nothing goes before the first frame or crosses the other end.
+    #[test]
+    fn the_ends_of_a_bar_stretch_it_and_its_middle_moves_it() {
+        // A long bar: 8 points at each end, inside or just outside.
+        assert_eq!(grip_at(100.0, 200.0, 97.0), Grip::Start);
+        assert_eq!(grip_at(100.0, 200.0, 106.0), Grip::Start);
+        assert_eq!(grip_at(100.0, 200.0, 150.0), Grip::Move);
+        assert_eq!(grip_at(100.0, 200.0, 194.0), Grip::End);
+        assert_eq!(grip_at(100.0, 200.0, 203.0), Grip::End);
+        // A very short bar moves from inside, and is stretched from just outside.
+        assert_eq!(grip_at(100.0, 104.0, 102.0), Grip::Move);
+        assert_eq!(grip_at(100.0, 104.0, 98.0), Grip::Start);
+        assert_eq!(grip_at(100.0, 104.0, 106.0), Grip::End);
+    }
+
+    #[test]
+    fn a_color_is_read_and_written_as_a_code() {
+        assert_eq!(hex_of([255, 128, 0]), "#FF8000");
+        assert_eq!(hex_color("#ff8000"), Some([255, 128, 0]));
+        assert_eq!(hex_color("00FF10"), Some([0, 255, 16]));
+        assert_eq!(hex_color("#FF80"), None);
+        assert_eq!(hex_color("#GG0000"), None);
+        assert_eq!(hex_color("+12345"), None);
+    }
+
     #[test]
     fn a_drag_moves_or_stretches_a_step() {
         assert_eq!(dragged(Grip::Move, 10, 20, 5), (15, 25));
