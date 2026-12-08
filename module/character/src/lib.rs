@@ -40,6 +40,9 @@ use store::{Loaded, Store};
 /// The size of the picture of the model, in pixels.
 const SIZE: usize = 360;
 
+/// The model that the page opens on: Battle Chateau Noble A.
+const FIRST_MODEL: usize = 34;
+
 /// The lists of the models: the models that the user changed come first.
 fn groups(labels: &[String], changed: &[usize]) -> Vec<Group> {
     let mut result = Vec::new();
@@ -84,7 +87,7 @@ impl Default for Character {
             store: None,
             error: None,
             labels: Vec::new(),
-            chosen: 172,
+            chosen: FIRST_MODEL,
             loaded: None,
             load_error: None,
             camera: Camera::default(),
@@ -347,21 +350,7 @@ impl Module for Character {
         }
         ui.add_space(6.0);
         egui::ScrollArea::vertical().id_salt("character_scroll").auto_shrink([false, false]).show(ui, |ui| {
-            widget::card(ui, |ui| {
-                // What is said about the model is beside it when there is room, else under it.
-                let beside = ui.available_width() >= SIZE as f32 + 360.0;
-                let layout = if beside { egui::Layout::left_to_right(egui::Align::TOP) } else { egui::Layout::top_down(egui::Align::LEFT) };
-                ui.with_layout(layout, |ui| {
-                    self.preview(ui);
-                    ui.vertical(|ui| {
-                        ui.set_max_width(520.0);
-                        if self.loaded.is_some() {
-                            ui.label(widget::title(self.labels.get(self.chosen).map_or("", |s| s.as_str())));
-                        }
-                        ui.add_space(6.0);
-                    });
-                });
-            });
+            self.preview(ui);
         });
     }
 }
@@ -371,6 +360,16 @@ mod test {
     use super::*;
 
     /// With the dump: every character goes out and comes back without a change.
+    #[test]
+    fn the_page_opens_on_a_noble_of_the_battle_chateau() {
+        assert!(names::NAMES.contains(&(FIRST_MODEL as u16, "Battle Chateau Noble A")));
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let mut page = Character::default();
+        page.open(&Dump::open(&root).unwrap());
+        page.load(None);
+        assert!(page.loaded.is_some(), "{:?}", page.load_error);
+    }
+
     #[test]
     fn all_the_characters_go_out_and_come_back() {
         let Ok(root) = std::env::var("SANGO_DUMP") else { return };
