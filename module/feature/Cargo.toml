@@ -6,6 +6,7 @@ license.workspace = true
 description = "The Features page of Sango Studio: turns features of the plugin on or off."
 
 [dependencies]
+sango-character.workspace = true
 sango-core.workspace = true
 sango-zone.workspace = true
 sango-ui.workspace = true

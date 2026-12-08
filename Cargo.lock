@@ -2855,6 +2855,7 @@ name = "sango-feature"
 version = "0.1.0"
 dependencies = [
  "rfd",
+ "sango-character",
  "sango-core",
  "sango-layout",
  "sango-species",

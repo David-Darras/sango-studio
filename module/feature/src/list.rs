@@ -32,6 +32,8 @@ pub enum Kind {
     Color(u32),
     /// The number of a species.
     Species(u16),
+    /// The number of the model of a character of the overworld.
+    Character(u16),
 }
 
 /// A value of the file.
@@ -48,7 +50,7 @@ impl Kind {
         match self {
             Kind::Switch(on) => Value::Switch(on),
             Kind::Whole { default, .. } | Kind::Choice { default, .. } => Value::Whole(default),
-            Kind::Species(species) => Value::Whole(i32::from(species)),
+            Kind::Species(species) | Kind::Character(species) => Value::Whole(i32::from(species)),
             Kind::Decimal { default, .. } => Value::Decimal(default),
             Kind::Color(color) => Value::Color(color),
         }
@@ -61,7 +63,7 @@ impl Kind {
             Kind::Switch(_) => Some(Value::Switch(["1", "on", "true", "yes"].iter().any(|word| text.eq_ignore_ascii_case(word)))),
             Kind::Whole { min, max, .. } => text.parse().ok().filter(|v| (min..=max).contains(v)).map(Value::Whole),
             Kind::Choice { names, .. } => text.parse().ok().filter(|&v: &i32| v >= 0 && (v as usize) < names.len()).map(Value::Whole),
-            Kind::Species(_) => text.parse().ok().filter(|v| (1..=2000).contains(v)).map(Value::Whole),
+            Kind::Species(_) | Kind::Character(_) => text.parse().ok().filter(|v| (1..=2000).contains(v)).map(Value::Whole),
             Kind::Decimal { min, max, .. } => text.parse().ok().filter(|v: &f32| (min..=max).contains(v)).map(Value::Decimal),
             Kind::Color(_) => (text.len() == 6).then(|| u32::from_str_radix(text, 16).ok()).flatten().map(Value::Color),
         }
@@ -108,6 +110,8 @@ pub const PLAYER_MODELS: [&str; 29] = ["Game Model", "Serena", "Calem", "Malva",
 /// The chances of a shiny Pokémon.
 pub const SHINY_RATES: [&str; 22] = ["Chance of the game", "1/1", "1/2", "1/4", "1/8", "1/16", "1/32", "1/64", "1/128", "1/256", "1/512", "1/1024", "1/2048", "1/4096", "1/8192", "1/16384", "1/32768", "1/65536", "1/131072", "1/262144", "1/524288", "1/1048576"];
 
+/// The cameras of the overworld, in the order of the plugin.
+pub const CAMERAS: [&str; 5] = ["Camera of the game", "Third person", "Orbit", "From above", "First person"];
 /// The two players.
 pub const GENDERS: [&str; 2] = ["Brendan", "May"];
 
@@ -154,7 +158,7 @@ pub const TITLE_PAGE: usize = usize::MAX;
 pub const TITLE_KEYS: &str = "title.";
 
 /// Every setting, in the order of the page.
-pub const SETTINGS: [Setting; 151] = [
+pub const SETTINGS: [Setting; 153] = [
     setting(TITLE_PAGE, "Title screen", "title.top_video", "Video of the top screen", "Title Alpha Sapphire is the one of the game. The page Title Screen changes the videos of both title screens.", Kind::Choice { default: 3, names: &VIDEOS }),
     setting(TITLE_PAGE, "Title screen", "title.bottom_video", "Video of the bottom screen", "Primo Kyogre is the one of the game; Primo Groudon is the one of Omega Ruby.", Kind::Choice { default: 86, names: &VIDEOS }),
     setting(TITLE_PAGE, "Title screen", "title.cry_species", "Cry when the player presses a button", "Kyogre in the game.", Kind::Species(382)),
@@ -217,7 +221,8 @@ pub const SETTINGS: [Setting; 151] = [
     setting(3, "Walk", "overworld.run_frames", "Running speed", "100 % is the speed of the game.", Kind::Choice { default: 3, names: &RUN_SPEEDS }),
     setting(3, "Fishing", "overworld.fishing_instant_bite", "Instant bite", "The fish bites at once after the cast. The game still decides if a Pokémon comes.", Kind::Switch(false)),
     setting(3, "Fishing", "overworld.fishing_no_escape", "The fish never escapes", "You have all the time to pull the rod when the fish bites.", Kind::Switch(false)),
-    setting(3, "Camera", "camera.distance", "Third person: distance", "Third person camera: how far behind the player it is. The menu of the plugin chooses the camera.", Kind::Decimal { default: 152.0, min: 0.0, max: 1000.0, step: 5.0 }),
+    setting(3, "Camera", "camera.mode", "Camera in the overworld", "First person: Up walks forward, L and R turn. The sizes below are for the camera of the same name.", Kind::Choice { default: 0, names: &CAMERAS }),
+    setting(3, "Camera", "camera.distance", "Third person: distance", "Third person camera: how far behind the player it is.", Kind::Decimal { default: 152.0, min: 0.0, max: 1000.0, step: 5.0 }),
     setting(3, "Camera", "camera.height", "Third person: height", "Third person camera: how high it is.", Kind::Decimal { default: 32.0, min: -500.0, max: 1000.0, step: 5.0 }),
     setting(3, "Camera", "camera.shoulder", "Third person: shoulder", "Third person camera: how far to the side of the player it is.", Kind::Decimal { default: 30.0, min: -500.0, max: 500.0, step: 5.0 }),
     setting(3, "Camera", "camera.eye_height", "First person: eye height", "First person camera: the height of the eyes.", Kind::Decimal { default: 30.0, min: -500.0, max: 500.0, step: 1.0 }),
@@ -226,7 +231,8 @@ pub const SETTINGS: [Setting; 151] = [
     setting(3, "Camera", "camera.orbit_height", "Orbit: height", "Orbit camera: how high it is.", Kind::Decimal { default: 200.0, min: -500.0, max: 2000.0, step: 10.0 }),
     setting(3, "Camera", "camera.orbit_speed", "Orbit: speed", "Orbit camera: how fast it turns.", Kind::Decimal { default: 0.005, min: 0.0, max: 0.1, step: 0.001 }),
     setting(3, "People", "overworld.following_pokemon", "Pokémon that follows the player", "The first Pokémon of the team walks near you. L plays a battle animation, R a Pokémon-Amie animation.", Kind::Switch(false)),
-    setting(3, "People", "overworld.nurse_follower", "Nurse that follows the player", "A nurse follows you. Talk to the nurse to heal the team.", Kind::Switch(false)),
+    setting(3, "People", "overworld.nurse_follower", "Healer that follows the player", "A character follows you. Talk to it to heal the team.", Kind::Switch(false)),
+    setting(3, "People", "overworld.nurse_model", "Character of the healer", "The character that follows you. A change shows at the next map.", Kind::Character(280)),
     setting(3, "People", "overworld.swarm", "People that circle the player", "The people of the map follow you in a circle.", Kind::Switch(false)),
     setting(3, "People", "overworld.other_players", "Other players on the map", "Shows on the map the players of the other consoles that play with you through the plugin.", Kind::Switch(false)),
     setting(3, "People", "overworld.whos_that_pokemon", "Who's that Pokémon? game", "A character of Littleroot Town asks to name a Pokémon from its shape.", Kind::Switch(false)),

@@ -17,6 +17,8 @@
 
 use crate::list::{self, Choices, Kind, Setting, Value, NEW_GAME, OVERWORLD, OVERWORLD_PARTS, PATH, SETTINGS, TABS, TITLE_KEYS};
 use crate::new_game::{self, StartMap};
+use sango_character::names;
+use sango_ui::picker::{picker, Group};
 use sango_core::{Dump, SdCard};
 use sango_ui::history::History;
 use sango_ui::theme::color;
@@ -93,6 +95,16 @@ fn choice_menu(ui: &mut egui::Ui, key: &str, value: &mut i32, names: &[&str]) {
     focus::combo_arrows(ui, &combo.response, value, &values);
 }
 
+/// A menu of the characters of the overworld, with a search.
+fn character_menu(ui: &mut egui::Ui, key: &str, value: &mut i32) {
+    let mut model = u16::try_from(*value).unwrap_or(0);
+    let shown = names::NAMES.iter().find(|(id, _)| *id == model).map_or_else(|| format!("Character {model}"), |(_, name)| name.to_string());
+    let build = || vec![Group { title: String::new(), entries: names::NAMES.iter().filter(|(id, _)| *id != 0).map(|(id, name)| (*id, name.to_string())).collect() }];
+    if picker(ui, &format!("feature_character_{key}"), &shown, 260.0, &mut model, None, build) {
+        *value = i32::from(model);
+    }
+}
+
 /// The text of a color: `#rrggbb`.
 fn hex_text(rgb: u32) -> String {
     format!("#{:06x}", rgb & 0xFF_FFFF)
@@ -144,6 +156,7 @@ fn value_widget(ui: &mut egui::Ui, setting: &Setting, value: &mut Value) {
             widget::spin(ui, number, f64::from(min), f64::from(max));
         }
         (Kind::Choice { names, .. }, Value::Whole(number)) => choice_menu(ui, setting.key, number, names),
+        (Kind::Character(_), Value::Whole(number)) => character_menu(ui, setting.key, number),
         (Kind::Species(_), Value::Whole(number)) => {
             let mut chosen = ((*number).max(1) as usize, 0);
             // The plugin takes a species: the first form of each one.

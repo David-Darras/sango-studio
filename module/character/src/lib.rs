@@ -22,7 +22,7 @@
 //! A change is a whole pack of the archive on the SD card (`overworld/model/<pack>.bin`, see `store.rs`). The plugin gives it to the game
 //! in place of the pack: restart the game after a change.
 
-mod names;
+pub mod names;
 pub mod store;
 
 use sango_core::model::Texture;
