@@ -198,7 +198,7 @@ pub const SETTINGS: [Setting; 152] = [
     setting(2, "Rules", "wild.inverse_teams", "Swap the two teams", "You battle with the team of the opponent, and the opponent battles with your team.", Kind::Switch(false)),
     setting(2, "Screen", "battle.type_helper", "Effectiveness of the moves", "Shows how effective each move is against the opponent.", Kind::Switch(false)),
     setting(2, "Screen", "battle.hp_gradient", "Color gradient of the HP bar", "The HP bar goes from magenta when the HP is low to cyan when it is full.", Kind::Switch(false)),
-    setting(2, "Screen", "battle.real_sizes", "Pokémon at their real sizes", "Each Pokémon has its true size in a battle: the big ones are much bigger. A Pokémon that flies comes down to the ground.", Kind::Switch(false)),
+    setting(2, "Screen", "battle.real_sizes", "Pokémon at their real sizes", "Each Pokémon has its true size: the big ones are much bigger in a battle, and a Pokémon that flies comes down to the ground. In the Boxes, the Summary screen and the Pokédex, a small Pokémon is smaller in its frame.", Kind::Switch(false)),
     setting(2, "Screen", "battle.no_shader", "No shader in battle", "Draws the battle without its shaders.", Kind::Switch(false)),
     setting(2, "Screen", "battle.fixed_camera", "Idle camera that does not move", "While a battle waits for a command, the camera stays still. No split view and no camera animation.", Kind::Switch(false)),
     setting(2, "Screen", "battle.trainer_models", "Trainer models of X and Y", "The trainers that have a model of X and Y show it in a battle. It needs the pack of these models on the SD card.", Kind::Switch(false)),
