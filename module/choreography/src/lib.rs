@@ -99,8 +99,10 @@ pub struct Choreography {
     error: Option<String>,
     /// The name of each file of the archive.
     names: Vec<String>,
-    /// The sounds that the choreographies of the game play, for the menu of a sound.
-    sounds: Vec<(i32, String)>,
+    /// The sound effects of the game, for the menu of a sound.
+    sounds: Vec<(i32, usize, String)>,
+    /// The sound effects of the sound archive of the dump, with their names.
+    effect_sounds: Vec<sango_music::sound_names::EffectSound>,
     /// The names of the moves that the lists were made with (see `live::generation`).
     names_generation: u64,
     file: usize,
@@ -146,7 +148,7 @@ struct NewChoreography {
 
 impl Default for Choreography {
     fn default() -> Self {
-        Choreography { reset_open: false, garc: None, root: None, error: None, names: Vec::new(), sounds: Vec::new(), names_generation: 0, file: FILE_OF_NO_MOVE + 1, choreography: None, baseline: Vec::new(), selected: None, zoom: 6.0, status: None, new_kind: 1, pending_file: None, history: Default::default(), viewer: None, shown_step: None, cut_frames: (0, 0), extra: Vec::new(), extra_for: None, effect_count: 0, new_effects: Vec::new(), new_window: None, template_window: None, demo: false }
+        Choreography { reset_open: false, garc: None, root: None, error: None, names: Vec::new(), sounds: Vec::new(), effect_sounds: Vec::new(), names_generation: 0, file: FILE_OF_NO_MOVE + 1, choreography: None, baseline: Vec::new(), selected: None, zoom: 6.0, status: None, new_kind: 1, pending_file: None, history: Default::default(), viewer: None, shown_step: None, cut_frames: (0, 0), extra: Vec::new(), extra_for: None, effect_count: 0, new_effects: Vec::new(), new_window: None, template_window: None, demo: false }
     }
 }
 
@@ -350,6 +352,7 @@ impl Choreography {
         match Garc::open(&dump.archive(self.archive())) {
             Ok(garc) => {
                 self.garc = Some(garc);
+                self.effect_sounds = sango_music::sound_names::effects(&dump.root().join("sound"));
                 self.make_names();
             }
             Err(message) => self.error = Some(message),
@@ -371,7 +374,7 @@ impl Choreography {
             return;
         }
         self.names = (1..garc.file_count()).map(file_label).collect();
-        self.sounds = sounds_of(garc, &self.names);
+        self.sounds = sounds_of(garc, &self.names, &self.effect_sounds);
     }
 
     /// Reads the open choreography: the SD card first, then the game.
@@ -1085,21 +1088,34 @@ fn colour_widget(ui: &mut egui::Ui, parts: &mut [f32; 3]) -> bool {
     changed
 }
 
-/// A sound of a step: a list that says which choreographies play each sound, then its number for a sound that none plays.
-fn sound_widget(ui: &mut egui::Ui, id: &str, value: &mut i32, sounds: &[(i32, String)]) -> bool {
+/// A sound of a step: the list of all the sound effects by their names, then a link to the page that plays, exports and replaces
+/// the sound.
+fn sound_widget(ui: &mut egui::Ui, id: &str, value: &mut i32, sounds: &[(i32, usize, String)]) -> bool {
     let before = *value;
-    ui.vertical(|ui| {
-        named_menu(ui, id, value, sounds, 360.0);
-        ui.horizontal(|ui| {
-            ui.label(widget::hint("Number"));
-            widget::spin(ui, value, 0.0, f64::from(i32::MAX));
-        });
+    ui.horizontal(|ui| {
+        let at = sounds.iter().position(|(sound, _, _)| sound == value);
+        let shown = at.map_or_else(|| format!("Unknown ({value})"), |at| sounds[at].2.clone());
+        // The menu works with the places of the list: the numbers are big.
+        let mut place = at.map_or(u16::MAX, |at| at as u16);
+        let groups = || {
+            let of = |kind: usize| sounds.iter().enumerate().filter(|(_, sound)| sound.1 == kind).map(|(at, sound)| (at as u16, sound.2.clone())).collect();
+            sango_music::sound_names::KINDS.iter().enumerate().map(|(kind, title)| Group { title: title.to_string(), entries: of(kind) }).collect()
+        };
+        if picker(ui, id, &shown, 340.0, &mut place, None, groups) {
+            if let Some(sound) = sounds.get(place as usize) {
+                *value = sound.0;
+            }
+        }
+        if let Ok(sound) = usize::try_from(*value) {
+            widget::link(ui, "Music", sound);
+        }
     });
     *value != before
 }
 
-/// The list of the sounds that the choreographies of the game play: each one with the choreographies that play it.
-fn sounds_of(garc: &Garc, names: &[String]) -> Vec<(i32, String)> {
+/// All the sound effects for the menu: the id, the kind and the name, with the choreographies that play the sound. A sound that a
+/// choreography plays and that is not in the list of the effects is at the end.
+fn sounds_of(garc: &Garc, names: &[String], effects: &[sango_music::sound_names::EffectSound]) -> Vec<(i32, usize, String)> {
     let mut found: std::collections::BTreeMap<i32, Vec<&str>> = Default::default();
     for file in 1..garc.file_count() {
         let Some(choreography) = garc.first_file_decompressed(file).and_then(|bytes| MoveChoreography::parse(&bytes).ok()) else { continue };
@@ -1116,13 +1132,22 @@ fn sounds_of(garc: &Garc, names: &[String]) -> Vec<(i32, String)> {
             }
         }
     }
-    found
-        .into_iter()
-        .map(|(sound, users)| {
+    let played = |name: String, users: Option<Vec<&str>>| match users {
+        Some(users) => {
             let more = if users.len() > 3 { format!(" and {} more", users.len() - 3) } else { String::new() };
-            (sound, format!("{}{more}  ·  {sound}", users.iter().take(3).copied().collect::<Vec<_>>().join(", ")))
+            format!("{name}  ·  played by {}{more}", users.iter().take(3).copied().collect::<Vec<_>>().join(", "))
+        }
+        None => name,
+    };
+    let mut out: Vec<(i32, usize, String)> = effects
+        .iter()
+        .filter_map(|effect| {
+            let id = i32::try_from(effect.id).ok()?;
+            Some((id, effect.kind, played(effect.name.clone(), found.remove(&id))))
         })
-        .collect()
+        .collect();
+    out.extend(found.into_iter().map(|(sound, users)| (sound, sango_music::sound_names::KINDS.len() - 1, played(format!("Sound {sound}"), Some(users)))));
+    out
 }
 
 /// A button that moves the chosen step up or down, off when the move would put the steps out of order.
@@ -1317,8 +1342,9 @@ mod test {
         let mut page = Choreography::default();
         page.open(&Dump::open(&root).unwrap());
         assert!(page.sounds.len() > 100, "{}", page.sounds.len());
-        assert!(page.sounds.iter().all(|(sound, label)| label.ends_with(&format!("·  {sound}")) && label.len() > 8), "{:?}", &page.sounds[..3]);
-        eprintln!("{} sounds, as {}", page.sounds.len(), page.sounds[page.sounds.len() / 2].1);
+        assert!(page.sounds.iter().all(|(_, _, label)| label.len() > 8), "{:?}", &page.sounds[..3]);
+        assert!(page.sounds.iter().any(|(_, kind, label)| *kind == 0 && label.starts_with("Sound of ") && label.contains("·  played by ")), "{:?}", &page.sounds[..3]);
+        eprintln!("{} sounds, as {}", page.sounds.len(), page.sounds[page.sounds.len() / 2].2);
     }
 
     /// With the dump: the page opens the choreography of a move, edits a parameter, saves it, reads it back and resets it.

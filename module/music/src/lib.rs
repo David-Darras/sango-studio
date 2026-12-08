@@ -25,6 +25,7 @@ pub mod ids;
 pub mod names;
 pub mod mp3;
 pub mod page;
+pub mod sound_names;
 pub mod wav;
 pub mod xy;
 pub mod waves;

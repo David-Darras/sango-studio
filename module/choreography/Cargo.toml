@@ -7,6 +7,7 @@ description = "The choreography editor of Sango Studio: the steps of the choreog
 
 [dependencies]
 sango-core.workspace = true
+sango-music.workspace = true
 sango-species-base.workspace = true
 sango-ui.workspace = true
 rfd.workspace = true

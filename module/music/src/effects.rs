@@ -41,6 +41,8 @@ const MAX_RATE: u32 = 32728;
 /// A sound effect of the list.
 #[derive(Clone, Debug)]
 struct Entry {
+    /// The English name of the sound (see `sound_names`).
+    name: String,
     /// The id of the sound: the group in the high 16 bits, the number in the group in the low 16 bits.
     id: u32,
     /// The place of the sound in the archive.
@@ -51,11 +53,8 @@ impl Entry {
     /// The text of the list: the name, then the number between parentheses (the number that the sound functions of the plugin take
     /// for the first bank of the sound effects, the whole id for the other ones).
     fn title(&self) -> String {
-        if self.id >> 16 == ids::GROUP_EFFECT {
-            format!("Sound effect ({})", self.id & 0xFFFF)
-        } else {
-            format!("Sound effect ({})", self.id)
-        }
+        let number = if self.id >> 16 == ids::GROUP_EFFECT { self.id & 0xFFFF } else { self.id };
+        format!("{}  ({number})", self.name)
     }
 }
 
@@ -95,6 +94,10 @@ pub struct Effects {
     entries: Vec<Entry>,
     search: String,
     selected: Option<usize>,
+    /// The id of a sound that a link of another page asks for.
+    wanted: Option<u32>,
+    /// True when the list must scroll to the chosen sound.
+    show_selected: bool,
     slots: Vec<WaveSlot>,
     waves: Vec<Result<Sound, String>>,
     /// True for a wave that is not the one of the game.
@@ -130,7 +133,7 @@ impl Effects {
                 self.entries = ids::EFFECTS
                     .iter()
                     .filter(|(index, _)| archive.sounds.get(*index as usize).is_some_and(|s| s.kind == Kind::Sequence))
-                    .map(|&(index, id)| Entry { id, index: index as usize })
+                    .map(|&(index, id)| Entry { id, index: index as usize, name: archive.sounds.get(index as usize).map_or_else(String::new, |s| crate::sound_names::readable(&s.name).0) })
                     .collect();
                 self.current = std::fs::read(card_path(sd)).ok().filter(|c| c.len() == bytes.len()).unwrap_or_else(|| bytes.clone());
                 self.original = bytes;
@@ -138,6 +141,31 @@ impl Effects {
             }
             Err(message) => self.status = Some((false, message)),
         }
+    }
+
+    /// Shows the sound with this id as soon as the list is read.
+    pub(crate) fn want(&mut self, id: u32) {
+        self.wanted = Some(id);
+    }
+
+    /// Chooses the sound that a link asked for.
+    fn take_wanted(&mut self) {
+        if self.entries.is_empty() {
+            return;
+        }
+        if let Some(entry) = self.wanted.take().and_then(|id| self.entries.iter().position(|entry| entry.id == id)) {
+            self.search.clear();
+            self.select(entry);
+            self.show_selected = true;
+        }
+    }
+
+    /// The names of the other sounds that play the same waves: they change with this one.
+    fn shared_with(&self, entry: usize) -> Vec<&str> {
+        let Some(archive) = &self.archive else { return Vec::new() };
+        let banks = |at: usize| self.entries.get(at).and_then(|e| archive.sounds.get(e.index)).map(|s| &s.banks);
+        let Some(mine) = banks(entry).filter(|banks| !banks.is_empty()) else { return Vec::new() };
+        (0..self.entries.len()).filter(|&at| at != entry && banks(at) == Some(mine)).map(|at| self.entries[at].name.as_str()).collect()
     }
 
     /// Forgets the steps of the history (another SD card).
@@ -285,12 +313,19 @@ impl Effects {
     }
 
     pub fn list(&mut self, ui: &mut egui::Ui, sd: &SdCard) {
+        self.take_wanted();
         ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search").desired_width(220.0));
         ui.add_space(4.0);
         let needle = self.search.to_lowercase();
         let rows: Vec<usize> = (0..self.entries.len()).filter(|&i| needle.is_empty() || self.entries[i].title().to_lowercase().contains(&needle)).collect();
         let mut chosen = None;
-        egui::ScrollArea::vertical().id_salt("effects_list").max_height(560.0).auto_shrink([false, true]).show_rows(ui, 24.0, rows.len(), |ui, range| {
+        let mut area = egui::ScrollArea::vertical().id_salt("effects_list").max_height(560.0).auto_shrink([false, true]);
+        if std::mem::take(&mut self.show_selected) {
+            if let Some(row) = rows.iter().position(|&i| self.selected == Some(i)) {
+                area = area.vertical_scroll_offset(row.saturating_sub(4) as f32 * (24.0 + ui.spacing().item_spacing.y));
+            }
+        }
+        area.show_rows(ui, 24.0, rows.len(), |ui, range| {
             for &i in &rows[range] {
                 if ui.selectable_label(self.selected == Some(i), self.entries[i].title()).clicked() {
                     chosen = Some(i);
@@ -334,7 +369,10 @@ impl Effects {
                 ui.label(widget::hint("This sound plays no wave."));
                 return;
             }
-            ui.label(widget::hint(&format!("{} wave(s), which other sounds can share", self.slots.len())));
+            let shared = self.selected.map_or_else(Vec::new, |entry| self.shared_with(entry));
+            let more = if shared.len() > 3 { format!(" and {} more", shared.len() - 3) } else { String::new() };
+            let with = if shared.is_empty() { "No other sound uses them.".to_string() } else { format!("Also used by: {}{more}.", shared[..shared.len().min(3)].join(", ")) };
+            ui.label(widget::hint(&format!("{} wave(s). {with}", self.slots.len())));
             ui.add_space(4.0);
             for i in 0..self.slots.len() {
                 ui.horizontal(|ui| {
@@ -433,10 +471,18 @@ mod test {
         let sound_folder = Path::new(&root).join("sound");
         let mut effects = Effects::default();
         effects.load(&sound_folder, &sd);
-        let message = effects.entries.iter().position(|e| e.title() == "Sound effect (0)").expect("the sound effect is listed with its number");
+        let message = effects.entries.iter().position(|e| e.title() == "Sound message  (0)").expect("the sound effect is listed with its name and its number");
         effects.select(message);
         assert!(!effects.slots.is_empty() && matches!(effects.waves[0], Ok(_)));
         assert!(!effects.changed[0]);
+        // A link of another page chooses a sound by its id; the sound of a move says which other sounds share its waves.
+        effects.want(852196);
+        effects.take_wanted();
+        let spite = effects.selected.unwrap();
+        assert_eq!(effects.entries[spite].id, 852196);
+        assert!(effects.entries[spite].name.starts_with("Sound of "), "{}", effects.entries[spite].name);
+        assert!((0..effects.entries.len()).any(|at| !effects.shared_with(at).is_empty()), "some sounds share their waves");
+        effects.select(message);
 
         // The page draws.
         let ctx = egui::Context::default();

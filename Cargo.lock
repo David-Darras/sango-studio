@@ -2806,6 +2806,7 @@ version = "0.1.0"
 dependencies = [
  "rfd",
  "sango-core",
+ "sango-music",
  "sango-species-base",
  "sango-ui",
 ]
@@ -2981,6 +2982,7 @@ dependencies = [
  "sango-core",
  "sango-cry",
  "sango-pack",
+ "sango-species-base",
  "sango-ui",
  "symphonia",
 ]
