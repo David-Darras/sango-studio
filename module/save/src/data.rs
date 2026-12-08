@@ -251,7 +251,8 @@ pub fn set_pocket(save: &mut Save, pocket_number: usize, entries: &[(u16, u16)])
 /// The number of units of the world in the side of one tile.
 pub const TILE: f32 = 18.0;
 
-/// A place of the world: a map, a point and the side that the player looks at (0 up, 1 down, 2 left, 3 right).
+/// A place of the world: a map, a point and the side that the player looks at (0 up, 1 down, 2 left, 3 right, 4 up-left,
+/// 5 up-right, 6 down-left, 7 down-right).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Place {
     pub map: u16,

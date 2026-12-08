@@ -29,12 +29,36 @@ use sango_ui::{egui, widget};
 
 const BADGES: [&str; 8] = ["Stone", "Knuckle", "Dynamo", "Heat", "Balance", "Feather", "Mind", "Rain"];
 const GENDERS: [&str; 2] = ["Boy", "Girl"];
-const FACINGS: [&str; 4] = ["Up", "Down", "Left", "Right"];
+/// The sides that the player can look at, in the order of the numbers of the game.
+const FACINGS: [&str; 8] = ["Up", "Down", "Left", "Right", "Up-left", "Up-right", "Down-left", "Down-right"];
 /// The species that the button "+ New Pokémon" gives: the user then chooses another one.
 const FIRST_SPECIES: u16 = 25;
 /// The tabs of the party and of the boxes.
 const PARTY_TAB: usize = 0;
 const BOX_TAB: usize = 4;
+
+/// A map as the lists of the program show a thing: its number, then its name.
+fn map_label(id: u16, name: &str) -> String {
+    format!("#{id:03} {name}")
+}
+
+/// The axes of the world: X grows to the right, Z toward the camera (down on the map) and the height upward.
+fn axes(ui: &mut egui::Ui) {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(150.0, 112.0), egui::Sense::hover());
+    response.on_hover_text("Tile X grows to the right. Tile Z grows toward the camera, down on the map. The height grows upward.");
+    let painter = ui.painter();
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let text = ui.visuals().text_color();
+    let from = rect.min + egui::vec2(60.0, 66.0);
+    for (to, name, align, tint) in [
+        (egui::vec2(52.0, 0.0), "Tile X", egui::Align2::CENTER_TOP, color::ROSE),
+        (egui::vec2(-30.0, 30.0), "Tile Z", egui::Align2::CENTER_TOP, color::ACCENT),
+        (egui::vec2(0.0, -48.0), "Height", egui::Align2::CENTER_BOTTOM, color::GREEN),
+    ] {
+        painter.arrow(from, to, egui::Stroke::new(2.0, tint));
+        painter.text(from + to + egui::vec2(0.0, if align == egui::Align2::CENTER_TOP { 4.0 } else { -3.0 }), align, name, font.clone(), text);
+    }
+}
 
 /// The name of a line, blue with ↺ when the value is not the one of the file. Gives true at the click on ↺.
 fn name(ui: &mut egui::Ui, text: &str, changed: bool) -> bool {
@@ -610,8 +634,8 @@ impl SavePage {
     pub(crate) fn map_tab(&mut self, ui: &mut egui::Ui, loaded: &Save, work: &mut Save) {
         let Some(game) = self.data.as_ref() else { return };
         let describe = |place: Place| {
-            let map = game.map(place.map).map_or_else(|| format!("Map {}", place.map), |m| format!("{} (map {})", m.name, m.id));
-            format!("{map}, tile {:.1} × {:.1}, height {:.0}", place.x / TILE, place.z / TILE, place.y)
+            let map = game.map(place.map).map_or_else(|| format!("Map {}", place.map), |m| map_label(m.id, &m.name));
+            format!("{map}, Tile X {:.1}, Tile Z {:.1}, Height {:.0}", place.x / TILE, place.z / TILE, place.y)
         };
         let place = data::place(work);
         let in_file = data::place(loaded);
@@ -636,48 +660,52 @@ impl SavePage {
         let mut to = place;
         widget::card(ui, |ui| {
             ui.label(widget::title("Move the player")).on_hover_text("A choice of a map puts the player where Fly lands on that map, looking down. Change the tiles only when you know the map: a player in a wall cannot move.");
-            egui::Grid::new("save_map").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
-                ui.label("Map");
-                let mut map = place.map;
-                let shown = game.map(map).map_or_else(|| format!("Map {map}"), |m| format!("{}  ·  map {}", m.name, m.id));
-                picker(ui, "save_map_choice", &shown, 340.0, &mut map, None, || {
-                    vec![Group { title: String::new(), entries: game.maps.iter().map(|m| (m.id, format!("{}  ·  map {}", m.name, m.id))).collect() }]
-                });
-                // A new map starts where Fly lands on it, looking down, so the player is never in a wall. A map that Fly does not land on
-                // starts at the point that the game uses to arrive on it.
-                if map != place.map {
-                    if let Some(found) = game.map(map) {
-                        to = if found.fly.map == map { found.fly } else { found.start };
-                        to.facing = 1;
+            ui.horizontal(|ui| {
+                egui::Grid::new("save_map").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
+                    ui.label("Map");
+                    let mut map = place.map;
+                    let shown = game.map(map).map_or_else(|| format!("Map {map}"), |m| map_label(m.id, &m.name));
+                    picker(ui, "save_map_choice", &shown, 340.0, &mut map, None, || {
+                        vec![Group { title: String::new(), entries: game.maps.iter().map(|m| (m.id, map_label(m.id, &m.name))).collect() }]
+                    });
+                    // A new map starts where Fly lands on it, looking down, so the player is never in a wall. A map that Fly does not land on
+                    // starts at the point that the game uses to arrive on it.
+                    if map != place.map {
+                        if let Some(found) = game.map(map) {
+                            to = if found.fly.map == map { found.fly } else { found.start };
+                            to.facing = 1;
+                        }
                     }
-                }
-                ui.end_row();
+                    ui.end_row();
 
-                ui.label("Tile from the left");
-                let mut x = to.x / TILE;
-                if widget::decimal(ui, &mut x, 1.0, -100_000.0..=100_000.0).changed() {
-                    to.x = x * TILE;
-                }
-                ui.end_row();
+                    ui.label("Tile X");
+                    let mut x = to.x / TILE;
+                    if widget::decimal(ui, &mut x, 1.0, -100_000.0..=100_000.0).changed() {
+                        to.x = x * TILE;
+                    }
+                    ui.end_row();
 
-                ui.label("Tile from the top");
-                let mut z = to.z / TILE;
-                if widget::decimal(ui, &mut z, 1.0, -100_000.0..=100_000.0).changed() {
-                    to.z = z * TILE;
-                }
-                ui.end_row();
+                    ui.label("Tile Z");
+                    let mut z = to.z / TILE;
+                    if widget::decimal(ui, &mut z, 1.0, -100_000.0..=100_000.0).changed() {
+                        to.z = z * TILE;
+                    }
+                    ui.end_row();
 
-                ui.label("Height");
-                widget::decimal(ui, &mut to.y, 1.0, -100_000.0..=100_000.0);
-                ui.end_row();
+                    ui.label("Height");
+                    widget::decimal(ui, &mut to.y, 1.0, -100_000.0..=100_000.0);
+                    ui.end_row();
 
-                ui.label("The player looks");
-                let names: Vec<String> = FACINGS.iter().map(|f| f.to_string()).collect();
-                let mut at = usize::from(to.facing.min(3));
-                if menu(ui, "facing", &mut at, &names, 150.0) {
-                    to.facing = at as u8;
-                }
-                ui.end_row();
+                    ui.label("The player looks");
+                    let names: Vec<String> = FACINGS.iter().map(|f| f.to_string()).collect();
+                    let mut at = usize::from(to.facing.min(7));
+                    if menu(ui, "facing", &mut at, &names, 150.0) {
+                        to.facing = at as u8;
+                    }
+                    ui.end_row();
+                });
+            ui.add_space(24.0);
+            axes(ui);
             });
         });
         if to != place {

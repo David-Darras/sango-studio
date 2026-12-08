@@ -169,6 +169,34 @@ fn the_keys_write_a_nickname() {
     let _ = std::fs::remove_dir_all(folder);
 }
 
+/// The tab Map works with the keys only: the list of the sides reaches the last diagonal.
+#[test]
+fn the_keys_turn_the_player_to_a_diagonal() {
+    let Some(dump) = dump() else { return };
+    let folder = folder("facing");
+    let mut window = Window::new(&folder, &format::empty_for_test().to_bytes(), dump);
+    window.frame(Default::default());
+    window.page.tab = 1;
+    window.frame(Default::default());
+    let widgets = window.ctx.data(|d| d.get_temp::<Vec<widget::FocusableWidget>>(egui::Id::new("sango_focusable_widgets"))).unwrap();
+    let mut turned = false;
+    for one in widgets {
+        window.page.tab = 1;
+        window.frame(Default::default());
+        window.focus(one.id);
+        for _ in 0..8 {
+            window.key(egui::Key::ArrowDown);
+        }
+        window.frame(Default::default());
+        turned = data::place(window.save()).facing == 7;
+        if turned {
+            break;
+        }
+    }
+    assert!(turned, "no list gives the diagonals with the keys");
+    let _ = std::fs::remove_dir_all(folder);
+}
+
 /// The tab Events works with the keys only: from the tabs, Ctrl and the arrows reach the check boxes, and Enter sets an event.
 #[test]
 fn the_keys_set_an_event() {
