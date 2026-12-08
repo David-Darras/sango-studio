@@ -157,7 +157,7 @@ pub fn write(sd_dir: &str, scripts: &DataScripts) -> Result<(), String> {
         return Ok(());
     }
     std::fs::create_dir_all(sd_dir).map_err(|e| format!("{sd_dir}: {e}"))?;
-    std::fs::write(&path, scripts.to_text()).map_err(|e| format!("{}: {e}", path.display()))
+    sango_core::write_whole(&path, scripts.to_text()).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// The scripts of the lists: the ones of Sango (changed by the user) and the ones that

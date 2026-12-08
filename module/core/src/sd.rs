@@ -150,6 +150,26 @@ pub struct Erased {
     pub card: (usize, u64),
 }
 
+/// Writes a file in one step: the bytes go in a new file next to it, which then takes its name. The game that reads the file at the
+/// same time gets the whole old file or the whole new one, never an empty or a cut one. When the file cannot be replaced (a program
+/// keeps it open), it is written in place.
+pub fn write_whole(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let (path, bytes) = (path.as_ref(), bytes.as_ref());
+    let Some(name) = path.file_name() else { return std::fs::write(path, bytes) };
+    let mut part = name.to_os_string();
+    part.push(".part");
+    let part = path.with_file_name(part);
+    std::fs::write(&part, bytes)?;
+    for _ in 0..3 {
+        if std::fs::rename(&part, path).is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let _ = std::fs::remove_file(&part);
+    std::fs::write(path, bytes)
+}
+
 /// The files of the studio.
 ///
 /// The studio keeps all its files in a folder of the computer (the workspace, see [`set_workspace`]). The folder of the SD card, in the
@@ -320,7 +340,7 @@ impl SdCard {
                 if let Some(folder) = to.parent() {
                     std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
                 }
-                std::fs::copy(&from, &to).map_err(|e| format!("{} to {}: {e}", from.display(), to.display()))?;
+                std::fs::read(&from).and_then(|bytes| write_whole(&to, bytes)).map_err(|e| format!("{} to {}: {e}", from.display(), to.display()))?;
             }
         }
         Ok(())
@@ -444,14 +464,14 @@ impl SdCard {
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
         }
-        std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        write_whole(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         // The plugin reads some files from the SD card.
         if self.is_split() && Self::published(relative) {
             let copy = self.root.join(relative);
             if let Some(folder) = copy.parent() {
                 std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
             }
-            std::fs::write(&copy, bytes).map_err(|e| format!("{}: {e}", copy.display()))?;
+            write_whole(&copy, bytes).map_err(|e| format!("{}: {e}", copy.display()))?;
         }
         count_change();
         // The files that replace a file of an archive of the game are copied where the plugin reads them.
@@ -633,6 +653,17 @@ impl SdCard {
 mod test {
     /// With `SANGO_PLUGIN` set to the folder of the plugin: every file that the plugin reads in the folder of the studio is published, or
     /// stays on the card on purpose. A file that the studio writes but that is not published never reaches the SD card.
+    #[test]
+    fn a_file_is_replaced_in_one_step() {
+        let place = folder("whole");
+        fs::create_dir_all(&place).unwrap();
+        let file = place.join("2_0.bin");
+        write_whole(&file, b"first").unwrap();
+        write_whole(&file, b"second").unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"second");
+        assert_eq!(fs::read_dir(&place).unwrap().count(), 1, "no other file stays");
+    }
+
     #[test]
     fn every_path_that_the_plugin_reads_is_published() {
         fn sources(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {

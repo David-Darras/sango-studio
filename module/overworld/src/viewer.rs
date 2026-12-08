@@ -2148,7 +2148,7 @@ impl Viewer {
         let made = sango_core::bundle::replace_part(&pack, crate::data::TILESET_PICTURES, &padded)?;
         let bytes = if compressed { sango_core::lz::compress_lz11(&made) } else { made };
         std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-        std::fs::write(&file, &bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+        sango_core::write_whole(&file, &bytes).map_err(|e| format!("{}: {e}", file.display()))?;
         crate::edit::write_index(&folder, dest, bytes.len())?;
         Ok(format!("{} pictures added to the tileset {dest} ({} bytes{}).", blobs.len(), bytes.len(), if bytes.len() > 860_000 { ", maybe too big for the game" } else { "" }))
     }

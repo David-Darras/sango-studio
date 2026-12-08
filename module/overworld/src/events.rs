@@ -511,7 +511,7 @@ pub fn write_matrix_override(arc_dir: &str, sd_dir: &str, matrix: usize, layout:
     let folder = crate::plugin_dir::maps(sd_dir, "matrix");
     std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let path = folder.join(format!("{matrix}.bin"));
-    std::fs::write(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    sango_core::write_whole(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     crate::edit::write_index(&folder, matrix, bytes.len())?;
     Ok(format!("{} ({} bytes)", path.display(), bytes.len()))
 }
@@ -587,7 +587,7 @@ pub fn write_zone_pack(arc_dir: &str, sd_dir: &str, map: usize, template: usize,
     let folder = crate::plugin_dir::maps(sd_dir, "zone");
     std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let path = folder.join(format!("{map}.bin"));
-    std::fs::write(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    sango_core::write_whole(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     crate::edit::write_index(&folder, map, bytes.len())?;
     let mut made = made_maps();
     if !made.contains(&map) {
@@ -714,7 +714,7 @@ pub fn write_map_override(arc_dir: &str, sd_dir: &str, map: usize, events: &MapE
     let folder = crate::plugin_dir::maps(sd_dir, "zone");
     std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let path = folder.join(format!("{map}.bin"));
-    std::fs::write(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    sango_core::write_whole(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     crate::edit::write_index(&folder, map, bytes.len())?;
     Ok(format!("{} ({} bytes)", path.display(), bytes.len()))
 }
@@ -740,7 +740,7 @@ fn restore_game_events(arc_dir: &str, sd_dir: &str, map: usize) -> Result<bool, 
         return Ok(false);
     }
     let bytes = if raw.first() == Some(&0x11) { sango_core::lz::compress_lz11(&restored) } else { restored };
-    std::fs::write(&file, &bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+    sango_core::write_whole(&file, &bytes).map_err(|e| format!("{}: {e}", file.display()))?;
     crate::edit::write_index(&folder, map, bytes.len())?;
     Ok(true)
 }
@@ -761,7 +761,7 @@ pub fn reset_map(arc_dir: &str, sd_dir: &str, map: usize) -> Result<String, Stri
         let empty = MapEvents::default();
         let text = merge_file(&old, map, &empty, &empty);
         if text.lines().any(|l| !l.starts_with('#')) {
-            std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+            sango_core::write_whole(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
         } else {
             let _ = std::fs::remove_file(&path);
         }
@@ -803,7 +803,7 @@ pub fn write_character_lines(sd_dir: &str, map: usize, base: &MapEvents, now: &M
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
         }
-        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
+        sango_core::write_whole(&path, text).map_err(|e| format!("{}: {e}", path.display()))
     } else if path.exists() {
         std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))
     } else {

@@ -266,7 +266,7 @@ impl Zones {
         let bytes = if pack.compressed { lz::compress_lz11(&new_pack) } else { new_pack };
         std::fs::create_dir_all(&self.folder).map_err(|e| format!("{}: {e}", self.folder.display()))?;
         let path = self.file_of(zone);
-        std::fs::write(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        sango_core::write_whole(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         write_index(&self.folder, zone, bytes.len())?;
         Ok(bytes.len())
     }
@@ -321,7 +321,7 @@ fn write_index(folder: &Path, id: usize, size: usize) -> Result<(), String> {
         std::fs::read(&path).ok().map(|old| sango_core::file_lists::parse_index(&old)).transpose()?.unwrap_or_default().into_iter().collect();
     entries.insert(id as u32, size as u32);
     let files: Vec<(u32, u32)> = entries.into_iter().collect();
-    std::fs::write(&path, sango_core::file_lists::index_bytes(&files)).map_err(|e| format!("{}: {e}", path.display()))
+    sango_core::write_whole(&path, sango_core::file_lists::index_bytes(&files)).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn remove_index(folder: &Path, id: usize) -> Result<(), String> {
@@ -333,7 +333,7 @@ fn remove_index(folder: &Path, id: usize) -> Result<(), String> {
         return std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()));
     }
     let files: Vec<(u32, u32)> = entries.into_iter().collect();
-    std::fs::write(&path, sango_core::file_lists::index_bytes(&files)).map_err(|e| format!("{}: {e}", path.display()))
+    sango_core::write_whole(&path, sango_core::file_lists::index_bytes(&files)).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// The header line of the CSV file of the wild Pokémon of a map. A line `rate` gives a rate of the table (its place from 0, and the value); a

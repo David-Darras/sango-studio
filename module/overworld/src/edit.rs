@@ -1413,7 +1413,7 @@ impl EditableBlock {
         std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
         let path = folder.join(format!("{}.bin", self.id));
         let bytes = self.to_bytes()?;
-        std::fs::write(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        sango_core::write_whole(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
 
         write_index(&folder, self.id, bytes.len())?;
         Ok(path)
@@ -1453,5 +1453,5 @@ pub fn remove_index(folder: &Path, id: usize) -> Result<(), String> {
 fn save_index(path: &Path, entries: BTreeMap<u32, u32>) -> Result<(), String> {
     let files: Vec<(u32, u32)> = entries.into_iter().collect();
     LISTS_CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
-    std::fs::write(path, sango_core::file_lists::index_bytes(&files)).map_err(|e| format!("{}: {e}", path.display()))
+    sango_core::write_whole(path, sango_core::file_lists::index_bytes(&files)).map_err(|e| format!("{}: {e}", path.display()))
 }

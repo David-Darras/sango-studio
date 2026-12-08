@@ -1958,7 +1958,7 @@ impl Editor {
                 let bytes = if compressed { sango_core::lz::compress_lz11(&made) } else { made };
                 let folder = crate::plugin_dir::maps(out_dir, "area");
                 std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-                std::fs::write(folder.join(format!("{tileset}.bin")), &bytes).map_err(|e| e.to_string())?;
+                sango_core::write_whole(folder.join(format!("{tileset}.bin")), &bytes).map_err(|e| e.to_string())?;
                 crate::edit::write_index(&folder, tileset, bytes.len())?;
                 message += &format!("; tileset {tileset} written with the new pictures ({} bytes{})", bytes.len(), if bytes.len() > 860_000 { ", maybe too big for the game" } else { "" });
             }

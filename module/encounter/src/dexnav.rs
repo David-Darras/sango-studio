@@ -285,9 +285,9 @@ impl Navi {
         if let Some(folder) = self.file.parent() {
             std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
         }
-        std::fs::write(&self.file, &bytes).map_err(|e| format!("{}: {e}", self.file.display()))?;
+        sango_core::write_whole(&self.file, &bytes).map_err(|e| format!("{}: {e}", self.file.display()))?;
         let index = self.file.with_file_name("index.bin");
-        std::fs::write(&index, sango_core::file_lists::index_bytes(&[(0, bytes.len() as u32)])).map_err(|e| format!("{}: {e}", index.display()))?;
+        sango_core::write_whole(&index, sango_core::file_lists::index_bytes(&[(0, bytes.len() as u32)])).map_err(|e| format!("{}: {e}", index.display()))?;
         self.from_sd = true;
         self.saved = self.bytes.clone();
         Ok(bytes.len())

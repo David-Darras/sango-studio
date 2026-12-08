@@ -833,7 +833,7 @@ impl Library {
             let mut data = (bytes.len() as u32).to_le_bytes().to_vec();
             data.extend_from_slice(bytes);
             let path = folder.join(format!("{id}.pc"));
-            std::fs::write(&path, data).map_err(|e| format!("{}: {e}", path.display()))?;
+            sango_core::write_whole(&path, data).map_err(|e| format!("{}: {e}", path.display()))?;
             // A file that is written again (a replaced model over the model of the game) keeps one entry: the list of the plugin
             // looks a file up by its number and must find the size of the file that is on the SD card.
             match index.iter_mut().find(|entry| entry.0 == id as u32) {
@@ -978,7 +978,7 @@ impl Library {
         raw.extend_from_slice(&list);
         for (name, bytes) in [("index.bin", index_bytes), ("0.raw", raw)] {
             let path = folder.join(name);
-            std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            sango_core::write_whole(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         }
         Ok(written)
     }

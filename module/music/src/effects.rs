@@ -244,7 +244,7 @@ impl Effects {
                 if let Some(parent) = target.parent() {
                     std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
                 }
-                std::fs::write(&target, &archive).map_err(|e| format!("{}: {e}", target.display()))?;
+                sango_core::write_whole(&target, &archive).map_err(|e| format!("{}: {e}", target.display()))?;
                 let cut = if written < sound.samples.len() { format!(" It was cut to {:.2} s to fit the room of the old wave.", written as f32 / sound.rate as f32) } else { String::new() };
                 Ok(format!("The wave was replaced ({:.2} s).{cut} Restart the game to hear it.", written as f32 / sound.rate as f32))
             })();

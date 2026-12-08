@@ -86,7 +86,7 @@ fn read_if_there(path: &Path) -> Result<Option<Vec<u8>>, String> {
 /// Writes a file with these bytes, or removes it.
 pub(crate) fn put_file(path: &Path, bytes: Option<&[u8]>) -> Result<(), String> {
     let result = match bytes {
-        Some(bytes) => path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(path, bytes)),
+        Some(bytes) => path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| sango_core::write_whole(path, bytes)),
         None => match std::fs::remove_file(path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             other => other,
@@ -249,7 +249,7 @@ impl MusicPage {
                 if let Some(parent) = target.parent() {
                     std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
                 }
-                std::fs::write(&target, &encoded).map_err(|e| format!("{}: {e}", target.display()))?;
+                sango_core::write_whole(&target, &encoded).map_err(|e| format!("{}: {e}", target.display()))?;
                 Ok(format!("{file} was replaced ({:.1} s, {} channel(s)). The game plays it the next time this music starts.", music.seconds(), music.channels.len()))
             })();
             let _ = sender.send(outcome);
