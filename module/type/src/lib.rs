@@ -127,13 +127,13 @@ impl Type {
         self.status = problem.map(|message| (false, message));
     }
 
-    /// The colour type of a type: the type itself for a type of the game.
+    /// The color type of a type: the type itself for a type of the game.
     fn colour_of(&self, id: usize) -> u8 {
         self.list.find(id).map_or(id.min(17) as u8, |c| c.colour)
     }
 
     /// Adds a type with the next free number. It starts with the effects ×1 against every type, the name "New type" in every
-    /// language, and the colour of the buttons of the type that is selected in the chart. The type is then edited like the others.
+    /// language, and the color of the buttons of the type that is selected in the chart. The type is then edited like the others.
     fn add_type(&mut self) {
         let colour = self.colour_of(self.selected.0).min(17);
         match self.list.add("New type", colour) {
@@ -251,7 +251,7 @@ impl Type {
         }
     }
 
-    /// The fill and the text colour of a cell.
+    /// The fill and the text color of a cell.
     fn cell_colours(value: u8) -> (egui::Color32, egui::Color32) {
         match value {
             chart::DOUBLE => (egui::Color32::from_rgb(126, 211, 130), egui::Color32::from_rgb(20, 70, 30)),
@@ -283,7 +283,7 @@ impl Type {
                 *asked = Some(RowAction::Icon(IconAction::Import, id, language));
                 ui.close_menu();
             }
-            if ui.button("Draw an icon").on_hover_text("Choose a colour that goes from the left to the right, and the name: the page draws the icon in the style of the game.").clicked() {
+            if ui.button("Draw an icon").on_hover_text("Choose a color that goes from the left to the right, and the name: the page draws the icon in the style of the game.").clicked() {
                 *asked = Some(RowAction::Icon(IconAction::Draw, id, language));
                 ui.close_menu();
             }
@@ -294,7 +294,7 @@ impl Type {
             if let Some(entry) = self.list.custom.iter_mut().find(|c| c.id == id) {
                 ui.separator();
                 ui.horizontal(|ui| {
-                    ui.label("Colour of the buttons in battle");
+                    ui.label("Color of the buttons in battle");
                     let mut colour = entry.colour;
                     sango_species_base::game_type_menu(ui, &format!("type_colour_{id}"), &mut colour);
                     entry.colour = colour;
@@ -399,7 +399,7 @@ impl Type {
         }
     }
 
-    /// The meaning of the colours of the cells, and the button that puts the chart of the game back.
+    /// The meaning of the colors of the cells, and the button that puts the chart of the game back.
     fn legend(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             for (value, label) in [(chart::DOUBLE, "×2 super effective"), (chart::HALF, "×½ not very effective"), (chart::NONE, "×0 no effect")] {
@@ -500,7 +500,7 @@ impl Type {
         }
     }
 
-    /// The small window that draws an icon: the name, the colour at the left and at the right, and a preview.
+    /// The small window that draws an icon: the name, the color at the left and at the right, and a preview.
     fn draw_window(&mut self, ctx: &egui::Context) {
         let Some(mut drawer) = self.drawer.take() else { return };
         let mut open = true;
@@ -514,7 +514,7 @@ impl Type {
                 ui.label("Name").on_hover_text("The letters A to Z, at most 8. The icon shows them in capitals.");
                 sango_ui::game_text::edit_line(ui, "type_draw_name", &mut drawer.text, 180.0);
                 ui.end_row();
-                ui.label("Colours from a type").on_hover_text("Takes the colours of the icon of a type of the game: then change them as you want.");
+                ui.label("Colors from a type").on_hover_text("Takes the colors of the icon of a type of the game: then change them as you want.");
                 let before = drawer.from_type;
                 sango_species_base::game_type_menu(ui, "type_draw_from", &mut drawer.from_type);
                 if drawer.from_type != before {
@@ -523,7 +523,7 @@ impl Type {
                     }
                 }
                 ui.end_row();
-                for (name, colour) in [("Colour at the left", &mut drawer.left), ("Colour at the right", &mut drawer.right)] {
+                for (name, colour) in [("Color at the left", &mut drawer.left), ("Color at the right", &mut drawer.right)] {
                     ui.label(name);
                     ui.horizontal(|ui| {
                         for (letter, channel) in ["R", "G", "B"].into_iter().zip(colour.iter_mut()) {
@@ -591,18 +591,18 @@ struct Drawer {
     left: [i32; 3],
     right: [i32; 3],
     stars: bool,
-    /// The type that the last "Colours from a type" choice used.
+    /// The type that the last "Colors from a type" choice used.
     from_type: u8,
 }
 
 impl Drawer {
-    /// A window for a type: the colours of its icon when it has one, and its name in capitals.
+    /// A window for a type: the colors of its icon when it has one, and its name in capitals.
     fn new(icons: &icons::TypeIcons, id: usize, language: usize, name: &str) -> Drawer {
         let (left, right) = Self::colours_of(&icons.rgba(id, language)).unwrap_or(([60, 90, 160], [110, 160, 230]));
         Drawer { id, language, text: draw::letters(name), left, right, stars: false, from_type: 0 }
     }
 
-    /// The colour near the left end and near the right end of an icon of 50 × 20 pixels, on its middle row.
+    /// The color near the left end and near the right end of an icon of 50 × 20 pixels, on its middle row.
     fn colours_of(rgba: &Option<Vec<u8>>) -> Option<([i32; 3], [i32; 3])> {
         let rgba = rgba.as_ref().filter(|rgba| rgba.len() == draw::WIDTH * draw::HEIGHT * 4)?;
         let at = |x: usize| {

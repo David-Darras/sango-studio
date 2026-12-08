@@ -62,7 +62,7 @@ fn keep_picture_names(prepared: &mut convert::Prepared, original: &[u8]) {
             renames.push((current.clone(), found.texture.clone()));
         }
     }
-    // The units: the original model puts a picture that the game fills in unit 0 and the real picture in unit 1, and the mix of colours
+    // The units: the original model puts a picture that the game fills in unit 0 and the real picture in unit 1, and the mix of colors
     // reads the unit 1. The new model gets the same layout.
     for material in &mut prepared.spec.materials {
         let Some(found) = old.materials.iter().find(|m| m.name == material.name && !m.texture.is_empty()) else { continue };

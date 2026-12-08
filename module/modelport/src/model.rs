@@ -204,7 +204,7 @@ fn template_blend(tp: &Template, content: usize) -> (bool, bool) {
     (regs.get(&0x104).copied().unwrap_or(0) & 1 != 0, regs.get(&0x101).copied().unwrap_or(0) >> 24 != 0x01)
 }
 
-/// Does a template material add its colour to the scene (destination factor one)?
+/// Does a template material add its color to the scene (destination factor one)?
 fn template_additive(tp: &Template, content: usize) -> bool {
     let count = tp.c32(content + 0xCC);
     let words = words_of(tp, tp.c32(content + 0xC8), count);
@@ -220,10 +220,10 @@ fn template_additive(tp: &Template, content: usize) -> bool {
     false
 }
 
-/// The registers of the six steps that mix the colours of a material.
+/// The registers of the six steps that mix the colors of a material.
 const STAGES: [u32; 6] = [0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8];
 
-/// The pictures that the steps of a template material read for the colour (the sources 3 to 5), from its commands. The
+/// The pictures that the steps of a template material read for the color (the sources 3 to 5), from its commands. The
 /// opacity is not looked at: an opaque material does not use it, and the writer sets it for the others.
 fn pictures_read(tp: &Template, content: usize) -> [bool; 3] {
     let regs = registers(&words_of(tp, tp.c32(content + 0xC8), tp.c32(content + 0xCC)));
@@ -245,7 +245,7 @@ fn pictures_read(tp: &Template, content: usize) -> [bool; 3] {
     read
 }
 
-/// How far the colour that the steps of a template material give is from the picture that they receive (0 to 1), in full
+/// How far the color that the steps of a template material give is from the picture that they receive (0 to 1), in full
 /// light, for a red picture and a blue one. A material that darkens or tints its picture is far from it.
 fn tint(tp: &Template, content: usize) -> f32 {
     let (stages, buffer_color) = sango_core::model::combiner_of(&words_of(tp, tp.c32(content + 0xC8), tp.c32(content + 0xCC)));
@@ -270,10 +270,10 @@ fn set_register(words: &mut [u32], register: u32, value: impl Fn(u32) -> u32) {
     }
 }
 
-/// Sets the commands of a material to the way that the file says: how its pixels go over what is behind, and where the colour
+/// Sets the commands of a material to the way that the file says: how its pixels go over what is behind, and where the color
 /// and the opacity come from. Only values change: the list keeps its size.
 fn set_finish(words: &mut [u32], finish: Finish) {
-    // The mix with the colour behind: the factors of the new colour and of the old one, for the colour and for the opacity.
+    // The mix with the color behind: the factors of the new color and of the old one, for the color and for the opacity.
     let (mix, test, writes_depth) = match finish.cover {
         Cover::Opaque => (0x0101_0000, 0, true),
         // The test of the opacity: on, "greater than" 127.
@@ -285,7 +285,7 @@ fn set_finish(words: &mut [u32], finish: Finish) {
     set_register(words, 0x104, |_| test);
     set_register(words, 0x107, |old| if writes_depth { old | 0x1000 } else { old & !0x1000 });
     if finish.unlit {
-        // The first step gives the first picture (colour and opacity), the others keep what they receive (the source 15).
+        // The first step gives the first picture (color and opacity), the others keep what they receive (the source 15).
         for (k, base) in STAGES.into_iter().enumerate() {
             set_register(words, base, |_| if k == 0 { 0x0333_0333 } else { 0x0FFF_0FFF });
             for offset in [1, 2, 4] {
@@ -293,7 +293,7 @@ fn set_finish(words: &mut [u32], finish: Finish) {
             }
         }
     } else if finish.cover != Cover::Opaque {
-        // The last step takes the opacity of the first picture, and keeps its way with the colour.
+        // The last step takes the opacity of the first picture, and keeps its way with the color.
         let last = STAGES[5];
         set_register(words, last, |old| old & 0x0000_FFFF | 0x0333_0000);
         set_register(words, last + 1, |old| old & 0x0000_0FFF);
@@ -726,7 +726,7 @@ pub fn write_model_bch(model: &ModelSpec, templates: &[Template], model_name: &s
         let (want, class) = (used_units(slots), material_class(name));
         let (mut best, mut score) = (0usize, i64::MIN);
         for (index, cand) in candidates.iter().enumerate() {
-            // The first unit carries the colour, so it weighs the most, and the third is only the normal map.
+            // The first unit carries the color, so it weighs the most, and the third is only the normal map.
             let mut s: i64 = [8, 4, 2].iter().zip(cand.units.iter().zip(want.iter())).filter(|(_, (a, b))| a == b).map(|(w, _)| *w).sum();
             s += if material_class(&cand.name) == class { 2 } else { 0 };
             s += if cand.name == name { 16 } else { common_prefix(&cand.name, name) as i64 };
@@ -739,7 +739,7 @@ pub fn write_model_bch(model: &ModelSpec, templates: &[Template], model_name: &s
             if finish.is_some_and(|f| !f.unlit) {
                 s -= 100 * (1..3).filter(|&k| cand.reads[k] && !want[k]).count() as i64;
                 // The steps must show the picture. A template of the game tints it a little for its shadows (less than 0.3);
-                // some make it black when they receive a white picture or no constant colour.
+                // some make it black when they receive a white picture or no constant color.
                 if cand.tint > 0.4 {
                     s -= 1000;
                 }
@@ -787,7 +787,7 @@ pub fn write_model_bch(model: &ModelSpec, templates: &[Template], model_name: &s
         }
         let samplers = sec.tell();
         let mut smp = tp.d[tp.c + tsamplers..tp.c + tsamplers + 0x30].to_vec();
-        // The texture mappers, 16 bytes a unit: type, wrap u, wrap v, mag, min, min lod, padding, LOD bias at 8, border colour at 12.
+        // The texture mappers, 16 bytes a unit: type, wrap u, wrap v, mag, min, min lod, padding, LOD bias at 8, border color at 12.
         for (k, mapper) in mappers.iter().enumerate() {
             let Some((wrap_u, wrap_v, mag, min, lod, border)) = mapper else { continue };
             smp[16 * k + 1..16 * k + 6].copy_from_slice(&[*wrap_u, *wrap_v, *mag, *min, *lod]);

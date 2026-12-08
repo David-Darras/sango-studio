@@ -64,7 +64,7 @@ pub struct StatusPage {
     drawer: Option<Drawer>,
 }
 
-/// The small window that draws an icon: the name, the two colours and a preview.
+/// The small window that draws an icon: the name, the two colors and a preview.
 struct Drawer {
     number: usize,
     language: usize,
@@ -409,7 +409,7 @@ impl StatusPage {
         }
     }
 
-    /// The small window that draws an icon: the word, the colour and a preview.
+    /// The small window that draws an icon: the word, the color and a preview.
     fn draw_window(&mut self, ctx: &egui::Context) {
         let Some(mut drawer) = self.drawer.take() else { return };
         let mut open = true;
@@ -423,7 +423,7 @@ impl StatusPage {
                 ui.label("Word");
                 sango_ui::game_text::edit_line(ui, "status_draw_name", &mut drawer.text, 180.0);
                 ui.end_row();
-                ui.label("Colour");
+                ui.label("Color");
                 ui.horizontal(|ui| {
                     for (letter, channel) in ["R", "G", "B"].into_iter().zip(drawer.colour.iter_mut()) {
                         ui.label(letter);

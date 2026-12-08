@@ -26,15 +26,15 @@ use std::collections::HashMap;
 /// A picture of the layout: the width, the height and the pixels (red, green, blue, opacity).
 type Picture = (usize, usize, Vec<u8>);
 
-/// What a material of the layout does when it draws a pane: how it mixes with what is behind, and its seven colours.
+/// What a material of the layout does when it draws a pane: how it mixes with what is behind, and its seven colors.
 #[derive(Clone, Debug)]
 struct MaterialInfo {
     name: String,
-    /// True when the colour is added to what is behind (the glows), false when it takes its place by the opacity.
+    /// True when the color is added to what is behind (the glows), false when it takes its place by the opacity.
     additive: bool,
     /// The number of pictures that the material mixes.
     maps: usize,
-    /// The seven colours of the material, from 0 to 255: the third one holds the opacity that the animations of the logo change.
+    /// The seven colors of the material, from 0 to 255: the third one holds the opacity that the animations of the logo change.
     colors: [[f32; 4]; 7],
 }
 
@@ -120,7 +120,7 @@ fn texture_matrix(srt: [f32; 5], uv: [f32; 2]) -> [f32; 2] {
     [cos * sx * dx - sin * sy * dy + 0.5 + tx, sin * sx * dx + cos * sy * dy + 0.5 + ty]
 }
 
-/// The colour of a picture at a place, as 0 to 1 values. The wrap tells what happens outside of the picture.
+/// The color of a picture at a place, as 0 to 1 values. The wrap tells what happens outside of the picture.
 fn pixel(picture: &Picture, u: f32, v: f32, wrap: (u8, u8)) -> [f32; 4] {
     let edge = |t: f32, how: u8| match how {
         1 => t - t.floor(),
@@ -137,7 +137,7 @@ fn pixel(picture: &Picture, u: f32, v: f32, wrap: (u8, u8)) -> [f32; 4] {
     picture.2.get(at..at + 4).map_or([1.0; 4], |p| [f32::from(p[0]) / 255.0, f32::from(p[1]) / 255.0, f32::from(p[2]) / 255.0, f32::from(p[3]) / 255.0])
 }
 
-/// A corner of a quad on the screen: its place in pixels, its coordinates in the picture and its colour.
+/// A corner of a quad on the screen: its place in pixels, its coordinates in the picture and its color.
 #[derive(Clone, Copy)]
 struct Corner {
     place: (f32, f32),
@@ -214,7 +214,7 @@ impl Layout {
         Some(Layout { layout, materials, pictures, animations })
     }
 
-    /// The materials of the layout (the block `mat1`): the name, the colours, and the blend of the pictures. After the flags come the pictures (4 bytes
+    /// The materials of the layout (the block `mat1`): the name, the colors, and the blend of the pictures. After the flags come the pictures (4 bytes
     /// each), their matrices (20), the texture coordinates (4), the mixing steps (12), the test of the opacity (8) and the blend (4).
     fn read_materials(layout: &Bclyt) -> Vec<MaterialInfo> {
         let Some(block) = layout.blocks.iter().find(|b| &b.tag == b"mat1") else { return Vec::new() };
@@ -232,7 +232,7 @@ impl Layout {
                 if flags & (1 << 9) != 0 {
                     at += 8;
                 }
-                // The blend: the operation, the factor of the new colour and the factor of the colour behind. Opacity and one is a glow.
+                // The blend: the operation, the factor of the new color and the factor of the color behind. Opacity and one is a glow.
                 let additive = flags & (1 << 10) != 0 && m.get(at + 1) == Some(&4) && m.get(at + 2) == Some(&1);
                 Some(MaterialInfo { name, additive, maps, colors })
             })
@@ -242,7 +242,7 @@ impl Layout {
     /// Gives the panes the values that an animation has at a frame.
     fn animate(layout: &mut Bclyt, materials: &mut [MaterialInfo], animation: &Bclan, frame: f32) -> HashMap<usize, [[f32; 4]; 4]> {
         let mut colors: HashMap<usize, [[f32; 4]; 4]> = HashMap::new();
-        // The colours of the materials: the tracks of the type 1 have the name of a material.
+        // The colors of the materials: the tracks of the type 1 have the name of a material.
         for track in animation.tracks.iter().filter(|track| track.kind == 1) {
             let Some(material) = materials.iter_mut().find(|m| m.name == track.name) else { continue };
             for channel in track.channels.iter().filter(|c| &c.kind == b"CLMC") {
@@ -282,7 +282,7 @@ impl Layout {
                     (b"CLVI", _) => layout.set_visible(block, value >= 0.5),
                     (b"CLVC", 16) => layout.set_alpha(block, value.clamp(0.0, 255.0).round() as u8),
                     (b"CLVC", 0..=15) => {
-                        // The colours of the four corners: red, green, blue and opacity for each.
+                        // The colors of the four corners: red, green, blue and opacity for each.
                         let corners = colors.entry(block).or_insert_with(|| layout.corner_colors(block).map(|c| c.map(f32::from)));
                         corners[channel.component as usize / 4][channel.component as usize % 4] = value;
                     }
@@ -356,7 +356,7 @@ impl Layout {
             if picture.is_none() && name.is_some() {
                 continue;
             }
-            // A material that mixes two pictures takes its opacity from its third colour: the animations of the logo flash it.
+            // A material that mixes two pictures takes its opacity from its third color: the animations of the logo flash it.
             let alpha = match info {
                 Some(info) if info.maps >= 2 => alpha * info.colors[2][3] / 255.0,
                 _ => alpha,

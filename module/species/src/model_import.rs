@@ -69,8 +69,8 @@ const SHAPE: usize = 0;
 const PICTURES: usize = 2;
 const SHINY_PICTURES: usize = 3;
 
-/// The most that two pictures of the same material can differ (the mean difference of a colour, 0 to 255) so that the new one still
-/// takes the shiny colours of the old one: another art keeps its own colours.
+/// The most that two pictures of the same material can differ (the mean difference of a color, 0 to 255) so that the new one still
+/// takes the shiny colors of the old one: another art keeps its own colors.
 const MOST_DIFFERENCE: u64 = 24;
 
 /// The files of a model that was there: the model, the pictures and the shiny pictures.
@@ -116,8 +116,8 @@ fn material_pictures(file: &[u8]) -> Result<Vec<(String, String)>, String> {
     Ok(model.materials.into_iter().map(|m| (m.name, m.texture.trim_end_matches(".tga").to_string())).collect())
 }
 
-/// Gives the new files the shiny colours of a model that was there. The picture of a material of the new model takes the colours of the
-/// picture of the material with the same name, when this one has other colours when shiny and looks like the new picture. Gives the
+/// Gives the new files the shiny colors of a model that was there. The picture of a material of the new model takes the colors of the
+/// picture of the material with the same name, when this one has other colors when shiny and looks like the new picture. Gives the
 /// number of pictures that took them.
 fn keep_shiny(files: &mut [Vec<u8>], before: &Colours) -> Result<usize, String> {
     let new_materials = material_pictures(files.get(SHAPE).ok_or("The model has no shape.")?)?;
@@ -157,13 +157,13 @@ fn keep_shiny(files: &mut [Vec<u8>], before: &Colours) -> Result<usize, String> 
     Ok(kept)
 }
 
-/// The files of a model of the game that hold its colours.
+/// The files of a model of the game that hold its colors.
 fn game_colours(archive: &Garc, species: u32, slot: usize) -> Result<Colours, String> {
     let base = first_file(archive, species)? + slot * 8;
     Ok(Colours { model: game_file(archive, base + SHAPE)?, pictures: game_file(archive, base + PICTURES)?, shiny: game_file(archive, base + SHINY_PICTURES)? })
 }
 
-/// The colours of the models that the target of an import has: the models of the packs first (the newest first), then the model of
+/// The colors of the models that the target of an import has: the models of the packs first (the newest first), then the model of
 /// the game.
 fn colours_before(library: &Library, archive: &Garc, request: &Request) -> Vec<Colours> {
     let of_files = |files: Vec<Vec<u8>>| Some(Colours { model: files.get(SHAPE)?.clone(), pictures: files.get(PICTURES)?.clone(), shiny: files.get(SHINY_PICTURES)?.clone() });
@@ -210,10 +210,10 @@ pub fn run(sd_root: &str, dump_root: &str, request: &Request) -> Result<String, 
             let archive = Garc::open(&dump.archive(8))?;
             let (templates, packs) = templates(&archive)?;
             let mut files = sango_modelport::files::model_files(&source, &templates, &packs, model_name, *scale)?;
-            // The glTF file has one set of colours: the shiny ones come from the model that was there, when the names fit.
+            // The glTF file has one set of colors: the shiny ones come from the model that was there, when the names fit.
             let mut kept = 0;
             for before in colours_before(&library, &archive, request) {
-                // A model before that cannot be read gives no colours: the import goes on.
+                // A model before that cannot be read gives no colors: the import goes on.
                 kept = keep_shiny(&mut files, &before).unwrap_or(0);
                 if kept > 0 {
                     break;
@@ -225,8 +225,8 @@ pub fn run(sd_root: &str, dump_root: &str, request: &Request) -> Result<String, 
                 _ => unreachable!(),
             }
             let colours = match kept {
-                0 => "Its shiny colours are the normal ones: no picture of the model before has the same name.".to_string(),
-                kept => format!("The shiny colours of the model before were kept ({kept} picture(s))."),
+                0 => "Its shiny colors are the normal ones: no picture of the model before has the same name.".to_string(),
+                kept => format!("The shiny colors of the model before were kept ({kept} picture(s))."),
             };
             format!("Imported {}. {colours} Restart the game to see it.", file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
         }
@@ -273,7 +273,7 @@ mod test {
         mul(rz, mul(ry, rx))
     }
 
-    /// With the dump: a model of the game that is exported and imported again keeps its shiny colours.
+    /// With the dump: a model of the game that is exported and imported again keeps its shiny colors.
     #[test]
     fn an_imported_model_keeps_its_shiny_colours() {
         let Ok(dump_root) = std::env::var("SANGO_DUMP") else { return };
@@ -284,12 +284,12 @@ mod test {
             let glb = crate::model_tab::glb_of_game_model(&archive, species as usize).unwrap();
             let source = sango_modelport::gltf::read_bytes(&glb, None).unwrap();
             let mut files = sango_modelport::files::model_files(&source, &templates, &packs, "pm0724_00", 1.0).unwrap();
-            assert!(files[PICTURES] == files[SHINY_PICTURES], "a glTF file has one set of colours");
+            assert!(files[PICTURES] == files[SHINY_PICTURES], "a glTF file has one set of colors");
             let before = game_colours(&archive, species, 0).unwrap();
             let kept = keep_shiny(&mut files, &before).unwrap();
-            assert!(kept > 0, "{species}: no picture kept its colours");
+            assert!(kept > 0, "{species}: no picture kept its colors");
             assert!(files[PICTURES] != files[SHINY_PICTURES], "{species}");
-            // Each picture that has other colours when shiny is now nearer to the shiny picture of the game than to the normal one.
+            // Each picture that has other colors when shiny is now nearer to the shiny picture of the game than to the normal one.
             let (_, new) = pictures(&files[SHINY_PICTURES]).unwrap();
             let (_, normal) = pictures(&before.pictures).unwrap();
             let (_, shiny) = pictures(&before.shiny).unwrap();
@@ -311,7 +311,7 @@ mod test {
                 compared += 1;
             }
             assert_eq!(compared, kept, "{species}");
-            // A model with other materials keeps its own colours.
+            // A model with other materials keeps its own colors.
             let mut other = sango_modelport::files::model_files(&source, &templates, &packs, "pm0724_00", 1.0).unwrap();
             let stranger = game_colours(&archive, 150, 0).unwrap();
             assert_eq!(keep_shiny(&mut other, &stranger).unwrap(), 0, "{species}");

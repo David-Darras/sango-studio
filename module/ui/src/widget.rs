@@ -103,7 +103,7 @@ pub fn hint(text: &str) -> egui::RichText {
     egui::RichText::new(text).color(color::MUTED).size(13.5)
 }
 
-/// A small coloured label.
+/// A small colored label.
 pub fn badge(ui: &mut egui::Ui, text: &str, fill: egui::Color32) {
     let galley = egui::WidgetText::from(egui::RichText::new(text).size(12.5).strong().color(egui::Color32::WHITE))
         .into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Small);
@@ -140,7 +140,7 @@ fn confirm_response(ui: &mut egui::Ui, text: &str, confirm_text: &str) -> (egui:
     }
 }
 
-/// A button of the side bar: filled with the main colour when it is the current page. The icon is in
+/// A button of the side bar: filled with the main color when it is the current page. The icon is in
 /// a column of its own, so that the labels of all the buttons start at the same place.
 pub fn side_button(ui: &mut egui::Ui, icon: &str, label: &str, selected: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
@@ -1455,7 +1455,7 @@ mod test {
 }
 
 
-/// The Save button of a page: in the colour of the actions when something changed, greyed out (and not clickable) when there is
+/// The Save button of a page: in the color of the actions when something changed, greyed out (and not clickable) when there is
 /// nothing to save. Gives true when it is clicked.
 pub fn save_button(ui: &mut egui::Ui, changed: bool) -> bool {
     let ink = if changed { color::WHITE } else { color::MUTED };

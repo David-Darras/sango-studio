@@ -508,7 +508,7 @@ mod test {
         let seen = store.picture(Some(&sd), brendan).unwrap().2;
         // A pixel that nothing shows (no alpha) is written black.
         let same = seen.chunks(4).zip(other.chunks(4)).all(|(a, b)| a[3] == b[3] && (a[3] == 0 || a == b));
-        assert!(same, "the format of the game keeps the colours");
+        assert!(same, "the format of the game keeps the colors");
         assert!(sd.read("player/intro/index.bin").is_some(), "the list of the files is written");
         let (written, game) = (sd.read(&brendan.path()).unwrap(), store.game_file(brendan).unwrap());
         let (a, b) = (bundle::split(&written).unwrap().1, bundle::split(&game).unwrap().1);

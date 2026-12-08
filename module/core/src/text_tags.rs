@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! The readable names of the tags of the texts, the colours that they give, and the parts of a line that each colour reaches.
+//! The readable names of the tags of the texts, the colors that they give, and the parts of a line that each color reaches.
 //!
 //! A tag of the game is the character 0x10, the number of values that follow, then the values: the code first (group × 256 +
 //! index), then the parameters. The plain form of a line (see [`crate::text`]) writes the tags below with a name, and the
@@ -21,25 +21,25 @@
 //!
 //! | Plain form | Code | Parameters | What the game does |
 //! | --- | --- | --- | --- |
-//! | `[color red]` | BD00 | the colour (0 to 8, see [`GAME_COLORS`]) | The next characters have this colour. |
-//! | `[/color]` | BD01 | | The next characters have the colour of the text box again. |
+//! | `[color red]` | BD00 | the color (0 to 8, see [`GAME_COLORS`]) | The next characters have this color. |
+//! | `[/color]` | BD01 | | The next characters have the color of the text box again. |
 //! | `[center]` | BD02 | 0 | The line is in the middle of the text box. |
 //! | `[right]` | BD03 | 0 | The line ends at the right side of the text box. |
 //! | `[scroll]` | BE00 | | A dialogue: the text goes up by one line. |
 //! | `[page]` | BE01 | | A dialogue: the player presses A, then the text box is cleared. |
 //! | `[wait 30]` | BE02 | the time, in frames (decimal in the plain form) | A dialogue: the text stops for this time. |
-//! | `[color #FF8000]` | BD10 | red, green, blue (0 to 255) | Plugin: the next characters have this colour. |
-//! | `[gradient #FF0000 #0000FF]` | BD11 | red, green, blue of the top, then of the bottom | Plugin: the next characters go from the first colour at the top to the second at the bottom. |
+//! | `[color #FF8000]` | BD10 | red, green, blue (0 to 255) | Plugin: the next characters have this color. |
+//! | `[gradient #FF0000 #0000FF]` | BD11 | red, green, blue of the top, then of the bottom | Plugin: the next characters go from the first color at the top to the second at the bottom. |
 //! | `[size 150]` | BD12 | the size, in percent of the normal size | Plugin: the next characters have this size. |
 //! | `[/size]` | BD13 | | Plugin: the next characters have the normal size. |
 //!
 //! `[/color]` also ends `[color #RRGGBB]` and `[gradient ...]`. Without the plugin, the game does nothing for the codes BD10 to
-//! BD13 (the code of the game skips an unknown tag of the group BD): the text shows in its normal colour and size.
+//! BD13 (the code of the game skips an unknown tag of the group BD): the text shows in its normal color and size.
 
 /// The character that starts a tag.
 pub const TAG: u16 = 0x10;
 
-/// The colours of the tag `[color NAME]` (code BD00), in the order of the parameter: the name in the plain form, and the colour
+/// The colors of the tag `[color NAME]` (code BD00), in the order of the parameter: the name in the plain form, and the color
 /// that the game gives (red, green, blue).
 pub const GAME_COLORS: [(&str, [u8; 3]); 9] = [
     ("red", [255, 0, 0]),
@@ -53,7 +53,7 @@ pub const GAME_COLORS: [(&str, [u8; 3]); 9] = [
     ("lightblue", [100, 180, 255]),
 ];
 
-/// The colours of the tag of the editor of the game texts (code FF00): 0 ends the colour.
+/// The colors of the tag of the editor of the game texts (code FF00): 0 ends the color.
 pub const EDITOR_COLORS: [[u8; 3]; 4] = [[0, 0, 0], [255, 0, 0], [0, 140, 255], [0, 192, 0]];
 
 pub const COLOR: u16 = 0xBD00;
@@ -129,10 +129,10 @@ pub fn describe(values: &[u16]) -> String {
     let first = params.first().copied();
     match (code, group) {
         (COLOR, _) => match first.and_then(|c| GAME_COLORS.get(c as usize)) {
-            Some((name, _)) => format!("The next letters have the colour {name} of the game. [/color] ends it."),
-            None => "A colour of the game that does not exist.".into(),
+            Some((name, _)) => format!("The next letters have the color {name} of the game. [/color] ends it."),
+            None => "A color of the game that does not exist.".into(),
         },
-        (COLOR_END, _) => "The next letters have the colour of the text box again.".into(),
+        (COLOR_END, _) => "The next letters have the color of the text box again.".into(),
         (CENTER, _) => "The line is in the middle of the text box.".into(),
         (RIGHT, _) => "The line ends at the right side of the text box.".into(),
         (0xBD04, _) => format!("The next letter moves {} points to the right.", first.unwrap_or(0)),
@@ -140,8 +140,8 @@ pub fn describe(values: &[u16]) -> String {
         (0xBD06 | 0xBD07, _) => "Start of a word that the game squeezes to fit its place.".into(),
         (0xBD08, _) => "End of the squeezed word.".into(),
         (0xBDFF, _) => "A mark of the tools of the game: the text is not used. The game does nothing with it.".into(),
-        (RGB, _) => "Plugin: the next letters have this colour. [/color] ends it. Without the plugin, nothing changes.".into(),
-        (GRADIENT, _) => "Plugin: the next letters go from the first colour at the top to the second at the bottom. [/color] ends it.".into(),
+        (RGB, _) => "Plugin: the next letters have this color. [/color] ends it. Without the plugin, nothing changes.".into(),
+        (GRADIENT, _) => "Plugin: the next letters go from the first color at the top to the second at the bottom. [/color] ends it.".into(),
         (SIZE, _) => format!("Plugin: the next letters have {}% of the normal size. [/size] ends it.", first.unwrap_or(100)),
         (SIZE_END, _) => "Plugin: the next letters have the normal size again.".into(),
         (SCROLL, _) => "Dialogue: the player presses A, then the text goes up by one line.".into(),
@@ -154,9 +154,9 @@ pub fn describe(values: &[u16]) -> String {
         (0xBE04, _) => "Dialogue: the letters show at the normal speed again.".into(),
         (0xBE05, _) => format!("Dialogue: a value ({}) for the code of the scene (a sound, an animation...).", first.unwrap_or(0)),
         (EDITOR_COLOR, _) => match first {
-            Some(0) => "The next letters have the colour of the text box again.".into(),
-            Some(c) if (c as usize) < EDITOR_COLORS.len() => format!("The next letters have the colour {} (second colour list of the game).", ["", "red", "blue", "green"][c as usize]),
-            _ => "A colour of the second list that does not exist.".into(),
+            Some(0) => "The next letters have the color of the text box again.".into(),
+            Some(c) if (c as usize) < EDITOR_COLORS.len() => format!("The next letters have the color {} (second color list of the game).", ["", "red", "blue", "green"][c as usize]),
+            _ => "A color of the second list that does not exist.".into(),
         },
         (_, 0x01) => {
             let what = word_name(index).map_or_else(|| format!("a word of the kind {index}"), str::to_string);
@@ -187,7 +187,7 @@ pub fn describe(values: &[u16]) -> String {
     }
 }
 
-/// Reads a colour `#RRGGBB`.
+/// Reads a color `#RRGGBB`.
 fn parse_hex(word: &str) -> Option<[u16; 3]> {
     let digits = word.strip_prefix('#')?;
     if digits.len() != 6 {
@@ -212,10 +212,10 @@ pub fn parse(words: &[&str]) -> Option<Result<Vec<u16>, String>> {
                     Some(Ok(vec![RGB, rgb[0], rgb[1], rgb[2]]))
                 } else {
                     let names: Vec<&str> = GAME_COLORS.iter().map(|(name, _)| *name).collect();
-                    wrong(&format!("the colour is a name ({}) or #RRGGBB.", names.join(", ")))
+                    wrong(&format!("the color is a name ({}) or #RRGGBB.", names.join(", ")))
                 }
             }
-            _ => wrong("write one colour: a name or #RRGGBB."),
+            _ => wrong("write one color: a name or #RRGGBB."),
         },
         "/color" => alone(COLOR_END),
         "center" => if rest.is_empty() { Some(Ok(vec![CENTER, 0])) } else { wrong("this tag has no value.") },
@@ -233,9 +233,9 @@ pub fn parse(words: &[&str]) -> Option<Result<Vec<u16>, String>> {
         "gradient" => match rest {
             [top, bottom] => match (parse_hex(top), parse_hex(bottom)) {
                 (Some(a), Some(b)) => Some(Ok(vec![GRADIENT, a[0], a[1], a[2], b[0], b[1], b[2]])),
-                _ => wrong("the two colours are #RRGGBB."),
+                _ => wrong("the two colors are #RRGGBB."),
             },
-            _ => wrong("write two colours: [gradient #RRGGBB #RRGGBB]."),
+            _ => wrong("write two colors: [gradient #RRGGBB #RRGGBB]."),
         },
         "size" => match rest {
             [word] => match word.parse::<u16>() {
@@ -251,11 +251,11 @@ pub fn parse(words: &[&str]) -> Option<Result<Vec<u16>, String>> {
 /// The look of a part of a line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Paint {
-    /// The colour of the text box.
+    /// The color of the text box.
     Normal,
-    /// One colour (red, green, blue).
+    /// One color (red, green, blue).
     Color([u8; 3]),
-    /// A colour at the top and a colour at the bottom.
+    /// A color at the top and a color at the bottom.
     Gradient([u8; 3], [u8; 3]),
 }
 
@@ -272,7 +272,7 @@ pub struct Span {
     pub size: u16,
 }
 
-/// The parts of the plain form of a line, with the colour and the size that the tags give to each part. A mark that is wrong is a
+/// The parts of the plain form of a line, with the color and the size that the tags give to each part. A mark that is wrong is a
 /// mark too: the editor shows the error.
 pub fn spans(text: &str) -> Vec<Span> {
     let mut spans = Vec::new();

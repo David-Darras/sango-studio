@@ -16,7 +16,7 @@
 //! The Effect page: the particle effects of the battles (the archive 31).
 //!
 //! An effect has layers. A layer is an emitter (how many particles, when, in which shape) with the set of particles that it makes (their
-//! colour, their transparency, their size, their life). The page edits these numbers in place; a file that the user changes goes on the SD card
+//! color, their transparency, their size, their life). The page edits these numbers in place; a file that the user changes goes on the SD card
 //! (`effect/<number>.bin`, compressed as in the archive) and the plugin reads it instead of the file of the game. See `effect_file.rs`.
 
 mod effect_file;
@@ -256,7 +256,7 @@ fn rgb(value: [f32; 3]) -> egui::Color32 {
     egui::Color32::from_rgb(byte(value[0]), byte(value[1]), byte(value[2]))
 }
 
-/// The colour of a curve at a moment of the life (0 to 1).
+/// The color of a curve at a moment of the life (0 to 1).
 fn color_at(curve: &ColorCurve, at: f32) -> [f32; 3] {
     let mix = |a: [f32; 3], b: [f32; 3], t: f32| [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t.clamp(0.0, 1.0));
     if curve.fixed {
@@ -283,7 +283,7 @@ fn alpha_at(curve: &NumberCurve, at: f32) -> f32 {
     }
 }
 
-/// The picture of the colour and of the transparency of the particles during their life.
+/// The picture of the color and of the transparency of the particles during their life.
 fn life_strip(ui: &mut egui::Ui, color_curve: Option<&ColorCurve>, alpha_curve: Option<&NumberCurve>) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(320.0, 26.0), egui::Sense::hover());
     let painter = ui.painter_at(rect);
@@ -1163,14 +1163,14 @@ fn emission_diagram(ui: &mut egui::Ui, effect: &Effect, layer: usize) {
         painter.text(egui::pos2(x(frame as f32), plot.bottom() + 2.0), egui::Align2::CENTER_TOP, frame.to_string(), egui::FontId::proportional(10.0), color::MUTED);
     }
     ui.label(widget::hint(&format!(
-        "Each bar is an emission, as high as its number of particles. The coloured band is the time that the layer works. {total} particles in the first {last} frames; the numbers under the line are frames (30 are one second)."
+        "Each bar is an emission, as high as its number of particles. The colored band is the time that the layer works. {total} particles in the first {last} frames; the numbers under the line are frames (30 are one second)."
     )));
 }
 
 fn color_row(ui: &mut egui::Ui, label: &str, value: &mut [f32; 3]) {
     ui.label(label);
     ui.horizontal(|ui| {
-        // The picker rounds the colour when it draws: the value changes only when the user changes it.
+        // The picker rounds the color when it draws: the value changes only when the user changes it.
         let mut shown = *value;
         if egui::color_picker::color_edit_button_rgb(ui, &mut shown).changed() {
             *value = shown;
@@ -1195,24 +1195,24 @@ fn particles_card(ui: &mut egui::Ui, effect: &mut Effect, group: usize, title: &
         ui.set_min_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.label(widget::title(title));
-            widget::help(ui, "The bar shows the colour and the transparency of a particle, from its birth (left) to its end (right).");
+            widget::help(ui, "The bar shows the color and the transparency of a particle, from its birth (left) to its end (right).");
         });
         life_strip(ui, color_curve.as_ref(), alpha_curve.as_ref());
         egui::Grid::new(("effect_particles", group)).num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
             if let Some(curve) = color_curve.as_mut() {
                 if curve.fixed {
-                    color_row(ui, "Colour", &mut curve.middle);
+                    color_row(ui, "Color", &mut curve.middle);
                     curve.start = curve.middle;
                     curve.end = curve.middle;
                     ui.end_row();
                 } else {
-                    color_row(ui, "Colour at the birth", &mut curve.start);
+                    color_row(ui, "Color at the birth", &mut curve.start);
                     ui.end_row();
-                    color_row(ui, "Colour in the middle", &mut curve.middle);
+                    color_row(ui, "Color in the middle", &mut curve.middle);
                     ui.end_row();
-                    color_row(ui, "Colour at the end", &mut curve.end);
+                    color_row(ui, "Color at the end", &mut curve.end);
                     ui.end_row();
-                    ui.label("Middle colour from");
+                    ui.label("Middle color from");
                     ui.horizontal(|ui| {
                         number(ui, &mut curve.in_time, 0.01, 0.0, 1.0);
                         ui.label(widget::hint("to"));
@@ -1222,12 +1222,12 @@ fn particles_card(ui: &mut egui::Ui, effect: &mut Effect, group: usize, title: &
                     ui.end_row();
                 }
             } else {
-                ui.label("Colour");
+                ui.label("Color");
                 ui.label(widget::hint("A curve of the file"));
                 ui.end_row();
             }
             for (place, (_, value)) in mixed.iter_mut().enumerate() {
-                let label = if place == 0 { "Picture colour".to_string() } else { format!("Picture colour {}", place + 1) };
+                let label = if place == 0 { "Picture color".to_string() } else { format!("Picture color {}", place + 1) };
                 color_row(ui, &label, value);
                 ui.end_row();
             }
@@ -1588,7 +1588,7 @@ mod test {
         assert!(changed && !page.dirty(), "the view is chosen with the keys");
     }
 
-    /// With the dump of the game: the page shows an effect with child particles and material colours, and does not change
+    /// With the dump of the game: the page shows an effect with child particles and material colors, and does not change
     /// the file by itself. Only the keyboard is used to reach a number of the cards.
     #[test]
     fn the_cards_of_the_child_particles_do_not_change_the_file() {
@@ -1604,7 +1604,7 @@ mod test {
             });
         };
         frame(&mut page, Default::default());
-        // The thunder 337 makes child particles, and its materials have colours.
+        // The thunder 337 makes child particles, and its materials have colors.
         page.file = 337;
         page.effect = None;
         page.load(None);

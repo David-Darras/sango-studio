@@ -21,7 +21,7 @@
 //! species comes from its data (the SD card first, then the romfs).
 //!
 //! The graph has two views: the total experience of each level (like the graph of Bulbapedia), and the
-//! experience from a level to the next one. The six Leveling rates are drawn together, each in its own colour.
+//! experience from a level to the next one. The six Leveling rates are drawn together, each in its own color.
 //! The tables can be exported to a CSV file and imported from one: see the module `csv`.
 
 mod csv;
@@ -52,7 +52,7 @@ const TOTAL_CAP: u32 = 9_999_999;
 /// The width that the page keeps for the list of species when it is beside the graph.
 const LIST_CARD_WIDTH: f32 = SpeciesTable::WIDTH + 40.0;
 
-/// The colour of each of the six Leveling rates, in the order of their numbers.
+/// The color of each of the six Leveling rates, in the order of their numbers.
 const RATE_COLORS: [egui::Color32; REAL_RATES] = [
     egui::Color32::from_rgb(59, 130, 246),
     egui::Color32::from_rgb(239, 68, 68),

@@ -13,14 +13,14 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! The colours of the assembly text and of the Pawn text.
+//! The colors of the assembly text and of the Pawn text.
 //!
-//! One scan of a line gives the parts of the line with a kind (a comment, a number, a call...), and each kind has a colour that is readable on the
+//! One scan of a line gives the parts of the line with a kind (a comment, a number, a call...), and each kind has a color that is readable on the
 //! light theme and on the dark theme.
 
 use sango_ui::egui::{text::LayoutJob, Color32, FontId, TextFormat};
 
-/// The language that is coloured.
+/// The language that is colored.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Assembly,
@@ -164,7 +164,7 @@ fn parts(line: &str, mode: Mode) -> Vec<(Kind, &str)> {
     out
 }
 
-/// The coloured text. `plain` is the colour of the parts that have no kind.
+/// The colored text. `plain` is the color of the parts that have no kind.
 pub fn job(text: &str, mode: Mode, dark: bool, plain: Color32, font: &FontId) -> LayoutJob {
     let mut job = LayoutJob::default();
     for line in text.split_inclusive('\n') {

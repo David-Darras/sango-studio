@@ -201,7 +201,7 @@ pub struct ModelState {
     pub motion: Option<(i32, Motion)>,
     pub animations: Vec<Animation>,
     pub speed: f32,
-    /// The colours of the materials that the steps set: the material, the colour and its value.
+    /// The colors of the materials that the steps set: the material, the color and its value.
     pub colours: Vec<(String, usize, [f32; 4])>,
     pub on_screen: bool,
 }
@@ -268,12 +268,12 @@ impl Clip {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Screen {
-    /// The colour that covers the place of the battle behind the Pokémon, and whether it is on.
+    /// The color that covers the place of the battle behind the Pokémon, and whether it is on.
     pub fill: [f32; 4],
     pub fill_on: bool,
     pub place_shown: bool,
     pub plates_shown: bool,
-    /// The colour that covers the whole screen.
+    /// The color that covers the whole screen.
     pub fade: [f32; 4],
 }
 
@@ -1990,7 +1990,7 @@ impl Run {
                 if frames <= 0 {
                     set_colour(model, &material, index, color);
                 } else {
-                    // The change starts from the colour that the material has now.
+                    // The change starts from the color that the material has now.
                     let now = model.colours.iter().find(|(m, i, _)| *m == material && *i == index).map(|(_, _, c)| *c).or_else(|| library.model(model.number).and_then(|file| Look::colour(&file.model, &material, index))).unwrap_or(color);
                     self.state.tasks.push(Task::Colour { target, material, index, color: Tween::new(now, color, frames as u32, Curve::Linear) });
                 }
@@ -2012,7 +2012,7 @@ fn keys(step: &Step) -> debris::Keys {
     keys
 }
 
-/// Keeps the colour that a step gives to a material of a model.
+/// Keeps the color that a step gives to a material of a model.
 fn set_colour(model: &mut ModelState, material: &str, index: usize, color: [f32; 4]) {
     match model.colours.iter_mut().find(|(m, i, _)| m == material && *i == index) {
         Some(found) => found.2 = color,

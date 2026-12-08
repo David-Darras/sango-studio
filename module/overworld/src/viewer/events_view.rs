@@ -435,7 +435,7 @@ impl Viewer {
             .fold(None, |best: Option<f32>, t| Some(best.map_or(t, |x| x.min(t))))
     }
 
-    /// The coloured squares and poles that show the events.
+    /// The colored squares and poles that show the events.
     pub(super) fn event_vertices(&self) -> Vec<Vertex> {
         if !self.overlay_on() {
             return Vec::new();

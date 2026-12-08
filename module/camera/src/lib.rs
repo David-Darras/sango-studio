@@ -292,7 +292,7 @@ impl Dynamic {
     }
 }
 
-/// The meaning of the colours of the pictures of a path.
+/// The meaning of the colors of the pictures of a path.
 pub(crate) fn legend(ui: &mut egui::Ui) {
     ui.label(egui::RichText::new("● Camera").color(color::GREEN));
     ui.label(egui::RichText::new("● What it looks at").color(color::ROSE));

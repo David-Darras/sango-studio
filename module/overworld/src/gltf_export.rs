@@ -24,14 +24,14 @@ use crate::bch::Texture;
 
 /// The triangles of an object that use one picture.
 pub struct Part {
-    /// The name of the picture. A picture that is not in the list of the pictures gives the part its `colour`.
+    /// The name of the picture. A picture that is not in the list of the pictures gives the part its `color`.
     pub picture: String,
-    /// The colour of a part without a picture.
+    /// The color of a part without a picture.
     pub colour: [u8; 4],
     pub positions: Vec<[f32; 3]>,
     /// The places in the picture, from its top left corner.
     pub uvs: Vec<[f32; 2]>,
-    /// The colour of each vertex: it darkens the picture (the shadows of the game).
+    /// The color of each vertex: it darkens the picture (the shadows of the game).
     pub colours: Vec<[u8; 4]>,
     pub indices: Vec<u32>,
 }
@@ -106,7 +106,7 @@ fn png_of(texture: &Texture) -> Result<Vec<u8>, String> {
 pub fn glb(objects: &[Object], textures: &HashMap<String, Texture>) -> Result<Vec<u8>, String> {
     let mut buffer = Buffer::default();
     let (mut nodes, mut meshes, mut materials, mut images, mut pictures) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    // The material of each picture (or of each plain colour).
+    // The material of each picture (or of each plain color).
     let mut made: BTreeMap<(String, [u8; 4]), usize> = BTreeMap::new();
     for object in objects {
         let mut primitives = Vec::new();
@@ -238,7 +238,7 @@ mod test {
         let head: Value = serde_json::from_slice(&file[20..20 + length]).unwrap();
         let names: Vec<&str> = head["nodes"].as_array().unwrap().iter().map(|n| n["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["ground", "tree"]);
-        // One picture, shared; and a plain colour for the part without a picture.
+        // One picture, shared; and a plain color for the part without a picture.
         assert_eq!((head["images"].as_array().unwrap().len(), head["materials"].as_array().unwrap().len()), (1, 2));
         assert_eq!(head["accessors"][0]["max"], json!([18.0, 0.0, 18.0]));
         let binary = u32::from_le_bytes(file[20 + length..24 + length].try_into().unwrap()) as usize;

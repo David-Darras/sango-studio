@@ -17,8 +17,8 @@
 //!
 //! A type of the game has its icon in the romfs. The user can give any type (of the game or new) another icon: a PNG file
 //! of 50 × 20 pixels. It goes on the SD card as a BCLIM file of the format RGBA4, the format that the layouts of the game
-//! read, in `type/icon/<number>.bclim`. A new type without a file is drawn as a pill with its name, in the colour of its
-//! colour type.
+//! read, in `type/icon/<number>.bclim`. A new type without a file is drawn as a pill with its name, in the color of its
+//! color type.
 
 use sango_core::text::LANGUAGES;
 use sango_core::{Clim, SdCard};
@@ -198,7 +198,7 @@ impl TypeIcons {
         Ok(())
     }
 
-    /// The colour of the pill of a new type: the colour of the left of the icon of its colour type.
+    /// The color of the pill of a new type: the color of the left of the icon of its color type.
     fn pill_colour(colour_type: u8) -> egui::Color32 {
         match battle_icons::type_rgba(colour_type) {
             Some((width, _, rgba)) => {
@@ -209,7 +209,7 @@ impl TypeIcons {
         }
     }
 
-    /// Draws the icon of a type in a rectangle. A new type without an icon is a pill with its `name` in the colour of the
+    /// Draws the icon of a type in a rectangle. A new type without an icon is a pill with its `name` in the color of the
     /// type `colour_type`.
     pub fn paint(&mut self, ui: &egui::Ui, id: usize, language: usize, rect: egui::Rect, name: &str, colour_type: u8) {
         if let Some(texture) = self.texture(ui.ctx(), id, language) {

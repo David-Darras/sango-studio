@@ -120,12 +120,12 @@ impl Clim {
     }
 
     /// Makes an image from RGBA pixels (4 bytes each, row by row from the top), in the format of the icons of the
-    /// game: 16-bit colours with 1 bit of transparency, and a palette of at most 256 colours.
+    /// game: 16-bit colors with 1 bit of transparency, and a palette of at most 256 colors.
     ///
-    /// A colour has 5 bits for red, green and blue. When the image has more than 256 colours, it loses precision
+    /// A color has 5 bits for red, green and blue. When the image has more than 256 colors, it loses precision
     /// (a bit more for each try) until it fits. A pixel is transparent when its alpha is under 128.
     /// The image goes in the corner of a texture whose sides are powers of 2. The palette is the first
-    /// colours of the data: 4-bit indexes for at most 16 colours, 8-bit indexes for more.
+    /// colors of the data: 4-bit indexes for at most 16 colors, 8-bit indexes for more.
     pub fn from_rgba(width: usize, height: usize, rgba: &[u8]) -> Result<Clim, String> {
         if width == 0 || height == 0 || width > 512 || height > 512 {
             return Err("The image must be from 1 to 512 pixels on each side.".into());
@@ -133,7 +133,7 @@ impl Clim {
         if rgba.len() != width * height * 4 {
             return Err("The pixels do not match the size of the image.".into());
         }
-        // The palette: the colours in the order that they first appear.
+        // The palette: the colors in the order that they first appear.
         let mut palette: Vec<u16> = Vec::new();
         let mut indexes = vec![0usize; width * height];
         for loss in 0..=4u32 {
@@ -152,7 +152,7 @@ impl Clim {
             }
         }
         if palette.len() > 256 {
-            return Err("The image has too many colours.".into());
+            return Err("The image has too many colors.".into());
         }
         Clim::with_palette(width, height, Format::Rgba5551, 7, &palette, &indexes)
     }
@@ -168,9 +168,9 @@ impl Clim {
         }
     }
 
-    /// Makes an image of the format RGBA4 with a palette of at most 256 colours: 4 bits for each of red, green, blue and alpha.
-    /// The first colour of the palette is the empty one. When the picture has more colours, the colours that change the picture
-    /// the least take the nearest colour that stays.
+    /// Makes an image of the format RGBA4 with a palette of at most 256 colors: 4 bits for each of red, green, blue and alpha.
+    /// The first color of the palette is the empty one. When the picture has more colors, the colors that change the picture
+    /// the least take the nearest color that stays.
     pub fn from_rgba4_palette(width: usize, height: usize, rgba: &[u8]) -> Result<Clim, String> {
         if width == 0 || height == 0 || width > 512 || height > 512 {
             return Err("The image must be from 1 to 512 pixels on each side.".into());
@@ -184,7 +184,7 @@ impl Clim {
             .chunks_exact(4)
             .map(|p| if nibble(p[3]) == 0 { 0 } else { nibble(p[0]) << 12 | nibble(p[1]) << 8 | nibble(p[2]) << 4 | nibble(p[3]) })
             .collect();
-        // Each colour and the number of pixels that have it, the empty colour first.
+        // Each color and the number of pixels that have it, the empty color first.
         let mut colours: Vec<(u16, u32)> = vec![(0, 0)];
         for &pixel in &pixels {
             match colours.iter_mut().find(|(colour, _)| *colour == pixel) {
@@ -195,13 +195,13 @@ impl Clim {
         let palette = fewer_colours(colours, 256);
         let indexes: Vec<usize> = pixels
             .iter()
-            .map(|&pixel| palette.iter().position(|&c| c == pixel).unwrap_or_else(|| (0..palette.len()).min_by_key(|&at| distance_rgba4(pixel, palette[at])).expect("the palette has colours")))
+            .map(|&pixel| palette.iter().position(|&c| c == pixel).unwrap_or_else(|| (0..palette.len()).min_by_key(|&at| distance_rgba4(pixel, palette[at])).expect("the palette has colors")))
             .collect();
         Clim::with_palette(width, height, Format::Rgba4, 8, &palette, &indexes)
     }
 
-    /// An image with a palette: the colours, then the index of each pixel (`indexes`, row by row). The file has the size that the
-    /// icons of the game have: the room of a texture of 16-bit pixels, which the game fills with the colours.
+    /// An image with a palette: the colors, then the index of each pixel (`indexes`, row by row). The file has the size that the
+    /// icons of the game have: the room of a texture of 16-bit pixels, which the game fills with the colors.
     fn with_palette(width: usize, height: usize, format: Format, number: u32, palette: &[u16], indexes: &[usize]) -> Result<Clim, String> {
         let (side_x, side_y) = (texture_side(width), texture_side(height));
         let pixel_count = side_x * side_y;
@@ -503,7 +503,7 @@ impl Clim {
     }
 }
 
-/// How different two colours of 4 bits look: the colours count as much as they are opaque.
+/// How different two colors of 4 bits look: the colors count as much as they are opaque.
 fn distance_rgba4(a: u16, b: u16) -> u32 {
     let parts = |colour: u16| {
         let alpha = i32::from(colour & 0xF);
@@ -513,16 +513,16 @@ fn distance_rgba4(a: u16, b: u16) -> u32 {
     parts(a).iter().zip(parts(b)).map(|(x, y)| ((x - y) * (x - y)) as u32).sum()
 }
 
-/// Keeps at most `most` colours of 4 bits. `colours` has each colour and its number of pixels; the first one always stays. The
-/// colour that goes first is the one whose loss changes the picture the least: few pixels, and another colour near it.
+/// Keeps at most `most` colors of 4 bits. `colors` has each color and its number of pixels; the first one always stays. The
+/// color that goes first is the one whose loss changes the picture the least: few pixels, and another color near it.
 fn fewer_colours(colours: Vec<(u16, u32)>, most: usize) -> Vec<u16> {
     let mut stays = vec![true; colours.len()];
     let mut pixels: Vec<u64> = colours.iter().map(|(_, count)| u64::from(*count)).collect();
     let nearest = |stays: &[bool], from: usize| (0..colours.len()).filter(|&to| to != from && stays[to]).map(|to| (distance_rgba4(colours[from].0, colours[to].0), to)).min().unwrap_or((0, 0));
-    // The nearest other colour of each colour: it is searched again only when it goes.
+    // The nearest other color of each color: it is searched again only when it goes.
     let mut near: Vec<(u32, usize)> = if colours.len() > most { (0..colours.len()).map(|from| nearest(&stays, from)).collect() } else { Vec::new() };
     for _ in most..colours.len() {
-        let from = (1..colours.len()).filter(|&at| stays[at]).min_by_key(|&at| u64::from(near[at].0) * pixels[at]).expect("more colours than the most");
+        let from = (1..colours.len()).filter(|&at| stays[at]).min_by_key(|&at| u64::from(near[at].0) * pixels[at]).expect("more colors than the most");
         stays[from] = false;
         pixels[near[from].1] += pixels[from];
         for other in 1..colours.len() {
@@ -658,14 +658,14 @@ mod test {
         let back = Clim::parse(&bytes).unwrap();
         assert_eq!(back, image);
         assert_eq!(back.to_rgba().unwrap(), rgba);
-        // More than 16 colours use 8-bit indexes and still decode the same.
+        // More than 16 colors use 8-bit indexes and still decode the same.
         let mut many = rgba.clone();
         for n in 0..30 {
             many[n * 4..][..4].copy_from_slice(&[(n * 8) as u8, 8, 8, 255]);
         }
         let image = Clim::from_rgba(width, height, &many).unwrap();
         assert!(image.palette_size().unwrap() > 16);
-        // The colours have 5 bits: each value goes to the nearest lower one that 5 bits can give, then back to 8 bits.
+        // The colors have 5 bits: each value goes to the nearest lower one that 5 bits can give, then back to 8 bits.
         let quantized: Vec<u8> = many.chunks(4).flat_map(|p| if p[3] == 0 { [0, 0, 0, 0] } else { [p[0], p[1], p[2]].map(|v| (v >> 3) << 3 | v >> 5).into_iter().chain([255]).collect::<Vec<u8>>().try_into().unwrap() }).collect();
         assert_eq!(Clim::parse(&image.to_bytes()).unwrap().to_rgba().unwrap(), quantized);
         assert!(Clim::from_rgba(0, 5, &[]).is_err());
@@ -681,7 +681,7 @@ mod test {
         let bytes = image.to_bytes();
         assert_eq!(bytes.len(), 64 * 32 * 2 + FOOTER_SIZE, "the texture is 64 × 32");
         let back = Clim::parse(&bytes).unwrap();
-        assert_eq!(back.to_rgba().unwrap(), rgba, "the colours of 4 bits come back as they went");
+        assert_eq!(back.to_rgba().unwrap(), rgba, "the colors of 4 bits come back as they went");
         assert!(Clim::from_rgba4(0, 5, &[]).is_err());
     }
 
@@ -710,7 +710,7 @@ mod test {
         assert_eq!(image.palette_size(), Some(256));
         let back = image.to_rgba().unwrap();
         let far = rgba.chunks_exact(4).zip(back.chunks_exact(4)).filter(|(a, b)| a.iter().zip(b.iter()).any(|(x, y)| x.abs_diff(*y) > 68)).count();
-        assert!(far < width * height / 50, "{far} pixels are far from their colour");
+        assert!(far < width * height / 50, "{far} pixels are far from their color");
     }
 
     #[test]
@@ -774,7 +774,7 @@ mod test {
             let new_bytes = again.to_bytes();
             assert_eq!(new_bytes[new_bytes.len() - FOOTER_SIZE..], bytes[bytes.len() - FOOTER_SIZE..], "footer of the file {id}");
             assert_eq!(new_bytes.len(), bytes.len(), "size of the file {id}");
-            // The colour of a transparent pixel is not kept.
+            // The color of a transparent pixel is not kept.
             let visible = |image: &[u8]| -> Vec<u8> { image.chunks(4).flat_map(|p| if p[3] == 0 { [0, 0, 0, 0] } else { [p[0], p[1], p[2], p[3]] }).collect() };
             assert_eq!(visible(&Clim::parse(&new_bytes).unwrap().to_rgba().unwrap()), visible(&rgba), "pixels of the file {id}");
             assert_eq!(crate::lz::decompress(&crate::lz::compress_lz11(&new_bytes)).unwrap(), new_bytes);

@@ -15,8 +15,8 @@
 
 //! Glows that only the attacks show: the flames in the tail of Reshiram, the sparks of Zekrom.
 //!
-//! The game lights such a part with an animation of the colour of a material. The attack motions have it (the colour goes
-//! up and down), the waiting motions have the same number at zero. [`keep_on`] gives the waiting motions the colour that the
+//! The game lights such a part with an animation of the color of a material. The attack motions have it (the color goes
+//! up and down), the waiting motions have the same number at zero. [`keep_on`] gives the waiting motions the color that the
 //! attack shows at its most, so the part stays lit while the Pokémon waits.
 
 use crate::animation::{colour_name, hold_colours, Curve, Look, Property};
@@ -33,7 +33,7 @@ pub struct Plan {
     /// The attack motion that shows the glow at its most, and the frame.
     pub motion: usize,
     pub frame: f32,
-    /// The value of each number of a colour (see [`colour_name`]) at that frame.
+    /// The value of each number of a color (see [`colour_name`]) at that frame.
     pub targets: BTreeMap<String, f32>,
 }
 
@@ -86,7 +86,7 @@ pub fn plan(parts: &[Vec<u8>]) -> Option<Plan> {
 }
 
 impl Plan {
-    /// Gives a model the colours of the glow: what the waiting motions show after [`keep_on`].
+    /// Gives a model the colors of the glow: what the waiting motions show after [`keep_on`].
     pub fn show(&self, model: &mut crate::model::Model) {
         // The steps before the change are what the viewer compares with: it adds the difference to the lit materials.
         for material in model.materials.iter_mut().filter(|m| m.glow_base.is_none() && self.targets.keys().any(|name| name.starts_with(&format!("{}.Constant", m.name)))) {
@@ -112,7 +112,7 @@ pub fn keep_on(bundle: Vec<u8>) -> Result<Option<Vec<u8>>, String> {
     let motions = (parts.len() + 1) / 4;
     let mut changed = 0;
     for motion in WAITING.filter(|&m| m < motions) {
-        // The colours are the third block of parts, after the shown meshes and the places of the pictures.
+        // The colors are the third block of parts, after the shown meshes and the places of the pictures.
         if let Some(part) = bundle.resource_mut(2 + 2 * motions + motion) {
             if part.len() > 64 {
                 changed += hold_colours(part, &plan.targets).unwrap_or(0);
@@ -140,7 +140,7 @@ mod test {
     }
 
     /// With the dump of the game: Reshiram and Zekrom light their tail in the attacks. After the change the waiting motion
-    /// shows the same colour and the size of the file is the same.
+    /// shows the same color and the size of the file is the same.
     #[test]
     fn the_glow_stays_on_while_the_pokemon_waits() {
         for species in [643usize, 644] {

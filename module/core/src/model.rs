@@ -42,7 +42,7 @@
 //! then those bones (up to 20 numbers of 16 bits, from 4), and at 0x2c the commands of its triangles.
 //! The vertices of a mesh are stored one after the other. Each vertex has these fields, in this order:
 //! the position (3 floats), the normal (3 floats), the texture position (2 floats), the tangent (3 floats), then,
-//! depending on the mesh: a colour (4 bytes), and the bones that move the vertex with their weights in percent.
+//! depending on the mesh: a color (4 bytes), and the bones that move the vertex with their weights in percent.
 //! A bone number of a vertex is a place in the list of bones of its part.
 
 use std::collections::HashMap;
@@ -65,7 +65,7 @@ pub struct Vertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
     pub uv: [f32; 2],
-    /// The colour of the vertex (red, green, blue, alpha).
+    /// The color of the vertex (red, green, blue, alpha).
     pub color: [u8; 4],
     /// The bones that move the vertex, as places in the skeleton. A weight of 0 means that the slot is not used.
     pub bones: [u16; 4],
@@ -84,18 +84,18 @@ pub struct Material {
     /// `scale * (position - translation)`.
     pub texture_scale: [f32; 2],
     pub texture_translation: [f32; 2],
-    /// What happens to a place outside the picture, horizontally and vertically: 0 the edge colour goes on,
-    /// 1 the same with a border colour, 2 the picture repeats, 3 the picture repeats turned over (mirror).
+    /// What happens to a place outside the picture, horizontally and vertically: 0 the edge color goes on,
+    /// 1 the same with a border color, 2 the picture repeats, 3 the picture repeats turned over (mirror).
     pub texture_wrap: [u8; 2],
     /// True when the game draws the material with the opacity of its picture: the places of the picture
-    /// with no opacity are not drawn, whatever their colour (the iris of the eyes, for example).
+    /// with no opacity are not drawn, whatever their color (the iris of the eyes, for example).
     /// The bit comes from the second word of the values of the material.
     pub transparent: bool,
     /// True when the light does not touch the material (the file gives it no reflection): the flames, the gas.
     pub unlit: bool,
     /// The three pictures of the material (a material mixes up to three pictures) and how each one is placed.
     pub units: [Unit; 3],
-    /// The steps that mix the pictures, the colour of the vertices and the light into the colour of a pixel.
+    /// The steps that mix the pictures, the color of the vertices and the light into the color of a pixel.
     /// Empty when the file gives none.
     pub stages: Vec<Stage>,
     /// The steps without the glow that an attack adds (see `crate::glow`): when it is set, the viewer adds to a lit material the
@@ -103,9 +103,9 @@ pub struct Material {
     pub glow_base: Option<Vec<Stage>>,
     /// How the game draws the material: blending, depth, alpha test and culling.
     pub state: RenderState,
-    /// The colour that the steps can use as a value of their own, from the file (red, green, blue, alpha).
+    /// The color that the steps can use as a value of their own, from the file (red, green, blue, alpha).
     pub buffer_color: [u8; 4],
-    /// The colour of the material (0 to 5) that each step takes: a motion changes the colours of the material.
+    /// The color of the material (0 to 5) that each step takes: a motion changes the colors of the material.
     pub colour_slots: [u8; 6],
 }
 
@@ -114,10 +114,10 @@ pub struct Material {
 pub struct RenderState {
     /// True when the file gives the state (else the values are the ones of an opaque material).
     pub known: bool,
-    /// True when the colour of a pixel is mixed with the colour behind it (else it replaces it).
+    /// True when the color of a pixel is mixed with the color behind it (else it replaces it).
     pub blend: bool,
-    /// The factors of the mix: of the colour and of the opacity, for the new pixel (source) and for the pixel behind
-    /// (destination): 0 zero, 1 one, 2 colour of the source, 3 one minus it, 4 colour of the destination, 5 one minus it,
+    /// The factors of the mix: of the color and of the opacity, for the new pixel (source) and for the pixel behind
+    /// (destination): 0 zero, 1 one, 2 color of the source, 3 one minus it, 4 color of the destination, 5 one minus it,
     /// 6 opacity of the source, 7 one minus it, 8 opacity of the destination, 9 one minus it.
     pub color_source: u8,
     pub color_destination: u8,
@@ -151,15 +151,15 @@ pub struct Unit {
     pub wrap: [u8; 2],
 }
 
-/// One step of the mix that gives the colour of a pixel. The graphics chip has up to six steps, one after the other:
-/// each one takes up to three values (a source and an operand for each) and gives a colour and an opacity.
+/// One step of the mix that gives the color of a pixel. The graphics chip has up to six steps, one after the other:
+/// each one takes up to three values (a source and an operand for each) and gives a color and an opacity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stage {
-    /// Where each of the three values of the colour comes from: 0 the colour of the vertex, 1 the light of the
-    /// surface, 2 the shine of the surface, 3 to 5 the pictures 0 to 2, 13 the value that a step saved, 14 the colour
+    /// Where each of the three values of the color comes from: 0 the color of the vertex, 1 the light of the
+    /// surface, 2 the shine of the surface, 3 to 5 the pictures 0 to 2, 13 the value that a step saved, 14 the color
     /// of the step itself, 15 the result of the step before.
     pub color_source: [u8; 3],
-    /// What is taken from a source for the colour: 0 the colour, 1 one minus the colour, 2 the opacity, 3 one minus the
+    /// What is taken from a source for the color: 0 the color, 1 one minus the color, 2 the opacity, 3 one minus the
     /// opacity, 4 red, 5 one minus red, 8 green, 9 one minus green, 12 blue, 13 one minus blue.
     pub color_operand: [u8; 3],
     pub alpha_source: [u8; 3],
@@ -174,9 +174,9 @@ pub struct Stage {
     /// The result is multiplied by 1 (0), 2 (1) or 4 (2).
     pub color_scale: u8,
     pub alpha_scale: u8,
-    /// The colour of the step itself, from the file (red, green, blue, alpha).
+    /// The color of the step itself, from the file (red, green, blue, alpha).
     pub constant: [u8; 4],
-    /// True when the step saves its input colour, or its input opacity, for the later steps.
+    /// True when the step saves its input color, or its input opacity, for the later steps.
     pub save_color: bool,
     pub save_alpha: bool,
 }
@@ -334,7 +334,7 @@ impl Format {
 }
 
 /// What each attribute of a mesh is, from the name that the file gives to each place of the vertex: 0 the position, 1 the
-/// normal, 2 the tangent, 3 the colour, 4 the texture position, 7 the numbers of the bones and 8 their weights.
+/// normal, 2 the tangent, 3 the color, 4 the texture position, 7 the numbers of the bones and 8 their weights.
 fn fields(names: &[u32]) -> Vec<Field> {
     names
         .iter()
@@ -765,7 +765,7 @@ pub fn parse_model(data: &[u8]) -> Result<Model, String> {
             _ => Default::default(),
         };
         let state = read_state(&file, params).unwrap_or_default();
-        // Four bits for each step at 0xc0: the colour of the material that the step takes.
+        // Four bits for each step at 0xc0: the color of the material that the step takes.
         let assigned = file.u32(params + 0xc0).unwrap_or(0);
         let colour_slots = std::array::from_fn(|step| (assigned >> (4 * step) & 0xf) as u8);
         materials.push(Material { name, texture, texture_scale: scale, texture_translation: translation, texture_wrap: wrap, transparent, unlit: flags & 0x0010_0000 == 0, units, stages, glow_base: None, buffer_color, colour_slots, state });
@@ -881,7 +881,7 @@ pub fn parse_model(data: &[u8]) -> Result<Model, String> {
 /// The way the game draws a material. The values of the material hold the place of a list of named optional data (at
 /// 0x10c). The one named "PrivateMod" has two numbers. The first has the faces that are not drawn (bits 6 and 7) and the
 /// place of the steps of the mix (bits 8 to 15). The second has four places (8 bits each, 255 means none): the stencil
-/// test, the test of the opacity, the depth and colour mask, and the blend. Each place is a number of words from the
+/// test, the test of the opacity, the depth and color mask, and the blend. Each place is a number of words from the
 /// start of the commands of the material, and holds the command of the graphics chip for it.
 fn read_state(file: &File, params: usize) -> Option<RenderState> {
     let strings = file.data.get(file.strings..)?;
@@ -924,14 +924,14 @@ fn read_state(file: &File, params: usize) -> Option<RenderState> {
     Some(state)
 }
 
-/// The steps of the mix of a list of commands of a material, with the colour of the saved value.
+/// The steps of the mix of a list of commands of a material, with the color of the saved value.
 pub fn combiner_of(words: &[u32]) -> (Vec<Stage>, [u8; 4]) {
     read_stages(&registers(words))
 }
 
 /// The steps of the mix of a material, from the registers of the graphics chip that its commands set. The six steps have
-/// their registers at 0xc0, 0xc8, 0xd0, 0xd8, 0xf0 and 0xf8: the sources, the operands, the modes, the colour and the
-/// scale. The register 0xe0 tells which steps save their input, and 0xfd gives the colour of the saved value.
+/// their registers at 0xc0, 0xc8, 0xd0, 0xd8, 0xf0 and 0xf8: the sources, the operands, the modes, the color and the
+/// scale. The register 0xe0 tells which steps save their input, and 0xfd gives the color of the saved value.
 fn read_stages(registers: &HashMap<u16, (u32, usize)>) -> (Vec<Stage>, [u8; 4]) {
     let value = |register: u16| registers.get(&register).map(|(value, _)| *value);
     let rgba = |word: u32| [word as u8, (word >> 8) as u8, (word >> 16) as u8, (word >> 24) as u8];
@@ -973,7 +973,7 @@ fn read_vertex(file: &File, start: usize, slots: &[Format], kinds: &[Field], fix
         match kind {
             Field::Normal => vertex.normal = [values[0], values[1], values[2]],
             Field::Uv => vertex.uv = [values[0], values[1]],
-            // A fixed colour is a fraction (0 to 1).
+            // A fixed color is a fraction (0 to 1).
             Field::Color => vertex.color = values.map(|v| (v * 255.0).round().clamp(0.0, 255.0) as u8),
             Field::BoneIndex => raw_bones = values.map(|v| v as u16),
             // The weights are fractions, and there are three of them: the fourth number only fills the place.
@@ -1225,13 +1225,13 @@ fn reduce(value: u8, bits: u32) -> u32 {
     (u32::from(value) * max + 127) / 255
 }
 
-/// The light of a colour.
+/// The light of a color.
 fn light(rgba: &[u8]) -> u8 {
     ((u32::from(rgba[0]) * 299 + u32::from(rgba[1]) * 587 + u32::from(rgba[2]) * 114 + 500) / 1000) as u8
 }
 
-/// Writes a block of 4 x 4 pixels as ETC1 (8 bytes): the best of the two directions and of the two ways to write the colours. `pixels` has the
-/// colour of the pixel (x, y) at the place y * 4 + x.
+/// Writes a block of 4 x 4 pixels as ETC1 (8 bytes): the best of the two directions and of the two ways to write the colors. `pixels` has the
+/// color of the pixel (x, y) at the place y * 4 + x.
 pub(crate) fn etc1_encode_block(pixels: &[[u8; 3]; 16]) -> u64 {
     let mut best = (u64::MAX, 0u64);
     for flipped in [false, true] {

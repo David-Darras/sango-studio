@@ -32,7 +32,7 @@ fn inside(corners: &[(f32, f32)], x: f32, y: f32) -> bool {
     true
 }
 
-/// The colour of the logo at a point of the square [0, 1] x [0, 1], and how
+/// The color of the logo at a point of the square [0, 1] x [0, 1], and how
 /// much of the point is covered (the rounded corners are empty).
 fn sample(u: f32, v: f32) -> Option<[f32; 3]> {
     // The rounded square.

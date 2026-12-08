@@ -294,7 +294,7 @@ fn bake(model: &Model, textures: &HashMap<String, Texture>, material: &Material,
         let finest = used().filter_map(|(name, scale)| textures.get(name).map(|t| [t.width, t.height][k] as f32 * scale[k].abs() * extent[k])).fold(8.0f32, f32::max);
         (finest.min(LARGEST_SIDE).round() as usize).next_power_of_two()
     });
-    // The way the colour goes over what is behind, when glTF has no such way: the colour adds itself, or it multiplies.
+    // The way the color goes over what is behind, when glTF has no such way: the color adds itself, or it multiplies.
     let state = &material.state;
     let factors = (state.color_source, state.color_destination);
     let blends = surface.is_combined() && state.blend;
@@ -303,17 +303,17 @@ fn bake(model: &Model, textures: &HashMap<String, Texture>, material: &Material,
     let shown = |uv: [f32; 2], primary: [f32; 4]| -> [u8; 4] {
         let mut color = surface.at(uv, primary);
         if additive {
-            // Black adds nothing, so the light of a colour is its opacity.
+            // Black adds nothing, so the light of a color is its opacity.
             let light = color[0].max(color[1]).max(color[2]);
             color = if light > 0.0 { [color[0] / light, color[1] / light, color[2] / light, color[3] * light] } else { [0.0; 4] };
         } else if multiply {
-            // White changes nothing, so the darkness of a colour is the opacity of a black over what is behind.
+            // White changes nothing, so the darkness of a color is the opacity of a black over what is behind.
             let light = 0.299 * color[0] + 0.587 * color[1] + 0.114 * color[2];
             color = [0.0, 0.0, 0.0, if color[3] > 0.0 { 1.0 - light } else { 0.0 }];
         }
         let mut color = color.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
-        // A place that is not drawn keeps the colour of the picture: a program that does not read the opacity then shows the
-        // skin around an eye, not the colour that the mix gives there.
+        // A place that is not drawn keeps the color of the picture: a program that does not read the opacity then shows the
+        // skin around an eye, not the color that the mix gives there.
         if color[3] == 0 && !additive && !multiply {
             if let Some(plain) = surface.picture_color(uv) {
                 color[..3].copy_from_slice(&plain[..3]);
@@ -321,7 +321,7 @@ fn bake(model: &Model, textures: &HashMap<String, Texture>, material: &Material,
         }
         color
     };
-    // The colour of the vertices, that the steps of the mix may use: the mean one everywhere, then the colour of each place
+    // The color of the vertices, that the steps of the mix may use: the mean one everywhere, then the color of each place
     // inside the triangles when the vertices do not all have the same one.
     let count = vertices().count().max(1) as f32;
     let mean: [f32; 4] = std::array::from_fn(|k| vertices().map(|v| f32::from(v.color[k])).sum::<f32>() / count / 255.0);
@@ -460,7 +460,7 @@ pub fn glb(model: &Model, textures: &HashMap<String, Texture>, clips: &[Clip]) -
         }
         pbr.push('}');
         let cutoff = if look.mode == "MASK" { ",\"alphaCutoff\":0.5" } else { "" };
-        // A material that the light of the game does not touch shows its colours as they are.
+        // A material that the light of the game does not touch shows its colors as they are.
         let unlit = if look.shows_as_it_is() { ",\"extensions\":{\"KHR_materials_unlit\":{}}" } else { "" };
         materials.push(format!("{{\"name\":{},{pbr},\"alphaMode\":\"{}\"{cutoff},\"doubleSided\":true{unlit}}}", json_text(&look.name), look.mode));
     }
@@ -751,7 +751,7 @@ mod test {
     #[test]
     fn a_plain_picture_keeps_its_name_and_shows_what_the_viewer_cuts() {
         let (model, mut textures) = small_model();
-        // Black with no opacity is cut by the viewer. A colour with no opacity is drawn.
+        // Black with no opacity is cut by the viewer. A color with no opacity is drawn.
         textures.get_mut("t").unwrap().rgba = vec![0, 0, 0, 0, 200, 10, 10, 0, 9, 9, 9, 255, 255, 255, 255, 255];
         let source = sango_modelport::gltf::read_bytes(&glb(&model, &textures, &[]).unwrap(), None).unwrap();
         assert_eq!(source.images[0].name, "t");
@@ -800,7 +800,7 @@ mod test {
         material.state = RenderState { known: true, blend: true, color_source: 4, color_destination: 0, ..RenderState::default() };
         let source = sango_modelport::gltf::read_bytes(&glb(&model, &textures, &[]).unwrap(), None).unwrap();
         assert_eq!(&source.images[0].rgba[..4], [0, 0, 0, 191].as_slice());
-        // The new colour takes the place of the old one: every drawn pixel is opaque.
+        // The new color takes the place of the old one: every drawn pixel is opaque.
         model.materials[0].state.color_source = 1;
         model.materials[0].unlit = true;
         model.materials[0].stages[0].alpha_source = [14, 15, 15];

@@ -209,7 +209,7 @@ pub fn prepare_with(source: &Source, model_name: &str, scale_factor: f64, flip_p
     let mut infos = Vec::new();
     for material in &source.materials {
         let mut blend = material.blend;
-        // Flames and glows are colour on black: they add themselves to the scene. The files of Studio say how their materials
+        // Flames and glows are color on black: they add themselves to the scene. The files of Studio say how their materials
         // blend, so their names are not read.
         let lower = material.name.to_lowercase();
         let additive = !source.game_units && ["fire", "flame", "glow", "aura"].iter().any(|w| lower.contains(w));
@@ -383,7 +383,7 @@ mod test {
                     (true, true) => (false, Some(127), true),
                     (true, false) => (true, Some(0), false),
                 }, "{}", material.name);
-                // The colour comes only from the first picture, the one that the source gives.
+                // The color comes only from the first picture, the one that the source gives.
                 let used = |stage: &sango_core::model::Stage| {
                     let count = |mode: u8| match mode {
                         0 => 1,
@@ -393,11 +393,11 @@ mod test {
                     stage.color_source[..count(stage.color_mode)].iter().any(|&s| s == 4 || s == 5)
                 };
                 assert!(!material.stages.iter().any(used), "{}: {:?}", material.name, material.stages);
-                // In full light the steps give the colour of the picture.
+                // In full light the steps give the color of the picture.
                 let picture = sango_core::model::Texture { name: String::new(), width: 1, height: 1, rgba: vec![200, 70, 40, 255] };
                 let shown = sango_core::render::combine(material, &[Some(&picture), None, None], [0.5; 2], 1.0, [1.0; 4]);
                 let gap = (shown[0] - 200.0 / 255.0).abs().max((shown[1] - 70.0 / 255.0).abs()).max((shown[2] - 40.0 / 255.0).abs());
-                assert!(gap < 0.3, "{}: the colour is {shown:?}", material.name);
+                assert!(gap < 0.3, "{}: the color is {shown:?}", material.name);
                 if unlit {
                     assert_eq!((material.stages[0].color_source[0], material.stages[0].alpha_source[0], material.stages[1].color_source[0]), (3, 3, 15));
                 } else if blend {

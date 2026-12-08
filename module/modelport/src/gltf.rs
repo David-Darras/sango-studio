@@ -58,12 +58,12 @@ pub struct Primitive {
     pub material: usize,
 }
 
-/// A material: the name, the colour, the picture and how it blends.
+/// A material: the name, the color, the picture and how it blends.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Material {
     pub name: String,
     pub base_color: [f32; 4],
-    /// The place of the picture of the base colour in `Source::images`.
+    /// The place of the picture of the base color in `Source::images`.
     pub image: Option<usize>,
     /// True for the modes BLEND and MASK.
     pub blend: bool,

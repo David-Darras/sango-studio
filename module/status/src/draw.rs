@@ -14,7 +14,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 //! Draws the icon of a status condition in the style of the icons of the game (PARALYSIS, FROZEN, BURNED...): a bar of 50 × 10 pixels with a
-//! dark border, a coloured cap at each end, and a word of 8 rows in pale letters with a dark shadow. One colour gives all the others.
+//! dark border, a colored cap at each end, and a word of 8 rows in pale letters with a dark shadow. One color gives all the others.
 
 use std::collections::HashSet;
 
@@ -64,7 +64,7 @@ pub fn letters(text: &str) -> String {
     text.chars().filter(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_uppercase()).take(MAX_LETTERS).collect()
 }
 
-/// The colour `base` made lighter (`t` > 0, toward white) or darker (`t` < 0, toward black).
+/// The color `base` made lighter (`t` > 0, toward white) or darker (`t` < 0, toward black).
 fn shade(base: [u8; 3], t: f32) -> [u8; 4] {
     let target = if t >= 0.0 { 255.0 } else { 0.0 };
     let t = t.abs();
@@ -155,7 +155,7 @@ fn draw_text(pixels: &mut [u8], text: &str, base: [u8; 3]) {
     }
 }
 
-/// The RGBA pixels of an icon: `text` (see [`letters`]) on a bar of the colour `base`.
+/// The RGBA pixels of an icon: `text` (see [`letters`]) on a bar of the color `base`.
 pub fn make_icon(text: &str, base: [u8; 3]) -> Vec<u8> {
     let mut pixels = vec![0u8; WIDTH * HEIGHT * 4];
     draw_bar(&mut pixels, base);
@@ -163,7 +163,7 @@ pub fn make_icon(text: &str, base: [u8; 3]) -> Vec<u8> {
     pixels
 }
 
-/// The colour of the caps of an icon of the game: the one that the page uses to draw again.
+/// The color of the caps of an icon of the game: the one that the page uses to draw again.
 pub fn colour_of(rgba: &[u8]) -> Option<[i32; 3]> {
     if rgba.len() != WIDTH * HEIGHT * 4 {
         return None;

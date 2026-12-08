@@ -15,7 +15,7 @@
 
 use eframe::egui::{self, Color32, FontId, Rounding, Stroke, TextStyle};
 
-/// The colours of the application. The background is white.
+/// The colors of the application. The background is white.
 pub mod color {
     use super::Color32;
 
@@ -29,7 +29,7 @@ pub mod color {
     pub const BORDER: Color32 = Color32::from_rgb(225, 229, 240);
     pub const TEXT: Color32 = Color32::from_rgb(28, 32, 48);
     pub const MUTED: Color32 = Color32::from_rgb(110, 118, 140);
-    /// The main colour: indigo.
+    /// The main color: indigo.
     pub const ACCENT: Color32 = Color32::from_rgb(79, 70, 229);
     pub const ACCENT_SOFT: Color32 = Color32::from_rgb(238, 236, 254);
     pub const TEAL: Color32 = Color32::from_rgb(20, 184, 166);

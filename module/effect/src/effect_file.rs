@@ -16,7 +16,7 @@
 //! A particle effect file of the game (the archive 31): the layers of the effect, and what the user can change in each one.
 //!
 //! The file has the signature `CGFX`. Its parts point at each other with offsets that count from the place of the offset itself. A *layer* is an
-//! emitter (how many particles, when, in which shape) with the set of particles that it makes (their colour, their size, their life). The
+//! emitter (how many particles, when, in which shape) with the set of particles that it makes (their color, their size, their life). The
 //! page changes numbers in place: the size of the file never changes.
 
 /// The signature at the start of the file.
@@ -26,16 +26,16 @@ const EMITTER_SIGNATURE: &[u8; 4] = b"PEMT";
 const SET_SIGNATURE: &[u8; 4] = b"CNOD";
 /// The signature of a material, at the byte 4 of the object.
 const MATERIAL_SIGNATURE: &[u8; 4] = b"MTOB";
-// The places in a material (its colours, the blend function, the first texture coordinates, the first texture mapper and
-// the steps that mix the colours).
+// The places in a material (its colors, the blend function, the first texture coordinates, the first texture mapper and
+// the steps that mix the colors).
 const MATERIAL_COLOR_NUMBERS: usize = 0x74;
 const MATERIAL_CONSTANTS: usize = 0xE8;
 const MATERIAL_BLEND: usize = 0x148;
 const MATERIAL_COORDINATES: usize = 0x16C;
 const MATERIAL_MAPPERS: usize = 0x274;
 const MATERIAL_MIX: usize = 0x288;
-/// In the steps of a material: the six steps (the number of their colour, then 6 words of commands each), the test of the
-/// opacity and the commands of the saved colour.
+/// In the steps of a material: the six steps (the number of their color, then 6 words of commands each), the test of the
+/// opacity and the commands of the saved color.
 const MIX_STEPS: usize = 0x2C;
 const MIX_ALPHA_TEST: usize = 0xD4;
 const MIX_BUFFER: usize = 0xDC;
@@ -224,14 +224,14 @@ pub struct Emission {
     pub start: i32,
 }
 
-/// A colour that changes with the life of the particle: at the start, in the middle and at the end, and the times of the changes (0 to 1).
+/// A color that changes with the life of the particle: at the start, in the middle and at the end, and the times of the changes (0 to 1).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ColorCurve {
     pub fixed: bool,
     pub start: [f32; 3],
     pub middle: [f32; 3],
     pub end: [f32; 3],
-    /// The moment where the middle colour is reached, and the moment where the change to the end colour starts.
+    /// The moment where the middle color is reached, and the moment where the change to the end color starts.
     pub in_time: f32,
     pub out_time: f32,
 }
@@ -248,7 +248,7 @@ pub struct NumberCurve {
 }
 
 /// A rule that gives their first value to the streams of a new particle. The target is the stream: 0 the place, 1 the size, 2 the turn,
-/// 3 the colour, 4 the transparency, 11 the life, 12 the speed.
+/// 3 the color, 4 the transparency, 11 the life, 12 the speed.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Initializer {
     /// Adds a speed in a direction.
@@ -305,7 +305,7 @@ pub enum Updater {
     SetNumber { value: f32, animation: Option<Animation> },
     /// A number that follows 4 keys during the life (the transparency), in 65535 parts.
     NumberKeys { in_time: u32, out_time: u32, values: [i32; 5] },
-    /// 3 numbers that follow 4 keys during the life (the colour, the size).
+    /// 3 numbers that follow 4 keys during the life (the color, the size).
     VectorKeys { in_time: u32, out_time: u32, values: [[f32; 3]; 5] },
     SetVector2 { value: [f32; 2], animation: Option<Animation> },
     /// The picture is cut in a grid and the particle shows one cell, the number of which can follow a curve (the pictures of a flame or a bolt).
@@ -378,13 +378,13 @@ pub enum Builder {
     Plane,
 }
 
-/// The material of a set of particles: the steps that mix the picture with the colour of a particle, the way that the
+/// The material of a set of particles: the steps that mix the picture with the color of a particle, the way that the
 /// result goes over what is behind, and the picture.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Material {
-    /// The six steps of the mix, with the colours of the material in them.
+    /// The six steps of the mix, with the colors of the material in them.
     pub stages: Vec<sango_core::model::Stage>,
-    /// The colour that the steps can save.
+    /// The color that the steps can save.
     pub buffer_color: [u8; 4],
     /// The blend and the test of the opacity.
     pub state: sango_core::model::RenderState,
@@ -729,10 +729,10 @@ impl Effect {
     pub fn group_material(&self, group: usize) -> Option<Material> {
         let at = self.material_at(group)?;
         let mix = rel_at(&self.data, at + MATERIAL_MIX).filter(|&mix| mix + MIX_BUFFER + 24 <= self.data.len())?;
-        // The commands of the six steps and of the saved colour, as the graphics chip receives them.
+        // The commands of the six steps and of the saved color, as the graphics chip receives them.
         let words: Vec<u32> = (0..6).flat_map(|step| (0..6).map(move |k| mix + MIX_STEPS + 28 * step + 4 + 4 * k)).chain((0..6).map(|k| mix + MIX_BUFFER + 4 * k)).map(|place| self.u32_at(place)).collect();
         let (mut stages, buffer_color) = sango_core::model::combiner_of(&words);
-        // The game gives each step one of the colours of the material, not the one of its commands.
+        // The game gives each step one of the colors of the material, not the one of its commands.
         for (step, stage) in stages.iter_mut().enumerate() {
             let colour = self.u32_at(mix + MIX_STEPS + 28 * step) as usize;
             if colour < 6 {
@@ -853,7 +853,7 @@ impl Effect {
 
     #[cfg(test)]
     /// The initializers of a layer, in the order of the file: the rules that give their first value to the streams of a new particle
-    /// (the speed, the size, the turn, the colour, the transparency, the life). The types and the fields are the ones of the particle
+    /// (the speed, the size, the turn, the color, the transparency, the life). The types and the fields are the ones of the particle
     /// system of the game.
     pub fn initializers(&self, layer: usize) -> Vec<InitRule> {
         self.group_of(layer).map_or_else(Vec::new, |group| self.group_initializers(group))
@@ -1025,17 +1025,17 @@ impl Effect {
         }
     }
 
-    /// The colour of the particles of a set. `None` when it follows a curve of the file.
+    /// The color of the particles of a set. `None` when it follows a curve of the file.
     pub fn color(&self, group: usize) -> Option<ColorCurve> {
         self.vector_curve(group, TARGET_COLOR, COLOR_INITIALIZER)
     }
 
-    /// Writes the colour of the particles of a set.
+    /// Writes the color of the particles of a set.
     pub fn set_color(&mut self, group: usize, color: &ColorCurve) {
         self.set_vector_curve(group, TARGET_COLOR, COLOR_INITIALIZER, color);
     }
 
-    /// The colours of the material of a set that its picture is mixed with: the number of each one and its red, green and
+    /// The colors of the material of a set that its picture is mixed with: the number of each one and its red, green and
     /// blue.
     pub fn material_colors(&self, group: usize) -> Vec<(usize, [f32; 3])> {
         let (Some(material), Some(at)) = (self.group_material(group), self.material_at(group)) else { return Vec::new() };
@@ -1049,7 +1049,7 @@ impl Effect {
                 _ => 2,
             };
             let colour = self.u32_at(mix + MIX_STEPS + 28 * step) as usize;
-            // A value that takes the colour itself, not its opacity alone.
+            // A value that takes the color itself, not its opacity alone.
             let reads = (0..count).any(|k| stage.color_source[k] == 14 && !matches!(stage.color_operand[k], 2 | 3));
             if reads && colour < 6 && !found.iter().any(|&(c, _)| c == colour) {
                 found.push((colour, [0, 1, 2].map(|k| f32::from(stage.constant[k]) / 255.0)));
@@ -1058,12 +1058,12 @@ impl Effect {
         found
     }
 
-    /// Writes one colour of the material of a set (see `material_colors`). Its opacity stays.
+    /// Writes one color of the material of a set (see `material_colors`). Its opacity stays.
     pub fn set_material_color(&mut self, group: usize, colour: usize, value: [f32; 3]) {
         let Some(at) = self.material_at(group).filter(|_| colour < 6) else { return };
         for (k, part) in value.into_iter().enumerate() {
             let part = part.clamp(0.0, 1.0);
-            // The colour is kept twice: as bytes, which the game reads, and as numbers.
+            // The color is kept twice: as bytes, which the game reads, and as numbers.
             self.data[at + MATERIAL_CONSTANTS + 4 * colour + k] = (part * 255.0).round() as u8;
             self.put_f32(at + MATERIAL_COLOR_NUMBERS + 16 * colour + 4 * k, part);
         }
@@ -1221,7 +1221,7 @@ mod test {
         }
         assert!(layers > 2000, "{layers} layers");
         assert!(with_form * 10 > layers * 9, "shapes: {with_form} of {layers}");
-        assert!(with_color * 4 > layers, "colours: {with_color} of {layers}");
+        assert!(with_color * 4 > layers, "colors: {with_color} of {layers}");
         let mut formats = std::collections::BTreeMap::new();
         let mut undecoded = 0;
         for id in 0..garc.file_count() {
@@ -1233,7 +1233,7 @@ mod test {
             }
         }
         eprintln!("pictures by (format, levels) {formats:?}, not decoded {undecoded}");
-        eprintln!("layers {layers}, shapes {with_form}, colours {with_color}, transparency {with_alpha}, life {with_life}");
+        eprintln!("layers {layers}, shapes {with_form}, colors {with_color}, transparency {with_alpha}, life {with_life}");
     }
 
     /// With the dump: the pictures of an effect are written as they are read, and a changed picture is read back.
@@ -1259,7 +1259,7 @@ mod test {
         assert!(effect.set_picture_rgba(0, &white[4..]).is_err());
     }
 
-    /// With the dump: a change of the emission, the shape, the colour and the life is written and read again.
+    /// With the dump: a change of the emission, the shape, the color and the life is written and read again.
     #[test]
     fn a_layer_is_changed_and_read_again() {
         let Ok(root) = std::env::var("SANGO_DUMP") else { return };
@@ -1293,7 +1293,7 @@ mod test {
         assert_eq!(Effect::parse(effect.bytes()).unwrap().emission(0), emission);
     }
 
-    /// With the dump of the game: every set of particles gives its colour, opacity, size and life, unless a curve of the
+    /// With the dump of the game: every set of particles gives its color, opacity, size and life, unless a curve of the
     /// file gives them, and a new value is read back.
     #[test]
     fn the_values_of_every_set_are_changed_and_read_again() {
@@ -1312,7 +1312,7 @@ mod test {
                     (curve.start, curve.middle, curve.end) = ([0.25, 0.5, 0.75], [0.25, 0.5, 0.75], [0.25, 0.5, 0.75]);
                     effect.set_color(group, &curve);
                     let again = effect.color(group).unwrap();
-                    assert!((0..3).all(|k| (again.middle[k] - curve.middle[k]).abs() < 1e-3), "colour of the set {group} of {id}: {again:?}");
+                    assert!((0..3).all(|k| (again.middle[k] - curve.middle[k]).abs() < 1e-3), "color of the set {group} of {id}: {again:?}");
                 }
                 if let Some(mut curve) = effect.alpha(group) {
                     found[1] += 1;

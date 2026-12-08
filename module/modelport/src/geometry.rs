@@ -16,7 +16,7 @@
 //! The geometry that the game draws: the weights of each vertex on the joints of the skeleton, the tangents, the groups of triangles that
 //! touch at most 20 joints (a draw of the game skins 20 joints), and the vertex and index buffers of each draw.
 //!
-//! A vertex has 56 bytes: the position, the normal, the texture coordinates and the tangent (as 32-bit floats), the colour (4 bytes),
+//! A vertex has 56 bytes: the position, the normal, the texture coordinates and the tangent (as 32-bit floats), the color (4 bytes),
 //! the 4 joints and the 4 weights (a byte each). The lists of GPU commands of a draw are the ones of a mesh of this layout (see
 //! [`ENABLE`], [`DISABLE`] and [`DRAW`]).
 

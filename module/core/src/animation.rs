@@ -14,13 +14,13 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 //! What a motion changes besides the bones: the meshes that it shows and hides, and the places of the pictures and the
-//! colours of the materials (the eyes that close, the flames that move).
+//! colors of the materials (the eyes that close, the flames that move).
 //!
 //! A motion file of a Pokémon is a bundle. Its part 0 holds the motions of the bones (see [`crate::motion`]). Then, after
 //! the part 1, come four blocks of `n` parts, one part for each motion of the game (18 in battle, 26 in Pokémon-Amie; the
-//! last part of the last block can be missing): the shown meshes, the places of the pictures, the colours, and the
+//! last part of the last block can be missing): the shown meshes, the places of the pictures, the colors, and the
 //! sounds. So the part `2 + i` holds the shown meshes of the motion `i`, the part `2 + n + i` the places of its pictures
-//! and the part `2 + 2n + i` its colours. A part is empty or it is a model file (BCH) with one animation.
+//! and the part `2 + 2n + i` its colors. A part is empty or it is a model file (BCH) with one animation.
 //!
 //! The face file of a model (the one after the model) holds the animations that the game runs by itself, each one in
 //! three parts like the ones above: the blinks, the mouths and, from the part 18, an animation that goes round and round
@@ -56,7 +56,7 @@ const ONE_NUMBER: u16 = 0;
 const TWO_NUMBERS: u16 = 2;
 const BITS: u16 = 8;
 
-/// The first part of the endless animation in the face file of a model: its places, its shown meshes and its colours.
+/// The first part of the endless animation in the face file of a model: its places, its shown meshes and its colors.
 const LOOP_PARTS: std::ops::Range<usize> = 18..21;
 
 /// A key of a curve.
@@ -118,7 +118,7 @@ pub enum Property {
     Scale(usize),
     /// The translation of the place of the picture of a unit.
     Translation(usize),
-    /// One of the six colours of the material.
+    /// One of the six colors of the material.
     Colour(usize),
 }
 
@@ -221,7 +221,7 @@ impl Look {
                 };
                 (name, property, 0)
             }
-            // A colour: one element for each of its numbers, named "<material>.Constant<colour>.<x, y, z or w>".
+            // A color: one element for each of its numbers, named "<material>.Constant<color>.<x, y, z or w>".
             ONE_NUMBER => {
                 let mut words = name.rsplitn(3, '.');
                 let (Some(axis), Some(colour), Some(material)) = (words.next(), words.next(), words.next()) else { return Ok(()) };
@@ -250,7 +250,7 @@ impl Look {
         Ok(())
     }
 
-    /// Gives a colour of a material of a model a value (red, green, blue, opacity, from 0 to 1). The name "ALL" changes
+    /// Gives a color of a material of a model a value (red, green, blue, opacity, from 0 to 1). The name "ALL" changes
     /// every material.
     pub fn set_colour(model: &mut Model, material: &str, colour: usize, value: [f32; 4]) {
         let all = material.eq_ignore_ascii_case("ALL");
@@ -262,7 +262,7 @@ impl Look {
         }
     }
 
-    /// The value of a colour of a material of a model (red, green, blue, opacity, from 0 to 1).
+    /// The value of a color of a material of a model (red, green, blue, opacity, from 0 to 1).
     pub fn colour(model: &Model, material: &str, colour: usize) -> Option<[f32; 4]> {
         let all = material.eq_ignore_ascii_case("ALL");
         model.materials.iter().filter(|m| all || m.name == material).find_map(|m| {
@@ -270,7 +270,7 @@ impl Look {
         })
     }
 
-    /// Gives a model the look of a frame: the hidden meshes, then the places of the pictures and the colours of the
+    /// Gives a model the look of a frame: the hidden meshes, then the places of the pictures and the colors of the
     /// materials. The model must be the one of the file, not one that has the look of another frame.
     pub fn apply(&self, model: &mut Model, frame: f32) {
         for shown in &self.shown {
@@ -364,12 +364,12 @@ fn read_curve(file: &File, at: usize) -> Result<Option<Curve>, String> {
     Ok((!keys.is_empty()).then_some(Curve::Keys(way, keys)))
 }
 
-/// The name of a number of a colour in a file of animations: `<material>.Constant<colour>.<x, y, z or w>`.
+/// The name of a number of a color in a file of animations: `<material>.Constant<color>.<x, y, z or w>`.
 pub fn colour_name(material: &str, colour: usize, axis: usize) -> String {
     format!("{material}.Constant{colour}.{}", ["x", "y", "z", "w"][axis.min(3)])
 }
 
-/// Makes the numbers of colours of a file of animations hold a value for all the frames. `targets` gives the value of each
+/// Makes the numbers of colors of a file of animations hold a value for all the frames. `targets` gives the value of each
 /// number by its name (see [`colour_name`]). A number that the file does not have is skipped. Gives how many numbers it
 /// changed. The size of the file does not change.
 pub fn hold_colours(data: &mut [u8], targets: &std::collections::BTreeMap<String, f32>) -> Result<usize, String> {

@@ -45,16 +45,16 @@ struct Uniforms { matrix: mat4x4<f32>, params: vec4<f32> };
 struct Out {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
-    @location(1) colour: vec4<f32>,
+    @location(1) color: vec4<f32>,
     @location(2) world: vec3<f32>,
 };
 
 @vertex
-fn vs(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) colour: vec4<f32>) -> Out {
+fn vs(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) color: vec4<f32>) -> Out {
     var out: Out;
     out.position = u.matrix * vec4<f32>(position, 1.0);
     out.uv = uv;
-    out.colour = colour;
+    out.colour = color;
     out.world = position;
     return out;
 }
@@ -76,21 +76,21 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
 }
 "#;
 
-/// The shader of the coloured squares that show the tiles.
+/// The shader of the colored squares that show the tiles.
 const TILES_SHADER: &str = r#"
 struct Uniforms { matrix: mat4x4<f32>, params: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 
 struct Out {
     @builtin(position) position: vec4<f32>,
-    @location(0) colour: vec4<f32>,
+    @location(0) color: vec4<f32>,
 };
 
 @vertex
-fn vs(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) colour: vec4<f32>) -> Out {
+fn vs(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) color: vec4<f32>) -> Out {
     var out: Out;
     out.position = u.matrix * vec4<f32>(position, 1.0);
-    out.colour = colour + vec4<f32>(uv.x * 0.0, 0.0, 0.0, 0.0);
+    out.colour = color + vec4<f32>(uv.x * 0.0, 0.0, 0.0, 0.0);
     return out;
 }
 
@@ -404,7 +404,7 @@ impl egui_wgpu::CallbackTrait for SceneCallback {
     }
 }
 
-/// A colour from a name, for the meshes that have no picture.
+/// A color from a name, for the meshes that have no picture.
 fn name_colour(name: &str) -> [u8; 4] {
     let mut h: u32 = 2166136261;
     for b in name.bytes() {
@@ -712,7 +712,7 @@ const BLOCK_HALF: f32 = 360.0;
 /// How high the squares of the tiles float above the ground.
 const TILE_LIFT: f32 = 0.8;
 
-/// The coloured squares of the tiles of a block, moved by `offset`.
+/// The colored squares of the tiles of a block, moved by `offset`.
 fn tile_squares(tiles: &[u32], (width, height): (usize, usize), heights: &[f32], offset: [f32; 2], out: &mut Vec<Vertex>) {
     let side = BLOCK_HALF * 2.0 / width as f32;
     for row in 0..height {
@@ -761,7 +761,7 @@ fn corner_heights(editor: &Editor) -> Vec<f32> {
     out
 }
 
-/// A colour for a map on the grid of the world (the same map has always the same colour).
+/// A color for a map on the grid of the world (the same map has always the same color).
 fn zone_colour(zone: u16) -> egui::Color32 {
     let hue = ((zone as u32 * 47) % 360) as f32 / 360.0;
     let (s, v) = (0.50f32, 0.58f32);
@@ -779,7 +779,7 @@ fn zone_colour(zone: u16) -> egui::Color32 {
     egui::Color32::from_rgb((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8)
 }
 
-/// The name and the colour of a tile, from its attribute. The kind of the
+/// The name and the color of a tile, from its attribute. The kind of the
 /// tile is in the high byte: 0 free to walk, 1 blocked (a zone where one
 /// cannot walk, it is not always a wall), 31 to 37 tall grass, 104 to 127 a
 /// ledge (a bump of earth that one jumps over), 144 to 159 water. The other
@@ -1634,7 +1634,7 @@ impl Viewer {
         self.newmap_cell.1 = self.newmap_cell.1.min(matrix.height.saturating_sub(1));
         let zone_of = |c: usize, r: usize| matrix.zones.get((r * 4) * matrix.width * 4 + c * 4).copied().unwrap_or(0xFFFF);
         let open = self.ev.at().map(|a| (a.column, a.row));
-        sango_ui::widget::help(ui, "The grid of the world: the number is the block, the colour is the map. Click a cell.");
+        sango_ui::widget::help(ui, "The grid of the world: the number is the block, the color is the map. Click a cell.");
         // The grid.
         let mut clicked: Option<(usize, usize)> = None;
         egui::Grid::new("world_grid").spacing([2.0, 2.0]).show(ui, |ui| {
@@ -1677,7 +1677,7 @@ impl Viewer {
                 self.pending_cell = Some(cell);
             }
         }
-        // The maps, with their colours.
+        // The maps, with their colors.
         let mut zones: Vec<u16> = matrix.zones.iter().copied().filter(|z| *z != 0xFFFF).collect();
         zones.sort_unstable();
         zones.dedup();
@@ -2513,7 +2513,7 @@ impl Viewer {
         heights
     }
 
-    /// The coloured squares that show the tiles on the ground.
+    /// The colored squares that show the tiles on the ground.
     fn tile_vertices(&self) -> Vec<Vertex> {
         let Some(heights) = &self.heights else { return Vec::new() };
         if !self.tile_mode {
@@ -3540,7 +3540,7 @@ impl Viewer {
         let mut paint: Option<(Vec3, Vec3)> = None;
         egui::CentralPanel::default().frame(egui::Frame::none()).show_inside(ui, |ui| {
             let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
-            // A dark blue-grey background behind the 3D scene (the colours of the ground and of the objects stand out on it), a little lighter
+            // A dark blue-grey background behind the 3D scene (the colors of the ground and of the objects stand out on it), a little lighter
             // at the top than at the bottom.
             let (top, bottom) = (egui::Color32::from_rgb(62, 72, 102), egui::Color32::from_rgb(30, 35, 52));
             let mut sky = egui::epaint::Mesh::default();

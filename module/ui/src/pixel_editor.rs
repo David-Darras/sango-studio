@@ -13,20 +13,20 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! A small editor for the pixels of an icon: draw, erase, fill, pick a colour. It works in RGBA5551 (the format of the icons of the
-//! game): five bits for each colour, and a pixel is clear or solid.
+//! A small editor for the pixels of an icon: draw, erase, fill, pick a color. It works in RGBA5551 (the format of the icons of the
+//! game): five bits for each color, and a pixel is clear or solid.
 //!
 //! A page opens the editor with [`PixelEditor::new`] from the pixels of an icon, shows it at each frame with [`PixelEditor::show`],
 //! and takes the result: [`Outcome::Apply`] gives the new pixels (RGBA, 8 bits for each channel, already rounded to five bits).
 //!
 //! The keys do everything the pointer does. Arrows move the cursor, Space uses the tool at the cursor, D / E / F / P choose the tool
-//! (draw, erase, fill, pick), R / G / B give more of a colour (with Shift, less), comma and period go through the colours of the picture,
+//! (draw, erase, fill, pick), R / G / B give more of a color (with Shift, less), comma and period go through the colors of the picture,
 //! U and Y undo and redo, Enter keeps the picture and Escape closes the editor.
 
 use crate::theme::color;
 use eframe::egui;
 
-/// The colours that the editor offers at once (eight bits for each channel; the editor keeps five).
+/// The colors that the editor offers at once (eight bits for each channel; the editor keeps five).
 const BASIC_COLOURS: [[u8; 3]; 16] = [
     [0, 0, 0],
     [88, 88, 88],
@@ -57,10 +57,10 @@ pub enum Tool {
 
 impl Tool {
     const ALL: [(Tool, &'static str, &'static str, egui::Key); 4] = [
-        (Tool::Draw, "Draw", "Puts the colour on a pixel. Keep the button down to draw a line. Key: D", egui::Key::D),
+        (Tool::Draw, "Draw", "Puts the color on a pixel. Keep the button down to draw a line. Key: D", egui::Key::D),
         (Tool::Erase, "Erase", "Makes a pixel clear. Key: E", egui::Key::E),
-        (Tool::Fill, "Fill", "Gives the colour to the pixels of the same colour that touch the one you click. Key: F", egui::Key::F),
-        (Tool::Pick, "Pick", "Takes the colour of a pixel. Key: P", egui::Key::P),
+        (Tool::Fill, "Fill", "Gives the color to the pixels of the same color that touch the one you click. Key: F", egui::Key::F),
+        (Tool::Pick, "Pick", "Takes the color of a pixel. Key: P", egui::Key::P),
     ];
 }
 
@@ -80,22 +80,22 @@ pub struct PixelEditor {
     title: String,
     width: usize,
     height: usize,
-    /// RGBA, with the five-bit colours spread over eight bits. A clear pixel is `[0, 0, 0, 0]`.
+    /// RGBA, with the five-bit colors spread over eight bits. A clear pixel is `[0, 0, 0, 0]`.
     pixels: Vec<u8>,
     start: Vec<u8>,
     tool: Tool,
-    /// The colour of the brush, five bits for each channel.
+    /// The color of the brush, five bits for each channel.
     colour: [u8; 3],
-    /// The same colour as the picker shows it: the hue, the saturation and the value, each from 0 to 1.
+    /// The same color as the picker shows it: the hue, the saturation and the value, each from 0 to 1.
     hsv: [f32; 3],
     cursor: (usize, usize),
     undo: Vec<Vec<u8>>,
     redo: Vec<Vec<u8>>,
-    /// True while a stroke is on: the pixels that the pointer crosses get the colour, and the stroke is one step of undo.
+    /// True while a stroke is on: the pixels that the pointer crosses get the color, and the stroke is one step of undo.
     stroking: bool,
 }
 
-/// The colour of the picker as five bits for each channel.
+/// The color of the picker as five bits for each channel.
 fn hsv_to_rgb(hsv: [f32; 3]) -> [u8; 3] {
     let [h, s, v] = hsv;
     let sector = (h.rem_euclid(1.0) * 6.0).min(5.999);
@@ -112,7 +112,7 @@ fn hsv_to_rgb(hsv: [f32; 3]) -> [u8; 3] {
     [r, g, b].map(|channel| (channel * 31.0).round().clamp(0.0, 31.0) as u8)
 }
 
-/// The place of a colour of five bits in the picker. A grey keeps the hue that it is given.
+/// The place of a color of five bits in the picker. A grey keeps the hue that it is given.
 fn rgb_to_hsv(colour: [u8; 3]) -> [f32; 3] {
     let [r, g, b] = colour.map(|channel| f32::from(channel) / 31.0);
     let (high, low) = (r.max(g).max(b), r.min(g).min(b));
@@ -138,7 +138,7 @@ fn spread(value: u8) -> u8 {
 }
 
 impl PixelEditor {
-    /// An editor for a picture of `width` × `height` pixels of RGBA. The colours are rounded to five bits, and a pixel is clear when its
+    /// An editor for a picture of `width` × `height` pixels of RGBA. The colors are rounded to five bits, and a pixel is clear when its
     /// alpha is under 128, like the file of the game does.
     pub fn new(title: &str, width: usize, height: usize, rgba: &[u8]) -> PixelEditor {
         let mut pixels = vec![0u8; width * height * 4];
@@ -169,7 +169,7 @@ impl PixelEditor {
         self.cursor
     }
 
-    /// Gives the brush a colour, and the picker follows it.
+    /// Gives the brush a color, and the picker follows it.
     fn use_colour(&mut self, colour: [u8; 3]) {
         if colour != self.colour {
             self.colour = colour;
@@ -271,7 +271,7 @@ impl PixelEditor {
         }
     }
 
-    /// The colours of the picture, the most used first (at most 32).
+    /// The colors of the picture, the most used first (at most 32).
     fn palette(&self) -> Vec<[u8; 3]> {
         let mut counts: Vec<([u8; 3], usize)> = Vec::new();
         for pixel in self.pixels.chunks_exact(4).filter(|p| p[3] != 0) {
@@ -285,7 +285,7 @@ impl PixelEditor {
         counts.into_iter().take(32).map(|(colour, _)| colour).collect()
     }
 
-    /// Goes to the next or to the previous colour of the picture.
+    /// Goes to the next or to the previous color of the picture.
     fn step_palette(&mut self, forward: bool) {
         let palette = self.palette();
         if palette.is_empty() {
@@ -426,7 +426,7 @@ impl PixelEditor {
         response
     }
 
-    /// The picker: a square (saturation to the right, value up) and a bar for the hue. A click or a drag gives the brush a colour.
+    /// The picker: a square (saturation to the right, value up) and a bar for the hue. A click or a drag gives the brush a color.
     fn picker(&mut self, ui: &mut egui::Ui) {
         const SQUARE: egui::Vec2 = egui::vec2(180.0, 120.0);
         const STEPS: (usize, usize) = (36, 24);
@@ -499,10 +499,10 @@ impl PixelEditor {
                     ui.horizontal(|ui| {
                         let colour = self.colour;
                         Self::swatch(ui, colour, 30.0);
-                        ui.label(widget_hint("The colour that Draw and Fill use"));
+                        ui.label(widget_hint("The color that Draw and Fill use"));
                     });
                     ui.add_space(4.0);
-                    ui.label(widget_hint("Basic colours"));
+                    ui.label(widget_hint("Basic colors"));
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
                         for base in BASIC_COLOURS {
@@ -516,7 +516,7 @@ impl PixelEditor {
                         }
                     });
                     ui.add_space(4.0);
-                    ui.label(widget_hint("Colours of the picture"));
+                    ui.label(widget_hint("Colors of the picture"));
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
                         for colour in self.palette() {
@@ -547,7 +547,7 @@ impl PixelEditor {
                 });
             });
             ui.add_space(6.0);
-            ui.label(widget_hint("Arrows move, Space uses the tool, D E F P choose it, R G B change the colour (Shift: less), comma and period go through the colours, Delete clears everything. Enter keeps the picture, Escape closes."));
+            ui.label(widget_hint("Arrows move, Space uses the tool, D E F P choose it, R G B change the color (Shift: less), comma and period go through the colors, Delete clears everything. Enter keeps the picture, Escape closes."));
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 if ui.add(egui::Button::new(egui::RichText::new("Use this picture").color(color::WHITE)).fill(color::ACCENT)).clicked() {
@@ -616,7 +616,7 @@ mod test {
         editor.apply_tool(3, 2, true);
         let blue = editor.pixels().chunks(4).filter(|p| p == &[0, 0, 255, 255]).count();
         assert_eq!(blue, 12 - 2 - 1);
-        // Pick takes the colour of a pixel and goes back to the pencil; on a clear pixel it takes the eraser.
+        // Pick takes the color of a pixel and goes back to the pencil; on a clear pixel it takes the eraser.
         editor.tool = Tool::Pick;
         editor.apply_tool(1, 1, true);
         assert_eq!((editor.colour(), editor.tool()), ([0, 31, 0], Tool::Draw));
@@ -648,7 +648,7 @@ mod test {
         assert_eq!(key(&ctx, &mut editor, egui::Key::ArrowRight, false), Outcome::Open);
         key(&ctx, &mut editor, egui::Key::ArrowDown, false);
         assert_eq!(editor.cursor(), (1, 1));
-        // The colour: more green, then a pixel.
+        // The color: more green, then a pixel.
         key(&ctx, &mut editor, egui::Key::G, false);
         assert_eq!(editor.colour(), [31, 1, 0]);
         key(&ctx, &mut editor, egui::Key::G, true);
@@ -671,7 +671,7 @@ mod test {
     }
     #[test]
     fn the_picker_and_the_colour_agree() {
-        // Every colour of five bits goes to the picker and comes back the same.
+        // Every color of five bits goes to the picker and comes back the same.
         for r in (0..32).step_by(3) {
             for g in (0..32).step_by(3) {
                 for b in (0..32).step_by(3) {

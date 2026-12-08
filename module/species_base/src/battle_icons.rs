@@ -93,7 +93,7 @@ fn named(list: &[(String, Image)], start: &str) -> Option<Image> {
     list.iter().find(|(name, _)| name.starts_with(start)).map(|(_, image)| image.clone())
 }
 
-/// Reads the icons from the dump. Without them the pages draw coloured labels.
+/// Reads the icons from the dump. Without them the pages draw colored labels.
 pub fn load(dump: &Dump) {
     let list = pictures(dump, TYPE_ARCHIVE);
     let types: Vec<Option<Image>> = (0..18).map(|k| named(&list, &format!("type_icon_{k:02}_"))).collect();
@@ -278,7 +278,7 @@ mod test {
                 std::fs::write(format!("{out}/type_{k}.rgba"), &icon.rgba).unwrap();
             }
         }
-        // The icons are not clear: they have pixels with colour.
+        // The icons are not clear: they have pixels with color.
         assert!(icons.types[9].as_ref().unwrap().rgba.chunks(4).filter(|p| p[3] > 200).count() > 400);
     }
 }

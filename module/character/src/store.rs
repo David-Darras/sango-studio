@@ -340,7 +340,7 @@ mod size {
         for t in parse_textures(&o[0]).unwrap() {
             assert!(names.contains(&t.name), "the picture {} stays", t.name);
         }
-        // The units are the ones of the old model: the game fills the unit 0 and the mix of colours reads the unit 1.
+        // The units are the ones of the old model: the game fills the unit 0 and the mix of colors reads the unit 1.
         let (old_model, new_model) = (parse_model(&o[0]).unwrap(), parse_model(&made).unwrap());
         for (x, y) in old_model.materials.iter().zip(&new_model.materials) {
             assert_eq!(x.units[0].texture, y.units[0].texture, "unit 0 of {}", x.name);

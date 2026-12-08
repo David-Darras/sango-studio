@@ -1821,7 +1821,7 @@ fn line(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
     line_with_note(ui, label, None, add);
 }
 
-/// The colour of each Pokédex colour, in the order of the game (the palette of Pokémon HOME).
+/// The color of each Pokédex color, in the order of the game (the palette of Pokémon HOME).
 const POKEDEX_COLORS: [(u8, u8, u8); 10] = [
     (250, 72, 72),   // Red
     (125, 146, 250), // Blue
@@ -1835,7 +1835,7 @@ const POKEDEX_COLORS: [(u8, u8, u8); 10] = [
     (255, 160, 200), // Pink
 ];
 
-/// A menu of the Pokédex colours: the button and the list show rectangles of colour to click.
+/// A menu of the Pokédex colors: the button and the list show rectangles of color to click.
 fn color_menu(ui: &mut egui::Ui, id: &str, value: &mut u8) {
     let swatch = |place: usize| {
         let (r, g, b) = POKEDEX_COLORS[place.min(POKEDEX_COLORS.len() - 1)];

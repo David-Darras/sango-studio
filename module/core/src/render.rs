@@ -119,7 +119,7 @@ pub fn render_framed_at(model: &Model, textures: &HashMap<String, Texture>, came
     let mut pixels = vec![0u8; width * height * 4];
     for y in 0..height {
         for x in 0..width {
-            // The mean of the four pixels. The colours count with their opacity: a clear pixel
+            // The mean of the four pixels. The colors count with their opacity: a clear pixel
             // does not darken the edge of the model.
             let mut color = [0u32; 3];
             let mut alpha = 0u32;
@@ -285,7 +285,7 @@ fn draw(model: &Model, textures: &HashMap<String, Texture>, camera: &Camera, fra
                             None if color[3] < 0.02 => continue,
                             None => {}
                         }
-                        // Mix with what is behind: the colour of the pixel and its opacity.
+                        // Mix with what is behind: the color of the pixel and its opacity.
                         let at = place * 4;
                         let behind_alpha = pixels[at + 3] as f32 / 255.0;
                         let behind_color = [pixels[at] as f32 / 255.0, pixels[at + 1] as f32 / 255.0, pixels[at + 2] as f32 / 255.0];
@@ -317,7 +317,7 @@ fn draw(model: &Model, textures: &HashMap<String, Texture>, camera: &Camera, fra
                     if state.depth_write {
                         depth[place] = z;
                     }
-                    // The glow of an attack that stays on (see `crate::glow`) is added to the lit colour.
+                    // The glow of an attack that stays on (see `crate::glow`) is added to the lit color.
                     let glow = match material {
                         Some(material) if material.glow_base.is_some() => {
                             let primary: [f32; 4] = std::array::from_fn(|k| (w0 * mesh.vertices[corners[0]].color[k] as f32 + w1 * mesh.vertices[corners[1]].color[k] as f32 + w2 * mesh.vertices[corners[2]].color[k] as f32) / 255.0);
@@ -427,7 +427,7 @@ fn outline(pixels: &mut [u8], depth: &[f32], width: usize, height: usize, radius
 pub fn is_mixed(material: &crate::model::Material) -> bool {
     let state = &material.state;
     if state.known {
-        // The game gives the way to draw the material: it is mixed when the new colour is blended with the old one.
+        // The game gives the way to draw the material: it is mixed when the new color is blended with the old one.
         return state.blend && (state.color_source, state.color_destination) != (1, 0);
     }
     material.transparent || (material.unlit && !material.stages.is_empty())
@@ -437,7 +437,7 @@ pub fn is_mixed(material: &crate::model::Material) -> bool {
 type Eye<'a> = (&'a crate::model::Material, &'a Texture, std::rc::Rc<Vec<bool>>);
 
 /// True where the iris is not seen: the mesh of an iris is bigger than the opening of the eye, and the picture of the iris is
-/// kept only where the picture of the eye is not the colour of the skin.
+/// kept only where the picture of the eye is not the color of the skin.
 fn outside_eye((material, texture, opening): &Eye, uv: [f32; 2]) -> bool {
     let (u, v) = texture_place(material, uv);
     let column = (wrap(u, material.texture_wrap[0]) * texture.width as f32).min(texture.width as f32 - 1.0) as usize;
@@ -473,7 +473,7 @@ impl<'a> Surface<'a> {
         Some(Surface { material, texture: textures.get(&material.texture), pictures: std::array::from_fn(|k| textures.get(&material.units[k].texture)), eye })
     }
 
-    /// True when the colour comes from the steps that mix the pictures of the material, and not from one picture.
+    /// True when the color comes from the steps that mix the pictures of the material, and not from one picture.
     pub fn is_combined(&self) -> bool {
         is_mixed(self.material) || (self.material.unlit && !self.material.stages.is_empty())
     }
@@ -488,9 +488,9 @@ impl<'a> Surface<'a> {
         &self.material.state
     }
 
-    /// The colour and the opacity (0 to 1) of a pixel of the mesh as the viewer draws it, with the light of its surface
+    /// The color and the opacity (0 to 1) of a pixel of the mesh as the viewer draws it, with the light of its surface
     /// (0 to 1), or `None` when nothing is drawn there. With `combine_all`, the steps of the material are used for every
-    /// mesh that has them: the places of the battles keep their light in the colours of their vertices.
+    /// mesh that has them: the places of the battles keep their light in the colors of their vertices.
     pub fn lit(&self, uv: [f32; 2], primary: [f32; 4], light: f32, combine_all: bool) -> Option<[f32; 4]> {
         let hidden = || self.eye.as_ref().is_some_and(|eye| outside_eye(eye, uv));
         if self.is_combined() || (combine_all && !self.material.stages.is_empty()) {
@@ -524,13 +524,13 @@ impl<'a> Surface<'a> {
         self.eye.as_ref().map(|(_, texture, _)| texture.name.as_str())
     }
 
-    /// The colour of the picture of the material alone at a texture position of the mesh, when the material has one.
+    /// The color of the picture of the material alone at a texture position of the mesh, when the material has one.
     pub fn picture_color(&self, uv: [f32; 2]) -> Option<[u8; 4]> {
         let (u, v) = texture_place(self.material, uv);
         self.texture.map(|texture| sample_wrapped(texture, u, v, self.material.texture_wrap))
     }
 
-    /// The colour and the opacity (0 to 1) at a texture position of the mesh, for a vertex of the colour `primary`. An
+    /// The color and the opacity (0 to 1) at a texture position of the mesh, for a vertex of the color `primary`. An
     /// opacity of 0 means that nothing is drawn.
     pub fn at(&self, uv: [f32; 2], primary: [f32; 4]) -> [f32; 4] {
         let hidden = self.eye.as_ref().is_some_and(|eye| outside_eye(eye, uv));
@@ -558,7 +558,7 @@ impl<'a> Surface<'a> {
         if !drawn {
             color[3] = 0.0;
         } else if state.known && !is_mixed(self.material) {
-            // The new colour takes the place of the old one: the pixel is opaque whatever the opacity.
+            // The new color takes the place of the old one: the pixel is opaque whatever the opacity.
             color[3] = 1.0;
         }
         color
@@ -580,8 +580,8 @@ pub fn depth_passes(function: u8, new: f32, old: f32) -> bool {
     }
 }
 
-/// The colour and the opacity of a pixel when a new colour is drawn over the old one, with the factors of the material.
-/// The opacity of a pixel tells how much of it is covered. The colour that is given and returned is not multiplied by it.
+/// The color and the opacity of a pixel when a new color is drawn over the old one, with the factors of the material.
+/// The opacity of a pixel tells how much of it is covered. The color that is given and returned is not multiplied by it.
 pub fn blend(state: &crate::model::RenderState, source: [f32; 3], source_alpha: f32, behind: [f32; 3], behind_alpha: f32) -> ([f32; 3], f32) {
     let factor = |code: u8, channel: usize| -> f32 {
         match code {
@@ -603,7 +603,7 @@ pub fn blend(state: &crate::model::RenderState, source: [f32; 3], source_alpha: 
     }
     let mut out = [0.0f32; 3];
     for (channel, value) in out.iter_mut().enumerate() {
-        // The old colour counts with its coverage: a pixel that nothing covered has no colour.
+        // The old color counts with its coverage: a pixel that nothing covered has no color.
         *value = source[channel] * factor(state.color_source, channel) + behind[channel] * behind_alpha * factor(state.color_destination, channel);
     }
     let coverage = match (state.color_source, state.color_destination) {
@@ -617,7 +617,7 @@ pub fn blend(state: &crate::model::RenderState, source: [f32; 3], source_alpha: 
     (out.map(|v| v / coverage), coverage)
 }
 
-/// The colour and the opacity of a pixel (from 0 to 1) that a material gives at a texture position, with the steps of
+/// The color and the opacity of a pixel (from 0 to 1) that a material gives at a texture position, with the steps of
 /// the mix that the file gives. `light` is the light of the surface, from 0 to 1.
 pub fn combine(material: &crate::model::Material, textures: &[Option<&Texture>; 3], uv: [f32; 2], light: f32, primary: [f32; 4]) -> [f32; 4] {
     combine_stages(material, &material.stages, textures, uv, light, primary)
@@ -637,7 +637,7 @@ fn combine_stages(material: &crate::model::Material, stages: &[crate::model::Sta
     combine_values(stages, material.buffer_color, &pictures, light, primary, material.unlit)
 }
 
-/// What the glow of a lit material adds to a colour: the difference between the steps with the glow and without it. Zero for a
+/// What the glow of a lit material adds to a color: the difference between the steps with the glow and without it. Zero for a
 /// material that has no glow.
 fn glow_added(material: &crate::model::Material, textures: &[Option<&Texture>; 3], uv: [f32; 2], primary: [f32; 4]) -> [f32; 3] {
     let Some(base) = &material.glow_base else { return [0.0; 3] };
@@ -646,8 +646,8 @@ fn glow_added(material: &crate::model::Material, textures: &[Option<&Texture>; 3
     std::array::from_fn(|k| (on[k] - off[k]).max(0.0))
 }
 
-/// The steps of a mix on the values of a pixel: the colours of the three pictures at that place, the light of the surface
-/// and the colour of the vertex. With `keep_opacity`, a step that only sets the opacity from its own colour keeps the
+/// The steps of a mix on the values of a pixel: the colors of the three pictures at that place, the light of the surface
+/// and the color of the vertex. With `keep_opacity`, a step that only sets the opacity from its own color keeps the
 /// opacity of the steps before.
 pub fn combine_values(stages: &[crate::model::Stage], buffer_color: [u8; 4], pictures: &[[f32; 4]; 3], light: f32, primary: [f32; 4], keep_opacity: bool) -> [f32; 4] {
     use crate::model::Stage;
@@ -717,7 +717,7 @@ pub fn combine_values(stages: &[crate::model::Stage], buffer_color: [u8; 4], pic
             9 => (x + y).min(1.0) * z,
             _ => x,
         };
-        // A step that sets the opacity from its own colour only (mode 0, source 14) gives full opacity: for the materials that
+        // A step that sets the opacity from its own color only (mode 0, source 14) gives full opacity: for the materials that
         // the light does not touch (flames, gas) the opacity that the steps before computed is kept.
         if keep_opacity && stage.alpha_mode == 0 && stage.alpha_source[0] == 14 && stage.alpha_operand[0] == 0 {
             alpha = previous[3];
@@ -830,7 +830,7 @@ fn cached_opening(texture: &Texture) -> std::rc::Rc<Vec<bool>> {
 }
 
 /// The places of the picture of an eye that are not skin. The picture of an eye is the skin around the eyes with the eyes
-/// drawn on it, so the colour of the skin is the colour that most of the pixels have.
+/// drawn on it, so the color of the skin is the color that most of the pixels have.
 fn opening(texture: &Texture) -> Vec<bool> {
     let pixels = || texture.rgba.chunks_exact(4).filter(|p| p[3] >= 128);
     let bucket = |p: &[u8]| (p[0] as usize >> 4) << 8 | (p[1] as usize >> 4) << 4 | (p[2] as usize >> 4);
@@ -854,7 +854,7 @@ fn opening(texture: &Texture) -> Vec<bool> {
     texture.rgba.chunks_exact(4).map(|p| (0..3).map(|k| (p[k] as i32 - skin[k] as i32).abs()).sum::<i32>() > 40).collect()
 }
 
-/// The colour of a picture at a place (u, v) with a kind of wrap for each axis. v goes from the top of the picture.
+/// The color of a picture at a place (u, v) with a kind of wrap for each axis. v goes from the top of the picture.
 fn sample_wrapped(texture: &Texture, u: f32, v: f32, kinds: [u8; 2]) -> [u8; 4] {
     let column = (wrap(u, kinds[0]) * texture.width as f32).min(texture.width as f32 - 1.0) as usize;
     // The texture positions of the models count from the top of the picture, like its rows.
@@ -954,7 +954,7 @@ mod test {
     #[test]
     fn a_mesh_is_cut_only_by_the_eye_that_it_lies_on() {
         let (mut model, mut textures) = triangle();
-        // A transparent green triangle in front of a triangle with a light picture of one colour: seen as the picture of an
+        // A transparent green triangle in front of a triangle with a light picture of one color: seen as the picture of an
         // eye, it is skin everywhere.
         textures.get_mut("t").unwrap().rgba = [255u8, 210, 180, 255].repeat(64);
         let green = Texture { name: "green".to_string(), width: 1, height: 1, rgba: vec![0, 255, 0, 255] };

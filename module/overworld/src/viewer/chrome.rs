@@ -115,7 +115,7 @@ const TOP_PITCH: f32 = 1.5;
 const ISO_YAW: f32 = 0.8;
 const ISO_PITCH: f32 = 0.7;
 
-/// The colours of the window are the ones of Sango Studio.
+/// The colors of the window are the ones of Sango Studio.
 use sango_ui::theme::color;
 const ACCENT: egui::Color32 = color::ACCENT;
 

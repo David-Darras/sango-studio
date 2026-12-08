@@ -29,7 +29,7 @@ pub const ICON: usize = 7;
 pub const MAX_NAME: usize = 16;
 /// The file of the rules on the SD card.
 pub const RULES_PATH: &str = "status/custom_rules.bin";
-/// The colour of the icon of Bleed (the other colours of the icon come from it).
+/// The color of the icon of Bleed (the other colors of the icon come from it).
 pub const BLEED_ICON: [u8; 3] = [185, 10, 70];
 /// The places that a rule can use, with their names: the value is the number of the engine.
 pub fn slots() -> Vec<(i16, &'static str)> {

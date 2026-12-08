@@ -19,13 +19,13 @@
 //!
 //! - The emitter makes particles from its start frame, with the number, the interval and the randoms of the layer.
 //! - A new particle gets its place from the shape of the emitter, then each initializer gives a first value to a stream (the speed, the size,
-//!   the turn, the colour, the transparency, the life), in the order of the file. The scale, the turn and the position of the emitter
+//!   the turn, the color, the transparency, the life), in the order of the file. The scale, the turn and the position of the emitter
 //!   then move the place and the speed.
 //! - At each frame, the first one too, each updater changes a stream, in the order of the file: the air resistance, the gravity, the turn of
-//!   a speed, the move by the speed, the collision with the ground, the child particles, the keys of the colour, of the size and of the
+//!   a speed, the move by the speed, the collision with the ground, the child particles, the keys of the color, of the size and of the
 //!   transparency.
 //! - A particle is a rectangle that faces the screen, stays upright or lies in the space of the emitter. The steps of its material mix
-//!   its picture with its colour, and the blend of the material puts the result over what is behind, set after set.
+//!   its picture with its color, and the blend of the material puts the result over what is behind, set after set.
 //!
 //! A particle is computed from its birth to the frame by going through the frames one after the other, so the user can go to any frame
 //! and the same frame always gives the same particles. The random numbers are not the ones of the game. The preview does not draw the
@@ -907,7 +907,7 @@ pub fn looks(effect: &Effect) -> Vec<Look> {
             let picture = material.as_ref().and_then(|m| m.picture).and_then(|index| {
                 let info = effect.pictures().get(index)?;
                 let mut rgba = effect.picture_rgba(index)?;
-                // A picture that holds only an opacity (8 bits or 4 bits) gives black to the steps of the material: its colour
+                // A picture that holds only an opacity (8 bits or 4 bits) gives black to the steps of the material: its color
                 // comes from the other sources.
                 if matches!(info.format, 8 | 0xB) {
                     rgba.chunks_exact_mut(4).for_each(|pixel| pixel[..3].fill(0));
@@ -1007,7 +1007,7 @@ fn quad(p: &Particle, look: &Look, right: [f32; 3], up: [f32; 3], viewer: [f32; 
 }
 
 /// Mixes the point `spot` of a particle (from -0.5 to 0.5 along its width and its height) over a pixel: the picture at
-/// that point, the steps of the material with the colour of the particle (`primary`), the test of the opacity and the
+/// that point, the steps of the material with the color of the particle (`primary`), the test of the opacity and the
 /// blend. `coordinates` are the ones of `coordinates`.
 fn paint(pixel: &mut [f32; 3], look: &Look, spot: [f32; 2], coordinates: ([f32; 2], [f32; 2], [f32; 2]), primary: [f32; 4]) {
     let (base, along_a, along_b) = coordinates;
@@ -1196,7 +1196,7 @@ pub fn seen<'a>(items: &[Placed<'a>], view: &View, aspect: f32) -> (Vec<Seen<'a>
     (seen, covered)
 }
 
-/// Mixes the rectangles over a picture (colours from 0 to 255). `depth`, when given, has for each pixel the distance of
+/// Mixes the rectangles over a picture (colors from 0 to 255). `depth`, when given, has for each pixel the distance of
 /// what is already drawn: a particle behind it is not seen, unless its material does not test the depth. The rows are
 /// shared between the cores: each one mixes all the rectangles over its own rows, in their order.
 pub fn mix(seen: &[Seen], view: &View, canvas: &mut [[f32; 3]], depth: Option<&[f32]>, width: usize, height: usize) {
@@ -1273,7 +1273,7 @@ fn coordinates(p: &Particle) -> ([f32; 2], [f32; 2], [f32; 2]) {
     ([-sx * sin * y + sx * cos * x + 0.5, sy * cos * y + sy * sin * x + 0.5], [sx * cos, sy * sin], [-sx * sin, sy * cos])
 }
 
-/// The colour of the picture of a set at a place (from 0 to 1, from its first row), or `None` outside of a picture
+/// The color of the picture of a set at a place (from 0 to 1, from its first row), or `None` outside of a picture
 /// that does not go on there. A set without a picture shows a soft round spot, at the place `spot` of its rectangle.
 fn sample(look: &Look, u: f32, v: f32, spot: [f32; 2]) -> Option<[f32; 4]> {
     let Some(picture) = &look.picture else {
@@ -1464,7 +1464,7 @@ mod test {
     }
 
     /// With the dump of the game: each set of particles of an effect has its picture, the particles make their child
-    /// particles, and the steps and the colours of the materials are the ones of the file.
+    /// particles, and the steps and the colors of the materials are the ones of the file.
     #[test]
     fn the_particles_follow_the_file() {
         let Ok(root) = std::env::var("SANGO_DUMP") else { return };
@@ -1475,7 +1475,7 @@ mod test {
         let thunder = read(337);
         let names: Vec<String> = looks(&thunder).iter().zip(0..).map(|(_, group)| thunder.pictures()[thunder.group_material(group).unwrap().picture.unwrap()].name.clone()).collect();
         assert_eq!(names, ["etxp_thunder01m", "etxp_circle05m", "etxp_ring04m", "etxp_dot01m"]);
-        // Its first colour is a yellow of the material, not the black of the commands.
+        // Its first color is a yellow of the material, not the black of the commands.
         assert_eq!(thunder.group_material(0).unwrap().stages[0].constant, [255, 255, 0, 255]);
         // The particles of the flash make the rings, from a set that has no layer.
         assert!(thunder.group_updaters(1).iter().any(|r| matches!(r.rule, Updater::Child { group: Some(2), .. })));

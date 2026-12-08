@@ -54,7 +54,7 @@ const CAMERA_SIZES: [(usize, usize, f32); 31] = [
     (718, 0, 0.888), (208, 1, 0.97), (373, 1, 1.5), (382, 1, 0.5), (383, 1, 0.5), (384, 1, 1.15), (720, 1, 0.75),
 ];
 
-/// Which Pokémon to show: the species, the form and the colours.
+/// Which Pokémon to show: the species, the form and the colors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Choice {
     pub species: usize,

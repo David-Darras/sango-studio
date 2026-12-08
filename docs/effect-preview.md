@@ -1,12 +1,12 @@
 # The preview of an effect
 
-The page Effect has a preview card: the particles of the open effect at a frame, with buttons to play, pause, restart and repeat, a slider for the frame, and a view that the user turns with the mouse and zooms with the wheel. The preview follows the edits at once: a change of a colour, a size, a life or a number of particles shows at the next picture.
+The page Effect has a preview card: the particles of the open effect at a frame, with buttons to play, pause, restart and repeat, a slider for the frame, and a view that the user turns with the mouse and zooms with the wheel. The preview follows the edits at once: a change of a color, a size, a life or a number of particles shows at the next picture.
 
 ## The rules of the game
 
 An effect file holds, for each layer, an emitter, a shape and two lists of rules: the *initializers* give a first value to the streams of a new particle, and the *updaters* change a stream at each frame. The preview follows these rules (`module/effect/src/preview.rs`, the types in `effect_file.rs`).
 
-The streams of a particle: 0 the place, 1 the size, 2 the turn, 3 the colour, 4 the transparency, 5 to 7 the picture coordinates, 8 the extended size, 11 the life, 12 the speed. A rule names its stream (its target). The types of the rules are numbers of the file (a bit each); the data of an initializer starts at the byte 12 of the object, the data of an updater at the byte 16.
+The streams of a particle: 0 the place, 1 the size, 2 the turn, 3 the color, 4 the transparency, 5 to 7 the picture coordinates, 8 the extended size, 11 the life, 12 the speed. A rule names its stream (its target). The types of the rules are numbers of the file (a bit each); the data of an initializer starts at the byte 12 of the object, the data of an updater at the byte 16.
 
 | Initializer (type) | Data | Effect |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ The streams of a particle: 0 the place, 1 the size, 2 the turn, 3 the colour, 4 
 | `0x20000000` | power | adds a speed away from the centre of the emitter |
 | `0x10000000` | power | adds a speed in a random direction |
 | `0x08000000` | power | adds a speed away from the vertical axis |
-| `0x04000000` | 3 numbers | sets a stream (the colour) |
+| `0x04000000` | 3 numbers | sets a stream (the color) |
 | `0x02000000` | base, random | base plus or minus a part of it (the transparency) |
 | `0x01000000` | max, min | a whole number between the two (the life) |
 | `0x00200000` | base (3), random | base, all axes changed by the same random part (the size) |
@@ -32,7 +32,7 @@ The streams of a particle: 0 the place, 1 the size, 2 the turn, 3 the colour, 4 
 | `0x00020000` | power, place, axes | pulls the stream toward the place |
 | `0x00800002` | 3 numbers | adds the numbers (the turn of the picture) |
 | `0x00200000` | keys | follows 4 keys during the life (the transparency) |
-| `0x00100000` | keys | follows 4 keys during the life (the colour, the size) |
+| `0x00100000` | keys | follows 4 keys during the life (the color, the size) |
 
 The emitter makes particles from the frame after its start: at each frame the number of the layer (with its random) is added to a count, the whole part is made, and the next emission is `interval` frames later; the first emission makes at least one particle. The place of a new particle comes from the shape of the emitter: the size of a shape is its radius (half of its width for a box); a disc or a rectangle is flat (the axes X and Z), a sphere is denser near its surface. These rules were read in the source of the system, not guessed.
 

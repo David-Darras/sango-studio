@@ -3,7 +3,7 @@ name = "sango-effect"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "The effect editor of Sango Studio: the layers of a particle effect, their emission, their shape, their colour, their size and their life."
+description = "The effect editor of Sango Studio: the layers of a particle effect, their emission, their shape, their color, their size and their life."
 
 [dependencies]
 sango-core.workspace = true

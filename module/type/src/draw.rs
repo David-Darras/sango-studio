@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Draws the icon of a type in the style of the game: a pill of 50 × 20 pixels with a colour that goes from the left to the right, and
+//! Draws the icon of a type in the style of the game: a pill of 50 × 20 pixels with a color that goes from the left to the right, and
 //! the name of the type in white letters with a dark shadow.
 
 use std::collections::HashMap;
@@ -125,7 +125,7 @@ fn draw_text(pixels: &mut [u8], text: &str) {
     }
 }
 
-/// The RGBA pixels of an icon: `text` (see [`letters`]) on a pill that goes from the colour `left` to the colour `right`, with
+/// The RGBA pixels of an icon: `text` (see [`letters`]) on a pill that goes from the color `left` to the color `right`, with
 /// small stars in the corners when `stars` is true.
 pub fn make_icon(text: &str, left: [u8; 3], right: [u8; 3], stars: bool) -> Vec<u8> {
     let mut pixels = vec![0u8; WIDTH * HEIGHT * 4];

@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! The new types: a number from 19 to 31, a name in each language, and the type of the game whose colour the buttons of the
+//! The new types: a number from 19 to 31, a name in each language, and the type of the game whose color the buttons of the
 //! moves use.
 //!
 //! The list goes on the SD card as a CSV file with the header
@@ -21,7 +21,7 @@
 //! column that is empty means "the English name". The older header `id,name,colour_type` (one name for all the languages)
 //! is read too.
 //!
-//! A name has 1 to 16 characters, without comma, quote or line break. The colour type is a number from 0 to 17.
+//! A name has 1 to 16 characters, without comma, quote or line break. The color type is a number from 0 to 17.
 
 use crate::chart::{FIRST_CUSTOM, GAME_TYPES, MAX_CUSTOM, MAX_TYPES};
 use sango_core::csv_text::{quote, records};
@@ -49,7 +49,7 @@ pub struct Custom {
     pub id: usize,
     /// The English name.
     pub name: String,
-    /// The type of the game (0 to 17) whose colour the buttons of the moves use.
+    /// The type of the game (0 to 17) whose color the buttons of the moves use.
     pub colour: u8,
     /// The name in each language, in the order of [`LANGUAGES`]. The place of English repeats `name`.
     /// An empty text means "the English name".

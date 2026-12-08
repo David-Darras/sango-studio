@@ -83,7 +83,7 @@ impl Files for SdModels {
 /// The size of the picture of the model, in pixels.
 const VIEW_SIZE: usize = 440;
 
-/// The files of a model, from its first file: the model, then the pictures and the pictures of the shiny colours.
+/// The files of a model, from its first file: the model, then the pictures and the pictures of the shiny colors.
 const TEXTURE_OFFSET: usize = 2;
 const SHINY_TEXTURE_OFFSET: usize = 3;
 
@@ -855,7 +855,7 @@ impl ModelTab {
         }
     }
 
-    /// The form, the colours, the numbers, and the list of pictures.
+    /// The form, the colors, the numbers, and the list of pictures.
     fn side(&mut self, ui: &mut egui::Ui, species: usize, available: &[Variant]) {
         ui.set_width(380.0);
         widget::card(ui, |ui| {
@@ -1205,7 +1205,7 @@ impl ModelTab {
     }
 
     /// The picture that the Pokédex shows for a model: 120 × 120 pixels of RGBA, the model seen from a little at the side on a clear
-    /// background, with the colours of a shiny Pokémon when `shiny` is true. `form` is the form of the menu at the top of the page.
+    /// background, with the colors of a shiny Pokémon when `shiny` is true. `form` is the form of the menu at the top of the page.
     pub fn pokedex_picture(&self, species: usize, form: usize, female: bool, shiny: bool) -> Result<Vec<u8>, String> {
         let variants = self.models_of(species);
         let has_female = variants.iter().any(|v| v.slot == 1 && v.label == "Female");
@@ -1782,7 +1782,7 @@ mod test {
     }
 
     /// With the dump of the game, `SCAN_OUT` set: lists the species that have a part that only some motions show (a lit tail, a flame)
-    /// or colours that only some motions change. Writes one line for each motion that shows more than the idle motions.
+    /// or colors that only some motions change. Writes one line for each motion that shows more than the idle motions.
     #[test]
     fn scan_the_parts_that_only_some_motions_show() {
         let (Ok(root), Ok(out)) = (std::env::var("SANGO_DUMP"), std::env::var("SCAN_OUT")) else { return };
@@ -1846,7 +1846,7 @@ mod test {
                         .map(|(key, (low, high))| format!("{key} {low:.2}..{high:.2}"))
                         .collect();
                     if !extra.is_empty() || !colours.is_empty() {
-                        text.push_str(&format!("{species} slot {} motion {index} ({}): shows {:?}; colours {:?}
+                        text.push_str(&format!("{species} slot {} motion {index} ({}): shows {:?}; colors {:?}
 ", variant.slot, motion_name(true, index), extra, colours));
                     }
                 }

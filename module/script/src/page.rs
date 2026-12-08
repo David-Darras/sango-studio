@@ -474,7 +474,7 @@ impl ScriptPage {
                         }
                     }
                 }
-                // The lines of the choice: a colour behind them.
+                // The lines of the choice: a color behind them.
                 if let Some(chosen) = range {
                     let mut target = None;
                     for (row, at) in self.assembly_lines.iter().enumerate() {

@@ -126,7 +126,7 @@ mod test {
         library.write_icons(&sd).unwrap();
         let written = sd.read("item/icon/4.bin").unwrap();
         let clim = sango_core::Clim::parse(&sango_core::lz::decompress(&written).unwrap()).unwrap();
-        assert_eq!(&clim.to_rgba().unwrap()[..4], &[0, 132, 255, 255], "the picture is in the file (colours of 5 bits)");
+        assert_eq!(&clim.to_rgba().unwrap()[..4], &[0, 132, 255, 255], "the picture is in the file (colors of 5 bits)");
         let index = file_lists_numbers(&sd.read("item/icon/index.bin").unwrap());
         assert_eq!(index, vec![4, 9], "the list of the plugin has both files");
         library.set_enabled("items", "item_icon:4", false);

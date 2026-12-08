@@ -23,7 +23,7 @@ use sango_core::render::{blend, depth_passes, Surface};
 use sango_effect::View;
 use std::collections::HashMap;
 
-/// A picture that is being drawn: colours from 0 to 255, and the distance of each pixel along the look of the camera.
+/// A picture that is being drawn: colors from 0 to 255, and the distance of each pixel along the look of the camera.
 pub struct Canvas {
     pub width: usize,
     pub height: usize,
@@ -36,7 +36,7 @@ impl Canvas {
         Canvas { width, height, color: vec![[0.0; 3]; width * height], depth: vec![f32::MAX; width * height] }
     }
 
-    /// Fills the picture with a colour that goes from the one at the top to the one in the middle and below.
+    /// Fills the picture with a color that goes from the one at the top to the one in the middle and below.
     pub fn gradient(&mut self, top: [f32; 3], middle: [f32; 3]) {
         let half = (self.height / 2).max(1) as f32;
         for (y, row) in self.color.chunks_mut(self.width.max(1)).enumerate() {
@@ -51,7 +51,7 @@ impl Canvas {
         self.depth.iter_mut().for_each(|d| *d = f32::MAX);
     }
 
-    /// Mixes a colour (from 0 to 1) over the whole picture with a strength from 0 to 1.
+    /// Mixes a color (from 0 to 1) over the whole picture with a strength from 0 to 1.
     pub fn cover(&mut self, color: [f32; 3], strength: f32) {
         let strength = strength.clamp(0.0, 1.0);
         if strength <= 0.0 {
@@ -92,14 +92,14 @@ impl Canvas {
     }
 }
 
-/// How the light and the colours of a model are made.
+/// How the light and the colors of a model are made.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shade {
-    /// A Pokémon: lit from the camera, with an optional colour over it and its strength.
+    /// A Pokémon: lit from the camera, with an optional color over it and its strength.
     Pokemon { tint: V3, strength: f32 },
-    /// A model of an effect: its own colours.
+    /// A model of an effect: its own colors.
     Effect,
-    /// A place of a battle: its light is in the colours of its vertices.
+    /// A place of a battle: its light is in the colors of its vertices.
     Place,
 }
 
@@ -127,7 +127,7 @@ struct Triangle {
     corners: [Corner; 3],
 }
 
-/// What a corner knows before it goes on the screen: its place from the eye, then the texture position, the colour and
+/// What a corner knows before it goes on the screen: its place from the eye, then the texture position, the color and
 /// the light.
 type Seen = (V3, [f32; 7]);
 
@@ -320,7 +320,7 @@ mod test {
         let mut canvas = Canvas::new(40, 40);
         draw(&mut canvas, &view(), &[item(&near, 1.0), item(&far, 0.0)]);
         let centre = 20 * 40 + 20;
-        assert_eq!(canvas.color[centre], [255.0, 0.0, 0.0], "the near square, with its colour over it");
+        assert_eq!(canvas.color[centre], [255.0, 0.0, 0.0], "the near square, with its color over it");
         assert!((canvas.depth[centre] - 10.0).abs() < 0.01);
         // Outside the near square, the far one.
         let side = 20 * 40 + 14;

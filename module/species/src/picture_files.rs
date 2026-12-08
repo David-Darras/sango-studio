@@ -15,11 +15,11 @@
 
 //! The files of the archive 263: the pictures of the Pokémon that the Pokédex shows (120 × 120 pixels, a picture of the model).
 //!
-//! The first 1008 files are the normal pictures, the next 1008 files are the pictures with the other colours (`SHINY_OFFSET` files after).
+//! The first 1008 files are the normal pictures, the next 1008 files are the pictures with the other colors (`SHINY_OFFSET` files after).
 //! Each line is a species, a form, the sex that the picture shows (`m` male, `f` female, `s` both sexes, `n` a species without sex) and
 //! the file. The file 0 is the picture of an unknown Pokémon.
 
-/// The number of files between a normal picture and the picture with the other colours.
+/// The number of files between a normal picture and the picture with the other colors.
 pub const SHINY_OFFSET: usize = 1008;
 
 /// (species, form, sex, file) for each normal picture, in the order of the files.

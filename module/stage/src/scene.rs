@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! A picture of the stage at a frame, in the order that the battle draws: the place of the battle, the colour that can
+//! A picture of the stage at a frame, in the order that the battle draws: the place of the battle, the color that can
 //! cover it, what is behind the Pokémon, the Pokémon, what is in front of them, the particles, then what stays in front
 //! of the camera and the fade of the screen.
 
@@ -87,7 +87,7 @@ impl Default for Surroundings {
     }
 }
 
-/// The colours of the sky of an open place, from the top of the picture to its bottom. The sky of the game changes with
+/// The colors of the sky of an open place, from the top of the picture to its bottom. The sky of the game changes with
 /// the hour and the weather: this one is a clear day.
 const SKY: [[f32; 3]; 2] = [[112.0, 176.0, 236.0], [196.0, 228.0, 248.0]];
 

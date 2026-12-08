@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! The text field of the texts of the game: the text shows in the colours and the sizes that its tags give, a bar of buttons puts
+//! The text field of the texts of the game: the text shows in the colors and the sizes that its tags give, a bar of buttons puts
 //! the tags around the selected text, and a keyboard gives the characters of the font of the game.
 //!
 //! The text is in the plain form of `sango_core::text` (`[color sky]Hello[/color]`). The marks in square brackets show small and
@@ -90,7 +90,7 @@ struct Shared {
     keyboard_head: f32,
     /// The chosen group of the keyboard.
     group: usize,
-    /// The colours of the buttons "Colour" and "Gradient".
+    /// The colors of the buttons "Color" and "Gradient".
     rgb: [u8; 3],
     top: [u8; 3],
     bottom: [u8; 3],
@@ -110,7 +110,7 @@ fn rgb32(rgb: [u8; 3]) -> egui::Color32 {
     egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2])
 }
 
-/// The look of the plain form: the letters in their colour and size, the marks small and grey.
+/// The look of the plain form: the letters in their color and size, the marks small and grey.
 fn layout(ui: &egui::Ui, text: &str, wrap: f32) -> LayoutJob {
     let base = egui::TextStyle::Body.resolve(ui.style());
     let mut job = LayoutJob::default();
@@ -124,7 +124,7 @@ fn layout(ui: &egui::Ui, text: &str, wrap: f32) -> LayoutJob {
             let (color, underline) = match span.paint {
                 Paint::Normal => (color::TEXT, egui::Stroke::NONE),
                 Paint::Color(rgb) => (rgb32(rgb), egui::Stroke::NONE),
-                // The field cannot draw a gradient: the letters have the top colour, and a line of the bottom colour.
+                // The field cannot draw a gradient: the letters have the top color, and a line of the bottom color.
                 Paint::Gradient(top, bottom) => (rgb32(top), egui::Stroke::new(2.0_f32, rgb32(bottom))),
             };
             TextFormat { font_id: egui::FontId::new(base.size * scale, base.family.clone()), color, underline, ..Default::default() }
@@ -191,7 +191,7 @@ pub fn edit(ui: &mut egui::Ui, id_salt: impl std::hash::Hash, text: &mut String,
     edit_with(ui, id_salt, text, rows, width, true)
 }
 
-/// A text field of one line without the bar of the tags (the keyboard and the colours stay): for a field in a table, where the bar
+/// A text field of one line without the bar of the tags (the keyboard and the colors stay): for a field in a table, where the bar
 /// would move the rows.
 pub fn edit_line(ui: &mut egui::Ui, id_salt: impl std::hash::Hash, text: &mut String, width: f32) -> egui::Response {
     edit_with(ui, id_salt, text, 1, width, false)
@@ -304,11 +304,11 @@ fn mark_tooltip(ui: &mut egui::Ui, mark: &str) {
                 });
             });
         }
-        // A tag: what it does, and its colours.
+        // A tag: what it does, and its colors.
         [_, _, values @ ..] => {
             ui.label(egui::RichText::new(mark).monospace().strong());
             ui.label(text_tags::describe(values));
-            // The colours of a letter after the tag.
+            // The colors of a letter after the tag.
             let after = text_tags::spans(&format!("{mark}x"));
             let swatches: Vec<[u8; 3]> = match after.last().map(|span| span.paint) {
                 Some(Paint::Color(rgb)) => vec![rgb],
@@ -356,28 +356,28 @@ fn format_bar(ui: &mut egui::Ui, id: egui::Id, text: &mut String, dialogue: bool
     let before = text.clone();
     let shown = ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
-        // The colours of the game.
+        // The colors of the game.
         for (name, rgb) in text_tags::GAME_COLORS {
             let (rect, swatch) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::click());
             ui.painter().rect_filled(rect, egui::Rounding::same(4.0), rgb32(rgb));
             if swatch.hovered() {
                 ui.painter().rect_stroke(rect.expand(1.5), egui::Rounding::same(5.0), egui::Stroke::new(1.5_f32, color::TEXT));
             }
-            if swatch.on_hover_text(format!("Colour of the game: {name}")).clicked() {
+            if swatch.on_hover_text(format!("Color of the game: {name}")).clicked() {
                 wrap_selection(&ctx, id, text, &format!("[color {name}]"), "[/color]");
             }
         }
         ui.separator();
-        // A colour of the plugin.
-        egui::color_picker::color_edit_button_srgb(ui, &mut state.rgb).on_hover_text("The colour of the button \"Colour\"");
-        if ui.small_button("Colour").on_hover_text("Any colour. Needs the plugin: without it, the text keeps its normal colour.").clicked() {
+        // A color of the plugin.
+        egui::color_picker::color_edit_button_srgb(ui, &mut state.rgb).on_hover_text("The color of the button \"Color\"");
+        if ui.small_button("Color").on_hover_text("Any color. Needs the plugin: without it, the text keeps its normal color.").clicked() {
             let [r, g, b] = state.rgb;
             wrap_selection(&ctx, id, text, &format!("[color #{r:02X}{g:02X}{b:02X}]"), "[/color]");
         }
         ui.separator();
-        egui::color_picker::color_edit_button_srgb(ui, &mut state.top).on_hover_text("The colour of the top of the letters");
-        egui::color_picker::color_edit_button_srgb(ui, &mut state.bottom).on_hover_text("The colour of the bottom of the letters");
-        if ui.small_button("Gradient").on_hover_text("The letters go from the first colour at the top to the second at the bottom. Needs the plugin.").clicked() {
+        egui::color_picker::color_edit_button_srgb(ui, &mut state.top).on_hover_text("The color of the top of the letters");
+        egui::color_picker::color_edit_button_srgb(ui, &mut state.bottom).on_hover_text("The color of the bottom of the letters");
+        if ui.small_button("Gradient").on_hover_text("The letters go from the first color at the top to the second at the bottom. Needs the plugin.").clicked() {
             let ([a, b, c], [d, e, f]) = (state.top, state.bottom);
             wrap_selection(&ctx, id, text, &format!("[gradient #{a:02X}{b:02X}{c:02X} #{d:02X}{e:02X}{f:02X}]"), "[/color]");
         }
@@ -406,7 +406,7 @@ fn format_bar(ui: &mut egui::Ui, id: egui::Id, text: &mut String, dialogue: bool
             }
         }
         ui.separator();
-        if ui.small_button("Clear").on_hover_text("Removes the colours and the sizes of the selected text (of all the text when nothing is selected).").clicked() {
+        if ui.small_button("Clear").on_hover_text("Removes the colors and the sizes of the selected text (of all the text when nothing is selected).").clicked() {
             clear_marks(&ctx, id, text);
         }
     });
@@ -414,7 +414,7 @@ fn format_bar(ui: &mut egui::Ui, id: egui::Id, text: &mut String, dialogue: bool
     (*text != before, shown.response.rect)
 }
 
-/// Removes the marks of colour and size in the selection (in all the text when nothing is selected).
+/// Removes the marks of color and size in the selection (in all the text when nothing is selected).
 fn clear_marks(ctx: &egui::Context, id: egui::Id, text: &mut String) {
     let (start, end) = selection(ctx, id, text);
     let (a, b) = if start == end { (0, text.len()) } else { (byte_place(text, start), byte_place(text, end)) };

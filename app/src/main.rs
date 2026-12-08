@@ -150,6 +150,7 @@ impl App {
             ui.add_space(4.0);
             ui.label(egui::RichText::new("Sango Studio").strong().size(22.0).color(color::ACCENT));
             ui.label(widget::hint("Created By ZettaD"));
+            ui.label(widget::hint(&format!("v{}", sango_core::VERSION)));
             ui.add_space(8.0);
             // A button for the mouse: the keys use Ctrl+K, so it does not take the focus of the page.
             let button = ui.add(egui::Button::new("Go to a page").min_size(egui::vec2(ui.available_width(), 0.0)).shortcut_text("Ctrl+K"));
@@ -157,8 +158,8 @@ impl App {
                 self.jump = Some(Jump::default());
             }
             ui.add_space(6.0);
-            // The buttons scroll when the window is too low for all the pages; the version stays at the bottom.
-            let height = (ui.available_height() - 26.0).max(80.0);
+            // The buttons scroll when the window is too low for all the pages.
+            let height = ui.available_height().max(80.0);
             let mut clicked = None;
             egui::ScrollArea::vertical().id_salt("side_bar_scroll").max_height(height).auto_shrink([false, false]).show(ui, |ui| {
                 for (i, module) in self.modules.iter().enumerate() {
@@ -181,9 +182,6 @@ impl App {
                         widget::glow(ui, response.rect, 10.0);
                     }
                 }
-            });
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                ui.label(widget::hint(&format!("v{}", sango_core::VERSION)));
             });
             if let Some(i) = clicked {
                 self.side_bar_focus = true;

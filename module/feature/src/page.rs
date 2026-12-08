@@ -73,18 +73,18 @@ fn choice_menu(ui: &mut egui::Ui, key: &str, value: &mut i32, names: &[&str]) {
     focus::combo_arrows(ui, &combo.response, value, &values);
 }
 
-/// The text of a colour: `#rrggbb`.
+/// The text of a color: `#rrggbb`.
 fn hex_text(rgb: u32) -> String {
     format!("#{:06x}", rgb & 0xFF_FFFF)
 }
 
-/// A colour from a text such as `#ff00ff` (the `#` is optional).
+/// A color from a text such as `#ff00ff` (the `#` is optional).
 fn parse_hex(text: &str) -> Option<u32> {
     let digits = text.trim().trim_start_matches('#');
     (digits.len() == 6 && digits.chars().all(|c| c.is_ascii_hexdigit())).then(|| u32::from_str_radix(digits, 16).ok()).flatten()
 }
 
-/// The text box of a colour. With the keys: Enter starts to type, and Enter again stops. A text that is not a colour is not applied.
+/// The text box of a color. With the keys: Enter starts to type, and Enter again stops. A text that is not a color is not applied.
 fn hex_field(ui: &mut egui::Ui, key: &str, rgb: &mut u32) {
     let id = ui.make_persistent_id(("feature_hex", key));
     let text_id = id.with("text");
@@ -106,7 +106,7 @@ fn hex_field(ui: &mut egui::Ui, key: &str, rgb: &mut u32) {
             *rgb = color;
         }
     }
-    // Out of the box, it shows the colour as it is (the picker may have changed it).
+    // Out of the box, it shows the color as it is (the picker may have changed it).
     if !response.has_focus() {
         text = hex_text(*rgb);
     }
@@ -141,7 +141,7 @@ fn value_widget(ui: &mut egui::Ui, setting: &Setting, value: &mut Value) {
             // A row of the height of the number fields: the widgets then stay on one line.
             ui.allocate_ui_with_layout(egui::vec2(380.0, 40.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 let mut picked = [(*rgb >> 16) as u8, (*rgb >> 8) as u8, *rgb as u8];
-                if ui.color_edit_button_srgb(&mut picked).on_hover_text("Choose the colour").changed() {
+                if ui.color_edit_button_srgb(&mut picked).on_hover_text("Choose the color").changed() {
                     *rgb = u32::from(picked[0]) << 16 | u32::from(picked[1]) << 8 | u32::from(picked[2]);
                 }
                 hex_field(ui, setting.key, rgb);

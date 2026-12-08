@@ -40,7 +40,7 @@
 //! for what is not a letter:
 //!
 //! - `[color sky]`, `[/color]`, `[wait 30]`...: a tag that has a readable name (see [`crate::text_tags`]).
-//! - `[tag CODE P1 P2]`: another tag. The game replaces it by a name, a number or a colour. `CODE` and the parameters are
+//! - `[tag CODE P1 P2]`: another tag. The game replaces it by a name, a number or a color. `CODE` and the parameters are
 //!   in hexadecimal. The tag `[tag 0102 0000]` is the name of a Pokémon, for example.
 //! - `[char XXXX]`: a character that has no usual form, in hexadecimal.
 //! - `[[`: the character `[` itself.
@@ -371,7 +371,7 @@ mod test {
         assert!(file.set_text(9, "x").is_err());
         assert!(file.set_text(0, "[tag").is_err());
         assert!(file.set_text(0, "[tag zz]").is_err());
-        assert!(file.set_text(0, "[colour 1]").is_err());
+        assert!(file.set_text(0, "[color 1]").is_err());
         assert!(file.set_text(0, "[tag]").is_err());
         assert!(file.set_text(0, "😀").is_err());
     }

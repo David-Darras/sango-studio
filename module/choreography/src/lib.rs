@@ -246,7 +246,7 @@ fn dragged(grip: Grip, start: i32, end: i32, delta: i32) -> (i32, i32) {
     }
 }
 
-/// The colour of a step on the timeline, by the family of its type (the first word of the name).
+/// The color of a step on the timeline, by the family of its type (the first word of the name).
 fn family_color(name: &str) -> egui::Color32 {
     match family_word(name) {
         "Pokemon" | "Pokémon" => color::ACCENT,
@@ -1004,14 +1004,14 @@ fn note_of(name: &str) -> Option<&'static str> {
         "player" => "The sound player of the game that plays the sound.",
         "pan_mode" => "How the left and right place of the sound is found.",
         "mirror" => "Turns the movement over when the move goes the other way, from the opponent.",
-        "color" => "The colour. Click the square to choose it.",
-        "start_color" => "The colour at the first frame. Click the square to choose it.",
-        "end_color" => "The colour at the last frame. Click the square to choose it.",
-        "alpha" => "The opacity: 0 shows nothing, 1 shows the whole colour.",
-        "start_strength" => "How much of the colour shows at the first frame, from 0 to 1.",
-        "end_strength" => "How much of the colour shows at the last frame, from 0 to 1.",
-        "material_name" => "The name of the part of the 3D model that takes the colour.",
-        "constant_index" => "Which of the colours of this part changes (0 to 5).",
+        "color" => "The color. Click the square to choose it.",
+        "start_color" => "The color at the first frame. Click the square to choose it.",
+        "end_color" => "The color at the last frame. Click the square to choose it.",
+        "alpha" => "The opacity: 0 shows nothing, 1 shows the whole color.",
+        "start_strength" => "How much of the color shows at the first frame, from 0 to 1.",
+        "end_strength" => "How much of the color shows at the last frame, from 0 to 1.",
+        "material_name" => "The name of the part of the 3D model that takes the color.",
+        "constant_index" => "Which of the colors of this part changes (0 to 5).",
         "model_group" => "The number of the model: the steps with the same number act on the same model.",
         "position" => "A place in the battle: X to the side, Y up, Z to the front.",
         "offset" => "A move from the place of now: X to the side, Y up, Z to the front.",
@@ -1023,13 +1023,13 @@ fn note_of(name: &str) -> Option<&'static str> {
     })
 }
 
-/// A colour of a step: a square that opens the colour picker, then the three numbers for an exact colour (1 is the full light, a
+/// A color of a step: a square that opens the color picker, then the three numbers for an exact color (1 is the full light, a
 /// bigger number glows).
 fn colour_widget(ui: &mut egui::Ui, parts: &mut [f32; 3]) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
         let mut shown = parts.map(|part| part.clamp(0.0, 1.0));
-        if egui::color_picker::color_edit_button_rgb(ui, &mut shown).on_hover_text("Choose the colour").changed() {
+        if egui::color_picker::color_edit_button_rgb(ui, &mut shown).on_hover_text("Choose the color").changed() {
             *parts = shown;
             changed = true;
         }

@@ -44,7 +44,7 @@ pub fn upper_body(source: &RgbaImage, width: u32, height: u32) -> Result<RgbaIma
     let left = (half - half / ZOOM) * across;
     let above = (top - HEAD_LINE / ZOOM) * down;
     let (wide, tall) = ((width as f32 / ZOOM * across).round().max(1.0) as u32, (height as f32 / ZOOM * down).round().max(1.0) as u32);
-    // The colours are weighed by the opacity: a clear pixel gives no colour to its neighbours.
+    // The colors are weighed by the opacity: a clear pixel gives no color to its neighbours.
     let mut window = RgbaImage::new(wide, tall);
     for (x, y, pixel) in window.enumerate_pixels_mut() {
         let (from_x, from_y) = ((left + x as f32).round(), (above + y as f32).round());
@@ -82,7 +82,7 @@ mod test {
         assert!((18..=22).contains(&top_of(&upper).unwrap()), "{:?}", top_of(&upper));
         let wide = (0..512).filter(|&x| upper.get_pixel(x, 128)[3] >= 128).count();
         assert!((82..=88).contains(&wide), "40 × 2.12: {wide}");
-        // The edge keeps its colour: no dark line from the clear pixels.
+        // The edge keeps its color: no dark line from the clear pixels.
         let edge = (0..512).find(|&x| upper.get_pixel(x, 128)[3] >= 128).unwrap();
         assert!(upper.get_pixel(edge, 128)[0] > 180);
         let dark = shadow(&upper);

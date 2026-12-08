@@ -125,7 +125,7 @@ fn step_label(step: &Step) -> String {
     }
 }
 
-/// The colour of a step, by the first word of its name.
+/// The color of a step, by the first word of its name.
 fn step_color(kind: u16) -> egui::Color32 {
     let name = commands::command(kind).map_or("", |command| command.name);
     match name.split(':').next().unwrap_or("") {

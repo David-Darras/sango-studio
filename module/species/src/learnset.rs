@@ -234,7 +234,7 @@ pub(crate) fn set_machine(data: &mut SpeciesData, bit: usize, on: bool) {
     }
 }
 
-/// The colour of a type, as on Bulbapedia.
+/// The color of a type, as on Bulbapedia.
 fn type_color(kind: u8) -> egui::Color32 {
     const COLORS: [(u8, u8, u8); 18] = [
         (168, 168, 120), // Normal
@@ -260,7 +260,7 @@ fn type_color(kind: u8) -> egui::Color32 {
     egui::Color32::from_rgb(r, g, b)
 }
 
-/// The colour of a category.
+/// The color of a category.
 fn category_color(category: Category) -> egui::Color32 {
     match category {
         Category::Physical => egui::Color32::from_rgb(214, 90, 40),
@@ -284,7 +284,7 @@ pub(crate) fn pill(painter: &egui::Painter, left_center: egui::Pos2, text: &str,
     rect
 }
 
-/// A type as a coloured label. The text is dark on a light colour.
+/// A type as a colored label. The text is dark on a light color.
 pub(crate) fn type_pill(painter: &egui::Painter, left_center: egui::Pos2, kind: u8, font_size: f32) -> egui::Rect {
     // The icon of the game, when the dump has it.
     if let Some(rect) = crate::battle_icons::paint_type(painter, kind, left_center) {

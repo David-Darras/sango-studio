@@ -239,7 +239,7 @@ impl Cutscene {
         for step in &shows {
             let Some(file) = self.model(library, session, step.int(0).max(0) as usize) else { continue };
             let mut model = file.model.clone();
-            // The mixing steps of these materials start from a buffer that is empty: a white buffer would turn every colour white.
+            // The mixing steps of these materials start from a buffer that is empty: a white buffer would turn every color white.
             for material in &mut model.materials {
                 if material.buffer_color == [255; 4] {
                     material.buffer_color = [0; 4];
@@ -295,7 +295,7 @@ impl Cutscene {
             let size = self.latest(POKEMON_SIZE, step.group, frame).map_or([1.0; 3], |s| s.vector(0));
             // The cutscenes show the Pokémon at the size of its model.
             let matrix = math::matrix(place, turn, math::scaled(size, 1.0));
-            // The colour that covers the Pokémon, with its strength from 0 to 255.
+            // The color that covers the Pokémon, with its strength from 0 to 255.
             let (tint, strength) = match self.latest(POKEMON_COLOUR, step.group, frame) {
                 Some(change) => {
                     let part = if change.end > change.start { ((frame - change.start) as f32 / (change.end - change.start) as f32).clamp(0.0, 1.0) } else { 1.0 };
@@ -339,7 +339,7 @@ impl Cutscene {
             }
         }
 
-        // The fade of the screen: the last step that started decides the colour and the strength.
+        // The fade of the screen: the last step that started decides the color and the strength.
         let mut fades: Vec<&Step> = self.steps.iter().filter(|s| matches!(s.kind, FADE_OUT | FADE_IN | FADE_IN_FROM) && s.start <= frame).collect();
         fades.sort_by_key(|s| s.start);
         let (mut colour, mut strength) = ([0.0f32; 3], 0.0f32);

@@ -69,7 +69,7 @@ pub const TEMPLATES: [Template; 4] = [
     Template { name: "Attack that touches the target", help: "Like Tackle. The camera follows, the attacker moves and hits, the target is hurt and loses its HP. Change the effect (Effect Spawn) and the sound (Sound 3 Play).", example: 33 },
     Template { name: "Attack from a distance", help: "Like Thunder Shock. The attacker sends two effects at the target, then the target is hurt and loses its HP. Change the effects (Effect Spawn) and the sounds (Sound 3 Play).", example: 84 },
     Template { name: "Status move on the target", help: "Like Growl. The attacker plays an animation and a cry, and an effect shows on the target. Change the effect (Effect Spawn).", example: 45 },
-    Template { name: "Status move on the user", help: "Like Harden. The background changes colour and an effect shows on the user. Change the effect (Effect Spawn) and the colours (Backdrop Color).", example: 106 },
+    Template { name: "Status move on the user", help: "Like Harden. The background changes color and an effect shows on the user. Change the effect (Effect Spawn) and the colors (Backdrop Color).", example: 106 },
 ];
 
 /// What a new choreography starts from: one of the [`TEMPLATES`], nothing, or the choreography of a move of the game.

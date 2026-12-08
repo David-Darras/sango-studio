@@ -16,7 +16,7 @@
 //! The picture card of the General tab: the picture of a species or a form that the Pokédex shows.
 //!
 //! The pictures are the files of the archive 263: images of 120 × 120 pixels (a picture of the model), compressed with LZ11. A species has
-//! a picture for each form and sex, and the same pictures with the other colours (the shiny Pokémon), `SHINY_OFFSET` files after. The
+//! a picture for each form and sex, and the same pictures with the other colors (the shiny Pokémon), `SHINY_OFFSET` files after. The
 //! user imports a PNG image of 120 × 120 pixels, or makes the picture from the 3D model. The studio writes the compressed file on the
 //! SD card as `species/picture/<file>.bin`, where the plugin reads it in place of the file of the game.
 //!
@@ -45,7 +45,7 @@ fn of_form(species: usize, form: usize) -> Vec<(u8, usize)> {
     }
 }
 
-/// The file of the picture (with the normal colours) of a species, a form and a sex. None for a species that has no picture.
+/// The file of the picture (with the normal colors) of a species, a form and a sex. None for a species that has no picture.
 pub fn picture_file(species: usize, form: usize, female: bool) -> Option<usize> {
     let pictures = of_form(species, form);
     let wanted = if female { b'f' } else { b'm' };
@@ -70,7 +70,7 @@ pub struct PictureTab {
     pending: HashMap<usize, Vec<u8>>,
     /// The files that were read from the SD card, or written on it.
     from_card: HashSet<usize>,
-    /// True for the picture of the females, and for the picture with the other colours.
+    /// True for the picture of the females, and for the picture with the other colors.
     female: bool,
     shiny: bool,
     /// True when the picture is not made from a model that is imported (the card makes it by itself by default).
@@ -173,8 +173,8 @@ impl PictureTab {
         Ok(())
     }
 
-    /// Makes the pictures of a species, a form and a sex from the 3D model: the one with the normal colours and the one with the other
-    /// colours. With a card, the files are written at once; without it, they wait for the save.
+    /// Makes the pictures of a species, a form and a sex from the 3D model: the one with the normal colors and the one with the other
+    /// colors. With a card, the files are written at once; without it, they wait for the save.
     pub fn from_model(&mut self, models: &ModelTab, sd: Option<&SdCard>, species: usize, form: usize, female: bool) -> (bool, String) {
         let Some(normal) = picture_file(species, form, female) else { return (true, "The Pokédex has no picture for this species.".to_string()) };
         let result = (|| -> Result<(), String> {
@@ -347,7 +347,7 @@ mod test {
         assert_eq!(picture_file(3, 9, false), Some(3));
         assert_eq!(picture_file(724, 0, false), None);
         assert_eq!(picture_file(0, 0, false), None);
-        // Each file of the normal pictures is used once, and the other colours come after them.
+        // Each file of the normal pictures is used once, and the other colors come after them.
         let mut files: Vec<u16> = PICTURES.iter().map(|(_, _, _, file)| *file).collect();
         files.sort_unstable();
         assert_eq!(files, (1..=1008).collect::<Vec<u16>>());
@@ -471,7 +471,7 @@ mod test {
         let models = ModelTab::default();
         let mut tab = PictureTab { pick: Some(pick_picture), ..PictureTab::default() };
         tab.open(&dump);
-        // The controls: the check box "Other colours" on the first row, Export and Import on the second row (the focus starts on the first control).
+        // The controls: the check box "Other colors" on the first row, Export and Import on the second row (the focus starts on the first control).
         use egui::Key::{ArrowDown, ArrowRight, Enter};
         press(&[ArrowDown, ArrowRight, Enter], |ui| tab.ui(ui, &session, &models, 1, 0));
         assert!(tab.changed(), "the key Enter on Import makes a change: {:?}", tab.status);

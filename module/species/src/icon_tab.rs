@@ -15,11 +15,11 @@
 
 //! The icon card of the General tab: the small picture of a species or a form that the game shows in the boxes and the lists.
 //!
-//! The icons are the files of the archive 91: images of 40 × 30 pixels, with at most 256 colours of 15 bits and
+//! The icons are the files of the archive 91: images of 40 × 30 pixels, with at most 256 colors of 15 bits and
 //! one bit of transparency, compressed with LZ11. The file of a species, of a form and of a female is given by
 //! `icons::ICON_FILES` and `icon_files`. Some forms share a file: a change shows for all of them.
 //!
-//! The user imports a PNG image of 40 × 30 pixels. The studio reduces its colours to the format of the game, and
+//! The user imports a PNG image of 40 × 30 pixels. The studio reduces its colors to the format of the game, and
 //! writes the compressed file on the SD card as `pokemon/icon/<file>.bin`, with the layout of the romfs.
 
 use crate::icon_files::{FEMALE, FORMS};

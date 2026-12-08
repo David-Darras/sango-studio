@@ -24,7 +24,7 @@
 //!   long as the width of the character: it shows the spacing.
 //!
 //! So a block is `cell_width + 4` pixels wide and `cell_height + 5` pixels high. A block that has no glyph (the end of the last line) is
-//! filled with the colour of the margin.
+//! filled with the color of the margin.
 //!
 //! In a font whose pixels have only an alpha, the cell is white and the ink is dark (a darker pixel is more opaque). In a font whose pixels
 //! have a luminance and an alpha (an outlined font), the picture has the real alpha: the pixels that you do not draw are transparent.
