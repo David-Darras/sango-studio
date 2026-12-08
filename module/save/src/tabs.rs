@@ -55,7 +55,7 @@ fn axes(ui: &mut egui::Ui) {
         (egui::vec2(-30.0, 30.0), "Tile Z", egui::Align2::CENTER_TOP, color::ACCENT),
         (egui::vec2(0.0, -48.0), "Height", egui::Align2::CENTER_BOTTOM, color::GREEN),
     ] {
-        painter.arrow(from, to, egui::Stroke::new(2.0, tint));
+        painter.arrow(from, to, egui::Stroke::new(2.0_f32, tint));
         painter.text(from + to + egui::vec2(0.0, if align == egui::Align2::CENTER_TOP { 4.0 } else { -3.0 }), align, name, font.clone(), text);
     }
 }
@@ -76,12 +76,33 @@ macro_rules! value {
     }};
 }
 
+/// The units of an item that "Give all items" gives: below the most, so that the game can still give some.
+const GIVEN_UNITS: u16 = 900;
+
+/// Moves an entry of a list to another place; the entries between them close the gap.
+fn move_entry<T>(entries: &mut Vec<T>, from: usize, to: usize) {
+    if from < entries.len() && to < entries.len() && from != to {
+        let entry = entries.remove(from);
+        entries.insert(to, entry);
+    }
+}
+
+/// The handle of a row of the Bag, to drag it with the mouse.
+fn handle(ui: &mut egui::Ui) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(16.0, ui.spacing().interact_size.y), egui::Sense::drag());
+    let tint = if response.hovered() || response.dragged() { color::ACCENT } else { color::MUTED };
+    for line in [-4.0, 0.0, 4.0] {
+        ui.painter().hline(rect.center().x - 6.0..=rect.center().x + 6.0, rect.center().y + line, egui::Stroke::new(1.5_f32, tint));
+    }
+    response.on_hover_and_drag_cursor(egui::CursorIcon::Grab).on_hover_text("Drag the item to another place in the pocket")
+}
+
 /// Puts every item of the game in the Bag. Gives the number of items added and the number that did not fit.
 fn give_all(work: &mut Save, rows: &[(String, u8)]) -> (usize, usize) {
     let (mut added, mut cut) = (0, 0);
     for (at, &(_, number, _, room)) in POCKETS.iter().enumerate() {
         // A Key Item or a machine is one unit; the other things are a full stack.
-        let units = if number == 4 || number == 2 { 1 } else { data::MAX_ITEM_COUNT };
+        let units = if number == 4 || number == 2 { 1 } else { GIVEN_UNITS };
         let mut entries = data::pocket(work, at);
         for (item, (name, pocket)) in rows.iter().enumerate().skip(1) {
             if *pocket != number || name.is_empty() || name == "-" || name.starts_with('?') {
@@ -480,7 +501,7 @@ impl SavePage {
             }
             ui.add_space(16.0);
             let (give, clicked) = widget::button_response(ui, "Give all items", None);
-            give.on_hover_text("Every item of the game, each in its pocket. An item that is already there keeps its quantity when it is higher.");
+            give.on_hover_text("Every item of the game, each in its pocket: 900 units, or one for a Key Item or a machine. An item that is already there keeps its quantity when it is higher.");
             if clicked {
                 let (added, cut) = give_all(work, &rows);
                 self.status = Some((cut == 0, format!("{added} items added to the Bag.{}", if cut > 0 { format!(" {cut} did not fit: a pocket is full.") } else { String::new() })));
@@ -502,11 +523,23 @@ impl SavePage {
         let before = entries.clone();
         let mut removed = None;
         let mut replaced = None;
+        let mut moved = None;
+        // The arrow that moved an item keeps the keys on the same item, at its new place.
+        let follow_key = egui::Id::new("save_bag_follow");
+        let follow = ui.data_mut(|data| data.remove_temp::<(usize, usize)>(follow_key));
+        let mut rows_at = Vec::with_capacity(entries.len());
+        let mut dragged = None;
         if entries.is_empty() {
             ui.label(widget::hint("This pocket is empty."));
         }
-        egui::Grid::new(("save_bag", pocket)).num_columns(3).striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+        let count = entries.len();
+        egui::Grid::new(("save_bag", pocket)).num_columns(6).striped(true).min_col_width(0.0).spacing([8.0, 4.0]).show(ui, |ui| {
             for (at, (item, quantity)) in entries.iter_mut().enumerate() {
+                let grip = handle(ui);
+                rows_at.push(grip.rect);
+                if grip.dragged() || grip.drag_stopped() {
+                    dragged = Some((at, grip.drag_stopped()));
+                }
                 // The item is a menu: another item replaces this one, in its own pocket.
                 let mut chosen = *item;
                 if menus::item_menu(ui, &format!("save_bag_item_{pocket}_{at}"), &mut chosen, 300.0, false) && chosen != *item {
@@ -516,12 +549,41 @@ impl SavePage {
                     let (least, most) = (f64::from((*quantity).min(1)), f64::from((*quantity).max(data::MAX_ITEM_COUNT)));
                     widget::spin(ui, quantity, least, most);
                 });
+                for (way, (arrow, help)) in [("▲", "Move the item up"), ("▼", "Move the item down")].into_iter().enumerate() {
+                    let (response, clicked) = widget::button_response(ui, arrow, None);
+                    if follow == Some((at, way)) {
+                        widget::set_active_id(ui, response.id);
+                    }
+                    response.on_hover_text(help);
+                    let to = if way == 0 { at.checked_sub(1) } else { Some(at + 1).filter(|&to| to < count) };
+                    if let (true, Some(to)) = (clicked, to) {
+                        moved = Some((at, to));
+                        ui.data_mut(|data| data.insert_temp(follow_key, (to, way)));
+                    }
+                }
                 if widget::button(ui, "Remove") {
                     removed = Some(at);
                 }
                 ui.end_row();
             }
         });
+        #[cfg(test)]
+        ui.data_mut(|data| data.insert_temp(egui::Id::new("save_bag_handles"), rows_at.clone()));
+        // A line shows where the dragged item goes: the row under the mouse.
+        if let (Some((from, dropped)), Some(mouse)) = (dragged, ui.ctx().pointer_interact_pos()) {
+            let to = rows_at.iter().position(|row| mouse.y < row.bottom()).unwrap_or(rows_at.len().saturating_sub(1));
+            if dropped {
+                moved = Some((from, to));
+            } else if let Some(row) = rows_at.get(to) {
+                let line = if to > from { row.bottom() + 2.0 } else { row.top() - 2.0 };
+                ui.painter().hline(row.left()..=row.left() + 460.0, line, egui::Stroke::new(2.0_f32, color::ACCENT));
+                // The list follows the mouse past its top or its bottom.
+                ui.scroll_to_rect(egui::Rect::from_center_size(mouse, egui::vec2(1.0, 48.0)), None);
+            }
+        }
+        if let Some((from, to)) = moved {
+            move_entry(&mut entries, from, to);
+        }
         if let Some(at) = removed {
             entries.remove(at);
         }
@@ -728,14 +790,28 @@ mod test {
         rows.push((String::new(), 0));
         let (added, cut) = give_all(&mut save, &rows);
         assert_eq!((added, cut), (97, 4));
-        assert_eq!(data::pocket(&save, 1).len(), 96);
-        assert_eq!(data::pocket(&save, 0), [(101, data::MAX_ITEM_COUNT)]);
-        assert_eq!(data::pocket(&save, 1)[0], (1, 1));
+        assert_eq!(data::pocket(&save, 4).len(), 96);
+        assert_eq!(data::pocket(&save, 0), [(101, 900)]);
+        assert_eq!(data::pocket(&save, 4)[0], (1, 1));
         // A second time adds nothing and keeps a higher quantity.
         data::set_pocket(&mut save, 0, &[(101, 5)]);
         let (added, _) = give_all(&mut save, &rows);
         assert_eq!(added, 0);
+        assert_eq!(data::pocket(&save, 0), [(101, 900)]);
+        data::set_pocket(&mut save, 0, &[(101, data::MAX_ITEM_COUNT)]);
+        give_all(&mut save, &rows);
         assert_eq!(data::pocket(&save, 0), [(101, data::MAX_ITEM_COUNT)]);
+    }
+
+    #[test]
+    fn an_entry_moves_and_the_others_close_the_gap() {
+        let mut list = vec![1, 2, 3, 4];
+        move_entry(&mut list, 0, 2);
+        assert_eq!(list, [2, 3, 1, 4]);
+        move_entry(&mut list, 3, 0);
+        assert_eq!(list, [4, 2, 3, 1]);
+        move_entry(&mut list, 1, 9);
+        assert_eq!(list, [4, 2, 3, 1]);
     }
 
     #[test]

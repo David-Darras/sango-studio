@@ -28,10 +28,10 @@ pub const BOX_SLOTS: usize = 30;
 pub const BOX_NAME_LENGTH: usize = 16;
 pub const MAX_ITEM_COUNT: u16 = 999;
 
-/// The pockets of the Bag, in the order of the save: the name, the number of the pocket in the data of the items, the place of the
-/// first entry and the number of entries.
+/// The pockets of the Bag, in the order of the screen of the game: the name, the number of the pocket in the data of the items, the
+/// place of the first entry in the save and the number of entries.
 pub const POCKETS: [(&str, u8, usize, usize); 5] =
-    [("Items", 0, 0, 400), ("Key Items", 4, 400, 96), ("TMs & HMs", 2, 496, 108), ("Medicine", 1, 604, 64), ("Berries", 3, 668, 72)];
+    [("Items", 0, 0, 400), ("Medicine", 1, 604, 64), ("TMs & HMs", 2, 496, 108), ("Berries", 3, 668, 72), ("Key Items", 4, 400, 96)];
 
 fn u16_at(bytes: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([bytes[at], bytes[at + 1]])
@@ -354,7 +354,9 @@ mod test {
     #[test]
     fn the_pockets_fill_the_block_of_the_bag() {
         let mut next = 0;
-        for (_, _, first, count) in POCKETS {
+        let mut in_the_save = POCKETS;
+        in_the_save.sort_by_key(|pocket| pocket.2);
+        for (_, _, first, count) in in_the_save {
             assert_eq!(first, next);
             next += count;
         }

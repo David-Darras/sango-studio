@@ -143,28 +143,19 @@ fn the_keys_write_a_nickname() {
     window.focus(controls::grid_id("party"));
     window.frame(sango_ui::history::test_keys(egui::Key::N));
     window.frame(Default::default());
+    // The test presses no other button: Import and Export of the page open a window of the system.
+    let nickname = window.ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("save_nickname_box"))).expect("the box of the nickname");
     let widgets = window.ctx.data(|d| d.get_temp::<Vec<widget::FocusableWidget>>(egui::Id::new("sango_focusable_widgets"))).unwrap();
-    let mut given = false;
-    for one in widgets {
-        // A button before may have changed the tab.
-        window.page.tab = 0;
-        window.frame(Default::default());
-        window.focus(one.id);
-        // Only the box of a text starts to take the keys at Enter and keeps what is typed.
-        window.key(egui::Key::Enter);
-        window.frame(Default::default());
-        if !window.ctx.wants_keyboard_input() {
-            continue;
-        }
-        let select_all = egui::Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };
-        window.frame(egui::RawInput { events: vec![select_all], modifiers: egui::Modifiers::COMMAND, ..Default::default() });
-        window.frame(egui::RawInput { events: vec![egui::Event::Text("Sparky".into())], ..Default::default() });
-        window.key(egui::Key::Escape);
-        given = data::party(window.save()).first().is_some_and(|p| p.nickname() == "Sparky" && p.has_nickname());
-        if given {
-            break;
-        }
-    }
+    assert!(widgets.iter().any(|one| one.id == nickname), "the keys do not reach the box of the nickname");
+    window.focus(nickname);
+    // Enter starts to type.
+    window.key(egui::Key::Enter);
+    window.frame(Default::default());
+    let select_all = egui::Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };
+    window.frame(egui::RawInput { events: vec![select_all], modifiers: egui::Modifiers::COMMAND, ..Default::default() });
+    window.frame(egui::RawInput { events: vec![egui::Event::Text("Sparky".into())], ..Default::default() });
+    window.key(egui::Key::Escape);
+    let given = data::party(window.save()).first().is_some_and(|p| p.nickname() == "Sparky" && p.has_nickname());
     assert!(given, "no box takes the nickname with the keys");
     let _ = std::fs::remove_dir_all(folder);
 }
@@ -194,6 +185,50 @@ fn the_keys_turn_the_player_to_a_diagonal() {
         }
     }
     assert!(turned, "no list gives the diagonals with the keys");
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+/// The tab Bag: with the keys, an arrow moves an item, and the keys stay on that item; the mouse drags it by its handle.
+#[test]
+fn an_item_of_the_bag_moves_with_the_keys_and_the_mouse() {
+    let Some(dump) = dump() else { return };
+    let folder = folder("bag_order");
+    let mut save = format::empty_for_test();
+    data::set_pocket(&mut save, 0, &[(1, 1), (2, 2), (3, 3)]);
+    let mut window = Window::new(&folder, &save.to_bytes(), dump);
+    window.frame(Default::default());
+    window.page.tab = 3;
+    window.frame(Default::default());
+    let order = |window: &Window| data::pocket(window.save(), 0).iter().map(|entry| entry.0).collect::<Vec<_>>();
+    let widgets = window.ctx.data(|d| d.get_temp::<Vec<widget::FocusableWidget>>(egui::Id::new("sango_focusable_widgets"))).unwrap();
+    let mut found = false;
+    // Only the arrows are as small as this below the tabs: the other widgets open menus or change the whole Bag.
+    for one in widgets.iter().filter(|one| one.rect.width() < 30.0 && one.rect.top() > 140.0) {
+        data::set_pocket(window.page.edited.as_mut().unwrap(), 0, &[(1, 1), (2, 2), (3, 3)]);
+        window.frame(Default::default());
+        window.focus(one.id);
+        window.key(egui::Key::Enter);
+        window.frame(Default::default());
+        if order(&window) == [2, 1, 3] && window.page.tab == 3 {
+            // The keys are still on the arrow of the first item.
+            window.key(egui::Key::Enter);
+            window.frame(Default::default());
+            if order(&window) == [2, 3, 1] {
+                found = true;
+                break;
+            }
+        }
+    }
+    assert!(found, "no arrow moves the item down with the keys");
+    window.frame(Default::default());
+    let handles = window.ctx.data(|d| d.get_temp::<Vec<egui::Rect>>(egui::Id::new("save_bag_handles"))).unwrap();
+    let (from, to) = (handles[2].center(), handles[0].center());
+    let press = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    for event in [egui::Event::PointerMoved(from), egui::Event::PointerMoved(from), press(from, true), egui::Event::PointerMoved(from.lerp(to, 0.5)), egui::Event::PointerMoved(to), press(to, false)] {
+        window.frame(egui::RawInput { events: vec![event], ..Default::default() });
+    }
+    window.frame(Default::default());
+    assert_eq!(order(&window), [1, 2, 3]);
     let _ = std::fs::remove_dir_all(folder);
 }
 

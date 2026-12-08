@@ -642,6 +642,8 @@ fn name_field(ui: &mut egui::Ui, pokemon: &mut Pokemon) -> bool {
     let mut text = ui.data(|data| data.get_temp::<(String, String)>(key)).filter(|(of, _)| *of == saved).map_or_else(|| saved.clone(), |(_, typed)| typed);
     let response = game_text::edit_line(ui, "save_nickname", &mut text, 150.0);
     reachable(ui, &response);
+    #[cfg(test)]
+    ui.data_mut(|data| data.insert_temp(egui::Id::new("save_nickname_box"), response.id));
     if !response.changed() {
         return false;
     }
