@@ -404,6 +404,84 @@ impl Garc {
         self.file(id, mask.trailing_zeros() as usize)
     }
 
+    /// Writes a copy of the archive where the file of an id and a language has new bytes. The other files keep their bytes and
+    /// their padding; the places after the changed file move. The copy goes to `out` piece by piece: the archive of the models
+    /// is 1 GB.
+    pub fn write_with_file(&self, id: usize, language: usize, bytes: &[u8], out: &mut dyn std::io::Write) -> Result<(), String> {
+        let entry = self.entries.get(id).filter(|entry| entry.range(language).is_some()).ok_or("The archive has no such file.")?;
+        let changed = entry.range(language).ok_or("The archive has no such file.")?;
+        let changed_slot = (entry.language_mask & ((1u32 << language) - 1)).count_ones() as usize;
+        // The places of the files in the data, each one once.
+        let mut places: Vec<(u32, u32)> = self.entries.iter().flat_map(|e| e.ranges.iter().map(|r| (r.start, r.end))).collect();
+        places.sort_unstable();
+        places.dedup();
+        // The files of an archive all start at a multiple of the same power of two.
+        let alignment = places.iter().fold(0x80u32, |a, &(start, end)| [start, end].iter().fold(a, |a, &v| if v == 0 { a } else { a.min(1 << v.trailing_zeros().min(7)) })).max(4);
+        let filler = self
+            .entries
+            .iter()
+            .flat_map(|e| e.ranges.iter())
+            .find(|r| r.padding() > 0)
+            .and_then(|r| self.data.get(self.data_offset + (r.start + r.real_size) as usize).copied())
+            .unwrap_or(0xFF);
+        let new_size = u32::try_from(bytes.len()).map_err(|_| "The file is too big.")?;
+        let padded = new_size.checked_next_multiple_of(alignment).ok_or("The file is too big.")?;
+        // Two files can share one place: then the other one keeps it, and the new bytes go at the end.
+        let shared = self.entries.iter().flat_map(|e| e.ranges.iter()).filter(|r| r.start == changed.start && r.end == changed.end).count() > 1;
+        let mut moved = std::collections::HashMap::new();
+        let mut at = 0u32;
+        for &place in &places {
+            let replaced = !shared && place == (changed.start, changed.end);
+            let size = if replaced { padded } else { place.1.saturating_sub(place.0) };
+            moved.insert(place, (at, at.checked_add(size).ok_or("The archive is too big.")?));
+            at += size;
+        }
+        let end_place = (at, at.checked_add(if shared { padded } else { 0 }).ok_or("The archive is too big.")?);
+        let data_size = end_place.1;
+
+        let mut head = self.data.get(..self.data_offset).ok_or("The archive is cut.")?.to_vec();
+        let first_entry = self.header_size + self.offset_table_size + RANGE_TABLE_HEADER_SIZE;
+        for (file, entry) in self.entries.iter().enumerate() {
+            let offset = u32_at(&head, self.header_size + 12 + 4 * file)? as usize;
+            for (slot, range) in entry.ranges.iter().enumerate() {
+                let field = first_entry + offset + 4 + RANGE_SIZE * slot;
+                let (mut start, mut end) = moved[&(range.start, range.end)];
+                let mut size = range.real_size;
+                if (file == id && slot == changed_slot) || (!shared && (range.start, range.end) == (changed.start, changed.end)) {
+                    if shared {
+                        (start, end) = end_place;
+                    }
+                    size = new_size;
+                }
+                for (i, value) in [start, end, size].into_iter().enumerate() {
+                    crate::bytes::put32(&mut head, field + 4 * i, value);
+                }
+            }
+        }
+        crate::bytes::put32(&mut head, 20, (self.data_offset as u32).checked_add(data_size).ok_or("The archive is too big.")?);
+        crate::bytes::put32(&mut head, 24, self.largest_file_size.max(new_size));
+        crate::bytes::put32(&mut head, self.data_offset - 4, data_size);
+
+        let error = |e: std::io::Error| format!("Cannot write the archive: {e}");
+        let new_bytes = |out: &mut dyn std::io::Write| -> std::io::Result<()> {
+            out.write_all(bytes)?;
+            out.write_all(&vec![filler; (padded - new_size) as usize])
+        };
+        out.write_all(&head).map_err(error)?;
+        for &(start, end) in &places {
+            if !shared && (start, end) == (changed.start, changed.end) {
+                new_bytes(out).map_err(error)?;
+            } else {
+                let from = self.data_offset + start as usize;
+                out.write_all(self.data.get(from..self.data_offset + end as usize).ok_or("A file is outside the archive.")?).map_err(error)?;
+            }
+        }
+        if shared {
+            new_bytes(out).map_err(error)?;
+        }
+        Ok(())
+    }
+
     fn bytes_of(&self, range: FileRange) -> Option<&[u8]> {
         let from = self.data_offset + range.start as usize;
         self.data.get(from..from + range.real_size as usize)
@@ -414,6 +492,41 @@ impl Garc {
 mod test {
     use super::*;
     use crate::Dump;
+
+    /// With the dump of the game: a file that is written again with its own bytes gives the same archive, and a longer file
+    /// leaves the other files as they were.
+    #[test]
+    fn a_file_of_an_archive_of_the_game_is_written_again() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let dump = Dump::open(&root).unwrap();
+        let mut done = 0;
+        for number in dump.archive_numbers() {
+            let path = dump.archive(number);
+            if std::fs::metadata(&path).unwrap().len() > 8 * 1024 * 1024 {
+                continue;
+            }
+            let Ok(garc) = Garc::open(&path) else { continue };
+            let files: Vec<(usize, usize)> = (0..garc.file_count()).flat_map(|id| garc.languages(id).into_iter().map(move |language| (id, language))).collect();
+            let Some(&(id, language)) = files.get(files.len() / 2) else { continue };
+            let bytes = garc.file(id, language).unwrap().to_vec();
+            let mut same = Vec::new();
+            garc.write_with_file(id, language, &bytes, &mut same).unwrap();
+            assert!(same == std::fs::read(&path).unwrap(), "archive {number}: the same bytes give another archive");
+            let longer = [bytes.as_slice(), &[7; 301]].concat();
+            let mut changed = Vec::new();
+            garc.write_with_file(id, language, &longer, &mut changed).unwrap();
+            let again = Garc::parse(changed).unwrap();
+            assert_eq!(again.file(id, language), Some(longer.as_slice()), "archive {number}");
+            for &(other, of) in &files {
+                if again.range(other, of).unwrap().start != again.range(id, language).unwrap().start {
+                    assert!(again.file(other, of) == garc.file(other, of), "archive {number}: file {other}");
+                }
+            }
+            done += 1;
+        }
+        println!("{done} archives");
+        assert!(done > 100, "{done}");
+    }
 
     /// Builds an archive: one list of (language, bytes) for each file id.
     fn build(files: &[Vec<(usize, Vec<u8>)>]) -> Vec<u8> {

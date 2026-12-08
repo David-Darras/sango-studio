@@ -650,6 +650,10 @@ impl App {
         // The item pictures of the SD card take the place of the ones of the game.
         sango_ui::item_menu::set_card(self.session.sd.as_ref());
         // The text fields of the game texts read the font of the game from the dump.
+        // An archive that the user imported is read in place of the one of the dump, by every page.
+        if let (Some(dump), Some(sd)) = (self.session.dump.as_mut(), self.session.sd.as_ref()) {
+            dump.set_layer(Some(sango_core::mods::romfs_folder(sd.root())));
+        }
         sango_ui::game_text::set_dump(self.session.dump.as_ref());
         let page = egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
             widget::update_navigation(ui);

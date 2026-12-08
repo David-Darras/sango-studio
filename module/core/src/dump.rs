@@ -30,6 +30,8 @@ pub fn archive_path(root: &Path, number: usize) -> PathBuf {
 #[derive(Clone, Debug)]
 pub struct Dump {
     root: PathBuf,
+    /// A folder whose archives are read in place of the ones of the dump (see [`crate::mods`]).
+    layer: Option<PathBuf>,
 }
 
 impl Dump {
@@ -57,7 +59,7 @@ impl Dump {
         if !missing.is_empty() {
             return Err(format!("The dump is not complete: {} is missing.", missing.join(", ")));
         }
-        Ok(Dump { root })
+        Ok(Dump { root, layer: None })
     }
 
     /// The folder that holds the folder `a`.
@@ -94,9 +96,23 @@ impl Dump {
         numbers
     }
 
-    /// The path of an archive: `archive(277)` is `a/2/7/7`.
+    /// The path of an archive: `archive(277)` is `a/2/7/7`. It is the file of the folder over the dump when that folder has one
+    /// (an archive that the user imported), else the file of the dump.
     pub fn archive(&self, number: usize) -> PathBuf {
+        let over = self.layer.as_deref().map(|layer| archive_path(layer, number)).filter(|path| path.is_file());
+        over.unwrap_or_else(|| self.original(number))
+    }
+
+    /// The path of an archive in the dump, also when another file is over it.
+    pub fn original(&self, number: usize) -> PathBuf {
         archive_path(&self.root, number)
+    }
+
+    /// Puts a folder over the dump: its archives are read in place of the ones of the dump.
+    pub fn set_layer(&mut self, folder: Option<PathBuf>) {
+        if self.layer != folder {
+            self.layer = folder;
+        }
     }
 }
 

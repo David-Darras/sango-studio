@@ -48,6 +48,7 @@ pub mod patricia;
 pub mod pica;
 pub mod sequence_commands;
 pub mod modified;
+pub mod mods;
 pub mod moves;
 pub mod natures;
 pub mod posing;

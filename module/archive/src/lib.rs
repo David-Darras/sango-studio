@@ -14,11 +14,13 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 //! The archive page: choose an archive of the game, see its tree, click a file to see its bytes, as they are in the archive or
-//! decompressed.
+//! decompressed. Export saves an archive, a file or a part of a file; Import replaces it. A changed archive goes to the folder
+//! of the mods, over the dump (see [`sango_core::mods`]).
 
 mod hex;
+mod replace;
 
-use sango_core::{lz, Dump, Garc};
+use sango_core::{lz, mods, Dump, Garc};
 use sango_ui::theme::color;
 use sango_ui::{egui, widget, Module, Session};
 use std::collections::HashSet;
@@ -41,6 +43,24 @@ struct Loaded {
     plain: Option<((usize, usize), Result<Vec<u8>, String>)>,
     /// The picture of a file that is one: the file id and the language, then the picture.
     picture: Option<((usize, usize), Option<Picture>)>,
+    /// The part of the file that is shown, when the file is a bundle: its number. None for the whole file.
+    part: Option<usize>,
+    /// The file that `part` and `bundle` are about.
+    part_of: Option<(usize, usize)>,
+    /// The file without compression and the places of its parts, when it is a bundle.
+    bundle: Option<(Vec<u8>, Vec<(usize, usize)>)>,
+    /// True when the archive that is open is one that was imported or changed, not the one of the dump.
+    custom: bool,
+}
+
+/// What a button of the page asks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Ask {
+    ExportArchive,
+    ImportArchive,
+    ResetArchive,
+    ExportFile,
+    ImportFile,
 }
 
 /// A picture of a file: its texture and its size in pixels.
@@ -71,6 +91,8 @@ pub struct Archive {
     cursor: Option<usize>,
     /// True when the compressed files show their bytes after decompression.
     decompress: bool,
+    /// What the last Export, Import or Reset did: true when it worked.
+    status: Option<(bool, String)>,
 }
 
 /// The height of a line of the list of files, in points.
@@ -136,7 +158,8 @@ impl Archive {
         match Garc::open(&path) {
             Ok(garc) => {
                 let first_sel = garc.languages(0).first().map(|&l| (0, l));
-                self.loaded = Some(Loaded { number, path, garc, selected: first_sel, expanded: HashSet::new(), view: 0..0, scroll_to: None, plain: None, picture: None });
+                let custom = path != dump.original(number);
+                self.loaded = Some(Loaded { number, path, garc, selected: first_sel, expanded: HashSet::new(), view: 0..0, scroll_to: None, plain: None, picture: None, part: None, part_of: None, bundle: None, custom });
                 self.error = None;
                 self.input = number.to_string();
             }
@@ -148,8 +171,9 @@ impl Archive {
     }
 
     /// The number field, the list of the archives and the buttons before and after.
-    fn chooser(&mut self, ui: &mut egui::Ui, dump: &Dump) {
+    fn chooser(&mut self, ui: &mut egui::Ui, dump: &Dump, card: bool) -> Option<Ask> {
         let mut go: Option<usize> = None;
+        let mut asked = None;
         widget::card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(widget::title("Archive"));
@@ -236,7 +260,24 @@ impl Archive {
                         }
                     }
                 }
-                ui.label(widget::hint(&format!("{} archives in the dump", self.numbers.len())));
+                let custom = self.loaded.as_ref().is_some_and(|l| l.custom);
+                let clicks = widget::action_bar(
+                    ui,
+                    widget::ActionBar {
+                        export: Some(self.loaded.is_some()),
+                        import: Some(self.loaded.is_some() && card),
+                        reset: Some(custom),
+                        notes: widget::ActionNotes { export: "Save the whole archive in a file", import: "Put an archive of your own over this one", reset: "Go back to the archive of the dump", ..Default::default() },
+                        ..Default::default()
+                    },
+                );
+                asked = clicks.export.then_some(Ask::ExportArchive).or(clicks.import.then_some(Ask::ImportArchive)).or(clicks.reset.then_some(Ask::ResetArchive));
+                if custom {
+                    widget::badge(ui, "Custom", color::ACCENT);
+                } else if self.loaded.is_some() {
+                    widget::badge(ui, "From the romfs", color::GREEN);
+                }
+                widget::help(ui, "An imported or changed archive goes to the folder of the mods (LayeredFS): the game reads it in place of its own, without the plugin. On a console, turn on \"game patching\" in Luma3DS. Restart the game after a change, and Sango Studio so that the other pages read it.");
             });
         });
         if let Some(n) = go {
@@ -245,6 +286,104 @@ impl Archive {
             } else {
                 self.error = Some(format!("The dump has no archive {n}."));
             }
+        }
+        asked
+    }
+
+    /// The bytes that are shown, as they are stored: of the file, or of the chosen part of its bundle.
+    fn chosen_bytes(loaded: &Loaded) -> Option<&[u8]> {
+        let (id, language) = loaded.selected?;
+        match (loaded.part, &loaded.bundle) {
+            (Some(part), Some((file, ranges))) if loaded.part_of == loaded.selected => ranges.get(part).and_then(|&(start, end)| file.get(start..end)),
+            _ => loaded.garc.file(id, language),
+        }
+    }
+
+    /// Saves what is shown to a file: with `Decompress`, the bytes after decompression.
+    fn export_file(&self, to: &Path) -> Result<String, String> {
+        let bytes = self.loaded.as_ref().and_then(Self::chosen_bytes).ok_or("Choose a file.")?;
+        let bytes = if self.decompress { replace::plain(bytes) } else { bytes.to_vec() };
+        std::fs::write(to, &bytes).map_err(|e| format!("{}: {e}", to.display()))?;
+        Ok(format!("Exported {} to {}.", size_text(bytes.len()), to.display()))
+    }
+
+    /// Replaces what is shown with the bytes of a file, and writes the changed archive over the one of the dump.
+    fn import_file(&mut self, dump: &Dump, card: &Path, from: &Path) -> Result<String, String> {
+        let loaded = self.loaded.as_ref().ok_or("Choose a file.")?;
+        let (id, language) = loaded.selected.ok_or("Choose a file.")?;
+        let part = loaded.part.filter(|_| loaded.part_of == loaded.selected);
+        let old = loaded.garc.file(id, language).ok_or("This file has no bytes.")?;
+        let new = std::fs::read(from).map_err(|e| format!("{}: {e}", from.display()))?;
+        let bytes = replace::new_file(old, part, new)?;
+        let number = loaded.number;
+        let to = sango_core::archive_path(&mods::romfs_folder(card), number);
+        let Loaded { garc, expanded, .. } = self.loaded.take().ok_or("Choose a file.")?;
+        let written = replace::write_archive(garc, id, language, &bytes, &to);
+        self.open(dump, number);
+        if let Some(loaded) = self.loaded.as_mut() {
+            loaded.selected = Some((id, language));
+            loaded.expanded = expanded;
+            loaded.part = part;
+            loaded.scroll_to = Some(row_of(loaded, id, language));
+        }
+        written?;
+        Ok(match part {
+            Some(part) => format!("The part {part} of the file {id} is replaced, in {}.", to.display()),
+            None => format!("The file {id} is replaced, in {}.", to.display()),
+        })
+    }
+
+    /// Puts an archive of the user over the one of the dump.
+    fn import_archive(&mut self, dump: &Dump, card: &Path, from: &Path) -> Result<String, String> {
+        let number = self.loaded.as_ref().ok_or("Choose an archive.")?.number;
+        let to = sango_core::archive_path(&mods::romfs_folder(card), number);
+        let game = Garc::open(&dump.original(number))?.file_count();
+        // The open archive can be the file that the new one takes the place of.
+        self.loaded = None;
+        let count = replace::copy_archive(from, &to);
+        self.open(dump, number);
+        let count = count?;
+        let warning = if count < game { format!(" Careful: it has {count} files, the one of the game has {game}.") } else { String::new() };
+        Ok(format!("The archive {number} is now the imported one, in {}.{warning}", to.display()))
+    }
+
+    /// Takes away the archive that is over the one of the dump. It stays next to its place, with the end `.removed`.
+    fn reset_archive(&mut self, dump: &Dump, card: &Path) -> Result<String, String> {
+        let number = self.loaded.as_ref().ok_or("Choose an archive.")?.number;
+        let over = sango_core::archive_path(&mods::romfs_folder(card), number);
+        self.loaded = None;
+        let kept = over.with_extension("removed");
+        let removed = std::fs::rename(&over, &kept).map_err(|e| format!("{}: {e}. Close the game, then try again.", over.display()));
+        self.open(dump, number);
+        removed?;
+        Ok(format!("The archive {number} is the one of the dump again. The removed one is kept in {}.", kept.display()))
+    }
+
+    /// Asks for the file of the computer, then does what a button asked.
+    fn answer(&mut self, ask: Ask, dump: &Dump, card: Option<&Path>) {
+        let Some(loaded) = self.loaded.as_ref() else { return };
+        let number = loaded.number;
+        let file_name = loaded.selected.map(|(id, language)| match loaded.part {
+            Some(part) => format!("{number}_{id}_{language}_{part}.bin"),
+            None => format!("{number}_{id}_{language}.bin"),
+        });
+        let save = |title: &str, name: String| rfd::FileDialog::new().set_title(title).set_file_name(name).save_file();
+        let pick = |title: &str| rfd::FileDialog::new().set_title(title).pick_file();
+        let done = match (ask, card) {
+            (Ask::ExportArchive, _) => save("Export the archive", format!("{number}.garc")).map(|to| {
+                std::fs::copy(&loaded.path, &to).map(|_| format!("Exported the archive to {}.", to.display())).map_err(|e| format!("{}: {e}", to.display()))
+            }),
+            (Ask::ExportFile, _) => file_name.and_then(|name| save("Export", name)).map(|to| self.export_file(&to)),
+            (Ask::ImportArchive, Some(card)) => pick("Import an archive").map(|from| self.import_archive(dump, card, &from)),
+            (Ask::ImportFile, Some(card)) => pick("Import a file").map(|from| self.import_file(dump, card, &from)),
+            (Ask::ResetArchive, Some(card)) => Some(self.reset_archive(dump, card)),
+            (_, None) => Some(Err("Give the folder of the SD card on the Home page.".into())),
+        };
+        if let Some(done) = done {
+            self.status = Some(match done {
+                Ok(message) => (true, message),
+                Err(message) => (false, message),
+            });
         }
     }
 
@@ -506,16 +645,33 @@ impl Archive {
     }
 
     /// The bytes of the file that is chosen. With `decompress`, a compressed file shows its bytes after decompression.
-    fn bytes(ui: &mut egui::Ui, loaded: &mut Loaded, decompress: &mut bool) {
+    fn bytes(ui: &mut egui::Ui, loaded: &mut Loaded, decompress: &mut bool, card: bool) -> Option<Ask> {
+        let mut asked = None;
         let Some((id, language)) = loaded.selected else {
             ui.add_space(6.0);
             ui.label(widget::hint("Click a file to see its bytes."));
-            return;
+            return None;
         };
-        let (Some(bytes), Some(range)) = (loaded.garc.file(id, language), loaded.garc.range(id, language)) else {
+        if loaded.part_of != Some((id, language)) {
+            // A part that was asked for a file that was just written stays chosen.
+            if loaded.part_of.is_some() {
+                loaded.part = None;
+            }
+            loaded.part_of = Some((id, language));
+            loaded.bundle = loaded.garc.file(id, language).filter(|bytes| bytes.len() <= LARGEST_PICTURE * 8).and_then(|bytes| {
+                let file = replace::plain(bytes);
+                replace::parts(&file).map(|ranges| (file, ranges))
+            });
+            let count = loaded.bundle.as_ref().map_or(0, |(_, ranges)| ranges.len());
+            loaded.part = loaded.part.filter(|&part| part < count);
+            loaded.plain = None;
+            loaded.picture = None;
+        }
+        let (Some(_), Some(range)) = (loaded.garc.file(id, language), loaded.garc.range(id, language)) else {
             ui.label(widget::hint("This file has no bytes."));
-            return;
+            return None;
         };
+        let first = first_bytes(loaded.garc.file(id, language).unwrap_or_default());
         ui.label(widget::title(&format!("File {id}, language {language}")));
         ui.label(widget::hint(&format!(
             "Real size {} bytes ({}). Padding {} bytes. At {:#x} in the archive. Starts with: {}",
@@ -523,9 +679,34 @@ impl Archive {
             size_text(range.real_size as usize),
             range.padding(),
             loaded.garc.data_offset() + range.start as usize,
-            first_bytes(bytes)
+            first
         )));
         ui.add_space(4.0);
+        if let Some((file, ranges)) = &loaded.bundle {
+            let label = |part: Option<usize>| match part {
+                Some(part) => ranges.get(part).map_or(String::new(), |&(start, end)| format!("{part}   {}   {}", size_text(end - start), first_bytes(&file[start..end]))),
+                None => format!("The whole file ({} parts)", ranges.len()),
+            };
+            let before = loaded.part;
+            ui.horizontal(|ui| {
+                ui.label("Part").on_hover_text("This file holds several files. Choose one to see it, export it or replace it.");
+                let combo = egui::ComboBox::from_id_salt("archive_part").width(300.0).selected_text(label(loaded.part)).show_ui(ui, |ui| {
+                    widget::menu_value(ui, &mut loaded.part, None, &label(None));
+                    for part in 0..ranges.len() {
+                        widget::menu_value(ui, &mut loaded.part, Some(part), &label(Some(part)));
+                    }
+                });
+                let choices: Vec<Option<usize>> = std::iter::once(None).chain((0..ranges.len()).map(Some)).collect();
+                sango_ui::focus::combo_arrows(ui, &combo.response, &mut loaded.part, &choices);
+            });
+            if before != loaded.part {
+                loaded.plain = None;
+                loaded.picture = None;
+            }
+            ui.add_space(4.0);
+        }
+        let Some(bytes) = Self::chosen_bytes(loaded).map(<[u8]>::to_vec) else { return None };
+        let bytes = bytes.as_slice();
         let compressed = lz::is_compressed(bytes);
         if loaded.picture.as_ref().map(|(of, _)| *of) != Some((id, language)) {
             loaded.picture = Some(((id, language), picture_of(bytes).map(|(width, height, pixels)| {
@@ -545,14 +726,29 @@ impl Archive {
         ui.horizontal(|ui| {
             let note = "Shows the bytes of the compressed files after decompression (LZ10 or LZ11). Click again to see the bytes of the archive.";
             let button = ui.add_enabled(compressed, egui::Button::new("Decompress").selected(compressed && *decompress));
-            if button.on_hover_text(note).on_disabled_hover_text("This file is not compressed with LZ10 or LZ11.").clicked() {
+            let button = button.on_hover_text(note).on_disabled_hover_text("This file is not compressed with LZ10 or LZ11.");
+            widget::register_focusable(ui, button.id, button.rect);
+            let key = widget::is_active(ui, button.id) && widget::page_has_focus(ui) && {
+                widget::glow(ui, button.rect, 6.0);
+                ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter) || i.consume_key(egui::Modifiers::NONE, egui::Key::Space))
+            };
+            if button.clicked() || (key && compressed) {
                 *decompress = !*decompress;
             }
+            if widget::button(ui, "Export") {
+                asked = Some(Ask::ExportFile);
+            }
+            ui.add_enabled_ui(card, |ui| {
+                if widget::button(ui, "Import") {
+                    asked = Some(Ask::ImportFile);
+                }
+            });
+            widget::help(ui, "Export saves what is shown: with Decompress on, the bytes after decompression. Import takes a compressed file or not: it is stored as the old one was.");
         });
         ui.add_space(4.0);
         if !(compressed && *decompress) {
             hex::show(ui, bytes);
-            return;
+            return asked;
         }
         if loaded.plain.as_ref().map(|(of, _)| *of) != Some((id, language)) {
             loaded.plain = Some(((id, language), lz::decompress(bytes)));
@@ -570,6 +766,7 @@ impl Archive {
             }
             None => {}
         }
+        asked
     }
 }
 
@@ -650,7 +847,13 @@ impl Module for Archive {
                 self.open(&dump, initial);
             }
         }
-        self.chooser(ui, &dump);
+        let card = session.sd.as_ref().map(|sd| sd.root().to_path_buf());
+        let mut dump = dump;
+        dump.set_layer(card.as_deref().map(mods::romfs_folder));
+        let mut asked = self.chooser(ui, &dump, card.is_some());
+        if let Some((ok, message)) = &self.status {
+            ui.label(egui::RichText::new(message).color(if *ok { color::GREEN } else { color::ROSE }));
+        }
         if let Some(message) = &self.error {
             ui.add_space(6.0);
             widget::badge(ui, "Cannot open", color::ROSE);
@@ -681,9 +884,13 @@ impl Module for Archive {
             ui.separator();
             let rest = ui.available_width();
             ui.allocate_ui_with_layout(egui::vec2(rest, size.y), egui::Layout::top_down(egui::Align::Min), |ui| {
-                Self::bytes(ui, loaded, &mut self.decompress);
+                let in_file = Self::bytes(ui, loaded, &mut self.decompress, card.is_some());
+                asked = asked.or(in_file);
             });
         });
+        if let Some(ask) = asked {
+            self.answer(ask, &dump, card.as_deref());
+        }
     }
 }
 
@@ -864,6 +1071,95 @@ mod test {
         assert!(!expanded.contains(&1));
     }
 
+    /// With the dump of the game: a file that is imported goes into a copy of the archive in the folder of the mods, Export gives it
+    /// back, and Reset brings the archive of the dump again.
+    #[test]
+    fn a_file_and_an_archive_are_imported_and_reset() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let folder = std::env::temp_dir().join(format!("sango_archive_import_{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut dump = Dump::open(&root).unwrap();
+        dump.set_layer(Some(mods::romfs_folder(&folder)));
+        let mut page = Archive::default();
+        page.open(&dump, 277);
+        let before = page.loaded.as_ref().unwrap().garc.first_file(0).unwrap().to_vec();
+        let new = replace::plain(&before).iter().map(|byte| byte ^ 1).collect::<Vec<_>>();
+        let from = folder.join("new.bin");
+        std::fs::write(&from, &new).unwrap();
+        page.import_file(&dump, &folder, &from).unwrap();
+        let loaded = page.loaded.as_ref().unwrap();
+        assert!(loaded.custom && loaded.path.starts_with(&folder));
+        page.decompress = true;
+        let out = folder.join("out.bin");
+        page.export_file(&out).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), new);
+        // A second import writes over the archive that is open.
+        std::fs::write(&from, &before).unwrap();
+        page.import_file(&dump, &folder, &from).unwrap();
+        assert_eq!(page.loaded.as_ref().unwrap().garc.first_file(0).unwrap(), before);
+        page.reset_archive(&dump, &folder).unwrap();
+        assert!(!page.loaded.as_ref().unwrap().custom);
+        // A whole archive of the user, and a file that is not one.
+        std::fs::write(&from, b"not an archive").unwrap();
+        assert!(page.import_archive(&dump, &folder, &from).is_err());
+        assert!(!page.loaded.as_ref().unwrap().custom);
+        page.import_archive(&dump, &folder, &dump.original(13)).unwrap();
+        assert!(page.loaded.as_ref().unwrap().custom);
+        assert_eq!(page.loaded.as_ref().unwrap().garc.file_count(), Garc::open(&dump.original(13)).unwrap().file_count());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// With the dump of the game: the keys reach Export and Import (they open a window of the computer: no Enter there), and the
+    /// arrows change the part of a bundle.
+    #[test]
+    fn the_keys_reach_the_buttons_and_the_parts() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let folder = std::env::temp_dir().join(format!("sango_archive_keys_{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut session = Session { dump: Some(Dump::open(&root).unwrap()), sd: Some(sango_core::SdCard::open_with(folder.to_str().unwrap(), None).unwrap()), focus_page: true, ..Session::default() };
+        // The archive 189 holds bundles (the data of the moves).
+        let mut page = Archive::default();
+        page.open(session.dump.as_ref().unwrap(), 189);
+        page.dump_root = Some(session.dump.as_ref().unwrap().root().to_path_buf());
+        page.numbers = session.dump.as_ref().unwrap().archive_numbers();
+        let ctx = egui::Context::default();
+        let screen = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 785.0)));
+        let mut frame = |page: &mut Archive, events: Vec<egui::Event>| {
+            ctx.run(egui::RawInput { screen_rect: screen, events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    widget::update_navigation(ui);
+                    page.ui(ui, &mut session);
+                });
+            })
+        };
+        let mut output = frame(&mut page, Vec::new());
+        for _ in 0..3 {
+            output = frame(&mut page, Vec::new());
+        }
+        assert!(page.loaded.as_ref().unwrap().bundle.is_some(), "the file is a bundle");
+        let texts = |output: &egui::FullOutput, wanted: &str| -> Vec<egui::Pos2> {
+            output.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text().starts_with(wanted) => Some(text.pos + text.galley.size() / 2.0),
+                _ => None,
+            }).collect()
+        };
+        let stops = ctx.data(|d| d.get_temp::<Vec<widget::FocusableWidget>>(egui::Id::new("sango_focusable_widgets"))).unwrap_or_default();
+        // The two Export and the two Import (of the archive and of the file) are stops of the keyboard.
+        for word in ["Export", "Import"] {
+            let places = texts(&output, word);
+            let reached = places.iter().filter(|&&at| stops.iter().any(|stop| stop.rect.contains(at) && stop.rect.width() < 100.0)).count();
+            assert!(reached >= 2, "{word}: {reached} of {places:?}");
+        }
+        let part = texts(&output, "The whole file")[0];
+        let combo = stops.iter().find(|stop| stop.rect.contains(part)).expect("the list of the parts is a stop").id;
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("sango_active_widget"), combo));
+        let down = egui::Event::Key { key: egui::Key::ArrowDown, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        frame(&mut page, vec![down]);
+        frame(&mut page, Vec::new());
+        assert_eq!(page.loaded.as_ref().unwrap().part, Some(0), "Down chooses the first part");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
     fn build_test_garc(files: &[&[u8]]) -> Garc {
         let mut offsets = Vec::new();
         let mut entries = Vec::new();
@@ -922,7 +1218,7 @@ mod test {
             expanded: HashSet::new(),
             view: 0..3,
             scroll_to: None,
-            plain: None, picture: None,
+            plain: None, picture: None, part: None, part_of: None, bundle: None, custom: false,
         };
 
         let ctx = egui::Context::default();
