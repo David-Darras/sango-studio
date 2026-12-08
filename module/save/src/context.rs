@@ -56,6 +56,8 @@ pub struct GameData {
     pub maps: Vec<Map>,
     /// The class and the name of each trainer (English), from the number 1: "Youngster Joey". Empty for a number with no name.
     pub trainers: Vec<String>,
+    /// The wallpapers of the boxes.
+    pub wallpapers: crate::wallpaper::Wallpapers,
 }
 
 /// The language of the player of a save file: its place in the list of the languages of the game.
@@ -94,6 +96,7 @@ impl GameData {
             names: HashMap::new(),
             maps: read_maps(dump, sd),
             trainers: read_trainers(dump, sd),
+            wallpapers: crate::wallpaper::Wallpapers::read(dump, sd),
         })
     }
 

@@ -31,6 +31,7 @@ mod page;
 mod pokemon;
 mod sets;
 mod tabs;
+mod wallpaper;
 #[cfg(test)]
 mod tests;
 

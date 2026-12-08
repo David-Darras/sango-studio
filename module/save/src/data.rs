@@ -26,6 +26,8 @@ pub const PARTY_SLOTS: usize = 6;
 pub const BOX_COUNT: usize = 31;
 pub const BOX_SLOTS: usize = 30;
 pub const BOX_NAME_LENGTH: usize = 16;
+/// Where the wallpapers start, after the names of the boxes.
+const WALLPAPERS_AT: usize = 34 * BOX_COUNT;
 pub const MAX_ITEM_COUNT: u16 = 999;
 
 /// The pockets of the Bag, in the order of the screen of the game: the name, the number of the pocket in the data of the items, the
@@ -240,13 +242,15 @@ pub fn set_box_name(save: &mut Save, number: usize, name: &str) {
     }
 }
 
-/// The number of boxes that the player can use.
-pub fn unlocked_boxes(save: &Save) -> u8 {
-    save.block(format::BOX_NAMES)[0x43E]
+/// The number of the wallpaper of a box.
+pub fn wallpaper(save: &Save, number: usize) -> u8 {
+    save.block(format::BOX_NAMES)[WALLPAPERS_AT + number]
 }
 
-pub fn set_unlocked_boxes(save: &mut Save, count: u8) {
-    save.block_mut(format::BOX_NAMES)[0x43E] = count;
+pub fn set_wallpaper(save: &mut Save, number: usize, wallpaper_number: u8) {
+    if wallpaper(save, number) != wallpaper_number {
+        save.block_mut(format::BOX_NAMES)[WALLPAPERS_AT + number] = wallpaper_number;
+    }
 }
 
 /// The entries of a pocket that have an item: the item and its quantity.

@@ -264,6 +264,36 @@ fn the_keys_choose_the_language() {
     let _ = std::fs::remove_dir_all(folder);
 }
 
+/// The tab Boxes works with the keys only: the list of the wallpapers changes the one of the box that shows.
+#[test]
+fn the_keys_choose_the_wallpaper_of_a_box() {
+    let Some(dump) = dump() else { return };
+    let folder = folder("wallpaper");
+    let mut window = Window::new(&folder, &format::empty_for_test().to_bytes(), dump);
+    window.frame(Default::default());
+    window.page.tab = 4;
+    window.page.box_number = 2;
+    window.frame(Default::default());
+    let widgets = window.ctx.data(|d| d.get_temp::<Vec<widget::FocusableWidget>>(egui::Id::new("sango_focusable_widgets"))).unwrap();
+    let mut chosen = false;
+    for one in widgets {
+        window.page.tab = 4;
+        window.page.box_number = 2;
+        window.frame(Default::default());
+        // The arrows change a list and open no window.
+        window.focus(one.id);
+        window.key(egui::Key::ArrowDown);
+        window.frame(Default::default());
+        chosen = data::wallpaper(window.save(), 2) == 1;
+        if chosen {
+            break;
+        }
+    }
+    assert!(chosen, "no list gives the wallpaper with the keys");
+    assert_eq!((data::wallpaper(window.save(), 1), data::wallpaper(window.save(), 3)), (0, 0));
+    let _ = std::fs::remove_dir_all(folder);
+}
+
 /// The tab Events works with the keys only: from the tabs, Ctrl and the arrows reach the check boxes, and Enter sets an event.
 #[test]
 fn the_keys_set_an_event() {

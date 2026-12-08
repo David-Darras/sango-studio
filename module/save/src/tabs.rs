@@ -22,6 +22,7 @@ use crate::{event_names, events};
 use crate::format::{self, Save};
 use crate::page::SavePage;
 use crate::pokemon::Pokemon;
+use crate::wallpaper::Wallpapers;
 use sango_species::menus;
 use sango_ui::picker::{picker, Group};
 use sango_ui::theme::color;
@@ -95,6 +96,23 @@ fn handle(ui: &mut egui::Ui) -> egui::Response {
         ui.painter().hline(rect.center().x - 6.0..=rect.center().x + 6.0, rect.center().y + line, egui::Stroke::new(1.5_f32, tint));
     }
     response.on_hover_and_drag_cursor(egui::CursorIcon::Grab).on_hover_text("Drag the item to another place in the pocket")
+}
+
+/// The wallpaper of a box: the list and the picture of the one that is chosen.
+fn wallpaper_card(ui: &mut egui::Ui, wallpapers: &mut Wallpapers, loaded: &Save, work: &mut Save, number: usize) {
+    widget::card(ui, |ui| {
+        let old = data::wallpaper(loaded, number);
+        if name(ui, "Wallpaper", data::wallpaper(work, number) != old) {
+            data::set_wallpaper(work, number, old);
+        }
+        let mut at = usize::from(data::wallpaper(work, number));
+        if menu(ui, "wallpaper", &mut at, &wallpapers.names, 208.0) {
+            data::set_wallpaper(work, number, at as u8);
+        }
+        if let Some(picture) = wallpapers.picture(ui.ctx(), at) {
+            ui.add(egui::Image::new(picture).fit_to_exact_size(egui::vec2(220.0, 210.0)));
+        }
+    });
 }
 
 /// Puts every item of the game in the Bag. Gives the number of items added and the number that did not fit.
@@ -426,15 +444,6 @@ impl SavePage {
             if text_field(ui, "box_name", &mut text, data::BOX_NAME_LENGTH, 160.0) {
                 data::set_box_name(work, number, &text);
             }
-            if name(ui, "Boxes of the player", data::unlocked_boxes(work) != data::unlocked_boxes(loaded)) {
-                data::set_unlocked_boxes(work, data::unlocked_boxes(loaded));
-            }
-            let mut unlocked = data::unlocked_boxes(work);
-            let most = f64::from(unlocked.max(BOX_COUNT as u8));
-            let least = f64::from(unlocked.min(1));
-            if widget::spin(ui, &mut unlocked, least, most) {
-                data::set_unlocked_boxes(work, unlocked);
-            }
         });
         let number = self.box_number;
         self.box_slot = self.box_slot.min(BOX_SLOTS - 1);
@@ -477,7 +486,12 @@ impl SavePage {
                 self.cell(ui.ctx(), &pokemon, false, changed)
             })
             .collect();
-        controls::grid(ui, "box", &cells, 6, &mut self.box_slot);
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| controls::grid(ui, "box", &cells, 6, &mut self.box_slot));
+            ui.add_space(8.0);
+            let Some(game) = self.data.as_mut() else { return };
+            ui.vertical(|ui| wallpaper_card(ui, &mut game.wallpapers, loaded, work, number));
+        });
         ui.add_space(4.0);
         let slot = self.box_slot;
         let pokemon = data::boxed(work, number, slot);
