@@ -17,7 +17,9 @@
 //!
 //! The file has the signature `CGFX`. Its parts point at each other with offsets that count from the place of the offset itself. A *layer* is an
 //! emitter (how many particles, when, in which shape) with the set of particles that it makes (their color, their size, their life). The
-//! page changes numbers in place: the size of the file never changes.
+//! page changes numbers in place; only a layer that is added makes the file longer (see `layers`).
+
+mod layers;
 
 /// The signature at the start of the file.
 const MAGIC: &[u8; 4] = b"CGFX";

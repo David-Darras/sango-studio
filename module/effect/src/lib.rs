@@ -764,6 +764,10 @@ impl EffectPage {
 
     /// The layers of the effect, as buttons, and the cards of the open layer.
     fn layers(&mut self, ui: &mut egui::Ui) {
+        // The weather of the game finds some layers by their name: only the page of the effects adds and deletes layers.
+        let structural = self.source.files.is_none();
+        // What the buttons of the layers ask: true for a new layer, false for the deletion of the shown one.
+        let mut asked: Option<bool> = None;
         let Some(effect) = self.effect.as_mut() else { return };
         let count = effect.layer_count();
         if count == 0 {
@@ -782,7 +786,7 @@ impl EffectPage {
                 .collect();
             ui.horizontal(|ui| {
                 ui.label("Layer").on_hover_text("An effect is made of layers. Each layer makes its own particles: choose one to change it.");
-                let width = (ui.available_width() - 20.0).clamp(160.0, 420.0);
+                let width = (ui.available_width() - if structural { 270.0 } else { 20.0 }).clamp(160.0, 420.0);
                 let combo = egui::ComboBox::from_id_salt("effect_layer").width(width).selected_text(labels[self.layer].as_str()).show_ui(ui, |ui| {
                     for (layer, label) in labels.iter().enumerate() {
                         sango_ui::widget::menu_value(ui, &mut self.layer, layer, label);
@@ -790,9 +794,18 @@ impl EffectPage {
                 });
                 let places: Vec<usize> = (0..count).collect();
                 sango_ui::focus::combo_arrows(ui, &combo.response, &mut self.layer, &places);
-                // A layer cannot leave the file: the file keeps its size. A layer that is off makes no particle.
+                // A layer that is off makes no particle.
                 let mut emission = effect.emission(self.layer);
-                if emission.ratio > 0.0 {
+                if structural {
+                    if widget::button(ui, "+ Add a layer") {
+                        asked = Some(true);
+                    }
+                    if count > 1 && widget::confirm_button(ui, "Delete the layer", "Click again to delete") {
+                        asked = Some(false);
+                    }
+                    widget::help(ui, "A new layer is a copy of the shown one, with its own particles: change it as you want. Delete takes the layer out of the file, with the pictures that no other layer uses. Ctrl+Z and Reset bring it back.");
+                }
+                if emission.ratio > 0.0 && !structural {
                     if widget::confirm_button(ui, "Remove the layer", "Click again to remove") {
                         emission.ratio = 0.0;
                         emission.ratio_random = 0.0;
@@ -800,8 +813,8 @@ impl EffectPage {
                         emission.span = 0;
                         effect.set_emission(self.layer, &emission);
                     }
-                    widget::help(ui, "The layer makes no more particle: it goes out of the effect. The file keeps its size, so the layer stays in the list as \"off\". Ctrl+Z brings it back.");
-                } else if widget::button(ui, "Turn the layer on") {
+                    widget::help(ui, "The layer makes no more particle. It stays in the list as \"off\": the game finds the layers of a weather by their name. Ctrl+Z brings it back.");
+                } else if emission.ratio <= 0.0 && widget::button(ui, "Turn the layer on") {
                     emission.ratio = 1.0;
                     emission.interval = emission.interval.max(1);
                     emission.span = emission.span.max(10);
@@ -809,6 +822,17 @@ impl EffectPage {
                 }
             });
         });
+        if let Some(add) = asked {
+            let result = if add { effect.add_layer(self.layer).map(|new| self.layer = new) } else { effect.delete_layer(self.layer) };
+            match result {
+                Ok(()) => self.status = None,
+                Err(message) => self.status = Some((false, message)),
+            }
+            // The pictures of the effect can be others now.
+            self.forget_textures();
+            ui.ctx().request_repaint();
+            return;
+        }
         let layer = self.layer;
         // The particles of the layer, then the particles that these ones make: they have their own look.
         let mut groups: Vec<(usize, String)> = Vec::new();
@@ -1548,6 +1572,61 @@ mod test {
         assert!(!page.dirty());
         assert_ne!(page.effect.as_ref().unwrap().emission(0), emission);
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// With the dump of the game: with the keys alone, the button of the layers adds a layer, and Ctrl+Z takes it away.
+    #[test]
+    fn the_keys_add_a_layer() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let mut session = Session { dump: Some(Dump::open(&root).unwrap()), focus_page: true, ..Session::default() };
+        let mut page = EffectPage::default();
+        let ctx = egui::Context::default();
+        // Gives true when the widget that has the keys holds the text of the button.
+        // The page takes the keys only when it opens, as in the application.
+        let mut opening = 3;
+        let mut frame = |page: &mut EffectPage, input: egui::RawInput| -> bool {
+            session.focus_page = opening > 0;
+            opening -= i32::from(opening > 0);
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1326.0, 785.0))), ..input };
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    page.ui(ui, &mut session);
+                    widget::update_navigation(ui);
+                });
+            });
+            let button = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "+ Add a layer" => Some(text.pos + text.galley.size() / 2.0),
+                _ => None,
+            });
+            let active = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("sango_active_widget"))).and_then(|id| ctx.read_response(id));
+            button.zip(active).is_some_and(|(at, active)| active.rect.contains(at) && active.rect.width() < 200.0)
+        };
+        let key = |key: egui::Key| egui::RawInput { events: vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }], ..Default::default() };
+        for _ in 0..3 {
+            frame(&mut page, Default::default());
+        }
+        let layers = page.effect.as_ref().unwrap().layer_count();
+        let mut found = false;
+        // Ctrl and the arrows go from widget to widget. Enter is only pressed when the button has the keys.
+        let go = |key: egui::Key| egui::RawInput { events: vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::CTRL }], modifiers: egui::Modifiers::CTRL, ..Default::default() };
+        let mut steps = vec![egui::Key::ArrowRight; 8];
+        steps.extend([egui::Key::ArrowDown, egui::Key::ArrowLeft, egui::Key::ArrowLeft]);
+        'search: for _ in 0..6 {
+            for step in &steps {
+                frame(&mut page, go(*step));
+                if frame(&mut page, Default::default()) {
+                    found = true;
+                    break 'search;
+                }
+            }
+        }
+        assert!(found, "the keys reach the button");
+        frame(&mut page, key(egui::Key::Enter));
+        frame(&mut page, Default::default());
+        assert_eq!(page.effect.as_ref().unwrap().layer_count(), layers + 1, "{:?}", page.status);
+        assert_eq!(page.layer, layers, "the new layer is shown");
+        frame(&mut page, sango_ui::history::test_keys(egui::Key::Z));
+        assert_eq!(page.effect.as_ref().unwrap().layer_count(), layers);
     }
 
     /// With the dump of the game: a screen effect opens on the view of the top screen, the keys change the view, and the
