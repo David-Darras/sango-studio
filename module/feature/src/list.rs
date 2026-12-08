@@ -158,7 +158,7 @@ pub const TITLE_PAGE: usize = usize::MAX;
 pub const TITLE_KEYS: &str = "title.";
 
 /// Every setting, in the order of the page.
-pub const SETTINGS: [Setting; 152] = [
+pub const SETTINGS: [Setting; 150] = [
     setting(TITLE_PAGE, "Title screen", "title.top_video", "Video of the top screen", "Title Alpha Sapphire is the one of the game. The page Title Screen changes the videos of both title screens.", Kind::Choice { default: 3, names: &VIDEOS }),
     setting(TITLE_PAGE, "Title screen", "title.bottom_video", "Video of the bottom screen", "Primo Kyogre is the one of the game; Primo Groudon is the one of Omega Ruby.", Kind::Choice { default: 86, names: &VIDEOS }),
     setting(TITLE_PAGE, "Title screen", "title.cry_species", "Cry when the player presses a button", "Kyogre in the game.", Kind::Species(382)),
@@ -191,11 +191,9 @@ pub const SETTINGS: [Setting; 152] = [
     setting(2, "Rules", "battle.one_mega_evolution", "One Mega Evolution in each battle", "The game allows one Mega Evolution for each side in a battle. Off: you and the trainers can Mega Evolve several Pokémon.", Kind::Switch(true)),
     setting(2, "Rules", "battle.two_mega_evolutions_per_turn", "Two Mega Evolutions in the same turn", "For a Double Battle. Only when One Mega Evolution in each battle is off.", Kind::Switch(false)),
     setting(2, "Rules", "battle.same_catch_rate", "Same catch rate for every Ball", "All the Poké Balls have the same catch rate, the Master Ball too.", Kind::Switch(false)),
-    setting(2, "Rules", "battle.shared_team_hp", "The team faints together", "When one Pokémon of your team faints, all the Pokémon of your team faint.", Kind::Switch(false)),
     setting(2, "Rules", "battle.always_escape_wild", "Always run away from a wild Pokémon", "Run never fails in a wild battle, and no trapping ability or move stops it. A battle of the story that forbids it still forbids it.", Kind::Switch(false)),
     setting(2, "Rules", "battle.escape_from_trainers", "Run away from a trainer", "The Run command works in a trainer battle.", Kind::Switch(false)),
     setting(2, "Rules", "battle.dynamax", "Dynamax", "Adds a Dynamax button to the move choice (the Mega Evolution button moves to the left). Your Pokémon becomes big for 3 turns, once in a battle, and comes down to the ground when it flies. Saving puts the new menu on the SD card.", Kind::Switch(false)),
-    setting(2, "Rules", "wild.inverse_teams", "Swap the two teams", "You battle with the team of the opponent, and the opponent battles with your team.", Kind::Switch(false)),
     setting(2, "Screen", "battle.type_helper", "Effectiveness of the moves", "Shows how effective each move is against the opponent.", Kind::Switch(false)),
     setting(2, "Screen", "battle.hp_gradient", "Color gradient of the HP bar", "The HP bar goes from magenta when the HP is low to cyan when it is full.", Kind::Switch(false)),
     setting(2, "Screen", "battle.real_sizes", "Pokémon at their real sizes", "Each Pokémon has its true size: the big ones are much bigger in a battle, and a Pokémon that flies comes down to the ground. In the Boxes, the Summary screen and the Pokédex, a small Pokémon is smaller in its frame.", Kind::Switch(false)),

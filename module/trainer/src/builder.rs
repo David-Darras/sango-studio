@@ -708,7 +708,7 @@ mod test {
         assert_eq!(final_stat(1, 100, 50, 31, 0, 25), 1200);
         // The Showdown text keeps the nature.
         let mut team = Team { moves: false, items: false, pokemon: vec![TrainerPokemon::new(25, 50)] };
-        let mut extras = BattleExtras { weather: 0, terrain: 0, field: 0, pokemon: vec![PokemonExtras::none()] };
+        let mut extras = BattleExtras { weather: 0, terrain: 0, field: 0, modes: 0, pokemon: vec![PokemonExtras::none()] };
         extras.pokemon[0].nature = 25;
         let text = showdown::export(&team, &extras, &|_, _| 0);
         assert!(text.contains("xxx Nature"), "{text}");

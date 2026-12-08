@@ -91,7 +91,7 @@ pub fn export(data: &GameData, pokemon: &Pokemon) -> String {
         more.nickname = pokemon.nickname();
     }
     let team = Team { pokemon: vec![one], moves: true, items: true };
-    let extras = BattleExtras { weather: 255, terrain: 0, field: 0, pokemon: vec![more] };
+    let extras = BattleExtras { weather: 255, terrain: 0, field: 0, modes: 0, pokemon: vec![more] };
     showdown::export(&team, &extras, &|_, _| 0)
 }
 

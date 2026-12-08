@@ -609,6 +609,19 @@ impl Trainer {
         ui.add_space(8.0);
         widget::card(ui, |ui| {
             ui.set_min_width(ui.available_width());
+            ui.label(widget::title("Game modes")).on_hover_text("Special rules for the battle with this trainer only. The plugin applies them.");
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                for (bit, (name, help)) in data::GAME_MODES.iter().enumerate() {
+                    let mut on = open.extras.modes & (1 << bit) != 0;
+                    widget::chip(ui, name, &mut on).on_hover_text(*help);
+                    open.extras.modes = open.extras.modes & !(1 << bit) | (u16::from(on) << bit);
+                }
+            });
+        });
+        ui.add_space(8.0);
+        widget::card(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.label(widget::title("In the battle")).on_hover_text("How the trainer chooses its moves: each move starts with 100 points, each way of thinking that is on adds or removes points, and the trainer plays one of the moves with the most points. Several can be on. Point at a name to see what it does. Then the items that the trainer uses.");
             ui.add_space(4.0);
             ai_chips(ui, &mut open.trainer.ai);
@@ -1245,6 +1258,7 @@ Timid Nature
             open.extras.weather = 2;
             open.extras.terrain = 3;
             open.extras.field = 1;
+            open.extras.modes = 0b1_0101;
             open.extras.pokemon[1].shiny = true;
             open.extras.pokemon[1].nickname = "Pika".into();
             open.extras.pokemon[1].evs = [0, 252, 0, 0, 4, 252];
@@ -1262,6 +1276,7 @@ Timid Nature
         assert!(sd.read("trainer/data/index.bin").is_some() && sd.read("trainer/pokemon/index.bin").is_some());
         // The extras and the message were written too: the plugin reads the extras, the game reads the message line.
         let extras = page.store.as_ref().unwrap().extras(Some(sd), 1, 2);
+        assert_eq!(extras.modes, 0b1_0101);
         assert_eq!((extras.weather, extras.terrain, extras.field, extras.pokemon[1].shiny, extras.pokemon[1].nickname.as_str()), (2, 3, 1, true, "Pika"));
         assert_eq!(extras.pokemon[1].evs, [0, 252, 0, 0, 4, 252]);
         assert_eq!(page.store.as_mut().unwrap().line(Some(sd), 2, data::MESSAGE_TEXT, 0), "Let us battle!");

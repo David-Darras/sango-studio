@@ -374,6 +374,15 @@ pub const FIELD_EFFECTS: [(&str, &str); 4] = [
     ("Wonder Room", "The Defense and the Sp. Def are exchanged."),
 ];
 
+/// The game modes of the battle with a trainer, in the order of the bits of the file: the name and what it does.
+pub const GAME_MODES: [(&str, &str); 5] = [
+    ("Swap the two teams", "You battle with the team of the trainer, and the trainer battles with your team."),
+    ("Metronome only", "All the moves of all the Pokémon are Metronome."),
+    ("The team faints together", "When one Pokémon of your team faints, all the Pokémon of your team faint."),
+    ("Inverse Battle", "The type chart is reversed: what is super effective is not very effective."),
+    ("No items from the Bag", "You cannot use the items of the Bag in this battle."),
+];
+
 /// The most letters in a nickname.
 pub const NICKNAME_LETTERS: usize = 12;
 
@@ -411,13 +420,14 @@ impl PokemonExtras {
 /// | 6 | 1 | The weather (see [`WEATHERS`]). |
 /// | 7 | 1 | The terrain (see [`TERRAINS`]). |
 /// | 8 | 2 | The effects on the field, one bit each ([`FIELD_EFFECTS`]). |
-/// | 10 | 2 | 0. |
+/// | 10 | 2 | The game modes of the battle, one bit each ([`GAME_MODES`]). |
 /// | 12 | 56 each | The Pokémon: the nature, the shiny state, the ability (16 bits), 6 EVs, 6 IVs, 14 bytes of 0 kept for the next versions, and the nickname (13 letters of 16 bits, ending with 0). |
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BattleExtras {
     pub weather: u8,
     pub terrain: u8,
     pub field: u16,
+    pub modes: u16,
     pub pokemon: Vec<PokemonExtras>,
 }
 
@@ -430,12 +440,12 @@ const EXTRAS_NICKNAME: usize = 30;
 impl BattleExtras {
     /// Extras that change nothing, for a team of `count` Pokémon.
     pub fn none(count: usize) -> BattleExtras {
-        BattleExtras { weather: 255, terrain: 0, field: 0, pokemon: vec![PokemonExtras::none(); count] }
+        BattleExtras { weather: 255, terrain: 0, field: 0, modes: 0, pokemon: vec![PokemonExtras::none(); count] }
     }
 
     /// True when the extras change nothing: no file is needed.
     pub fn is_empty(&self) -> bool {
-        self.weather == 255 && self.terrain == 0 && self.field == 0 && self.pokemon.iter().all(|pokemon| *pokemon == PokemonExtras::none())
+        self.weather == 255 && self.terrain == 0 && self.field == 0 && self.modes == 0 && self.pokemon.iter().all(|pokemon| *pokemon == PokemonExtras::none())
     }
 
     /// The bytes of the file.
@@ -447,6 +457,7 @@ impl BattleExtras {
         out[6] = self.weather;
         out[7] = self.terrain;
         out[8..10].copy_from_slice(&self.field.to_le_bytes());
+        out[10..12].copy_from_slice(&self.modes.to_le_bytes());
         for (place, pokemon) in self.pokemon.iter().enumerate() {
             let at = EXTRAS_HEADER + EXTRAS_POKEMON * place;
             out[at] = pokemon.nature;
@@ -484,7 +495,7 @@ impl BattleExtras {
                 }
             })
             .collect();
-        Ok(BattleExtras { weather: bytes[6], terrain: bytes[7], field: word(bytes, 8), pokemon })
+        Ok(BattleExtras { weather: bytes[6], terrain: bytes[7], field: word(bytes, 8), modes: word(bytes, 10), pokemon })
     }
 }
 
