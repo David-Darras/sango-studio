@@ -17,7 +17,7 @@
 //!
 //! The list is the file `species/egg_designs.csv` of the SD card. Each line is `species,form,design_species,design_form`: the form -1 is
 //! for all the forms. The Egg of the species shows the model and the icon of the design, which can be any species of the game or of a
-//! pack (for example an Egg model that a pack added as a species). The plugin reads the file with the setting Egg designs.
+//! pack (for example an Egg model that a pack added as a species). The plugin uses each line of the file.
 
 /// The file of the list, in the folder of Sango Studio on the SD card.
 pub const PATH: &str = "species/egg_designs.csv";

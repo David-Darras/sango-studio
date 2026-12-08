@@ -1000,7 +1000,7 @@ impl ModelTab {
         widget::card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(widget::title("Egg design"));
-                widget::help(ui, "The model and the icon that the Egg of this species shows, in place of the Egg of the game, also when it hatches. It can be the model of any species, or an Egg model that a pack added. The plugin needs the setting Egg designs. The button Write the hatching Egg makes the file of the hatching sequence again, after the model of the design changed.");
+                widget::help(ui, "The model and the icon that the Egg of this species shows, in place of the Egg of the game, also when it hatches. It can be the model of any species, or an Egg model that a pack added. The button Write the hatching Egg makes the file of the hatching sequence again, after the model of the design changed.");
             });
             let mut design = (usize::from(entry.design_species), usize::from(entry.design_form));
             if crate::menus::pokemon_menu(ui, "egg_design_pick", &mut design, 260.0, None, Some("Egg of the game")) {
@@ -1103,7 +1103,7 @@ impl ModelTab {
         widget::card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(widget::title("Idle effect"));
-                widget::help(ui, "An effect that stays on this Pokémon while it waits in a battle: when you choose a move, look in the bag or choose another Pokémon. It is hidden while a move plays. The plugin needs the setting Idle effects.");
+                widget::help(ui, "An effect that stays on this Pokémon while it waits in a battle: when you choose a move, look in the bag or choose another Pokémon. It is hidden while a move plays.");
             });
             if !had {
                 if widget::button(ui, "Add an effect") {

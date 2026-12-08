@@ -136,7 +136,7 @@ pub const WILD_STYLES: [&str; 2] = ["Each place has its own species", "A species
 pub const TABS: [&str; 9] = ["Graphics", "Start", "Battle", "Overworld", "Weather and time", "Maps", "Pokémon", "System", "Randomizer"];
 
 /// Every setting, in the order of the page.
-pub const SETTINGS: [Setting; 153] = [
+pub const SETTINGS: [Setting; 150] = [
     setting(0, "Outlines", "graphics.outlines", "Outlines", "The dark line around the 3D models. The game has it.", Kind::Switch(true)),
     setting(0, "Outlines", "graphics.outline_width", "Width of the outlines", "0: the width of the game.", Kind::Decimal { default: 0.0, min: 0.0, max: 10.0, step: 0.1 }),
     setting(0, "Outlines", "graphics.use_outline_color", "Another color for the outlines", "", Kind::Switch(false)),
@@ -179,7 +179,6 @@ pub const SETTINGS: [Setting; 153] = [
     setting(2, "Screen", "battle.no_shader", "No shader in battle", "", Kind::Switch(false)),
     setting(2, "Screen", "battle.fixed_camera", "Camera that does not move", "No split view and no camera animation.", Kind::Switch(false)),
     setting(2, "Animations", "battle.short_trainer_intro", "Short trainer intro", "A trainer battle starts without the VS screen and the camera movements.", Kind::Switch(false)),
-    setting(2, "Animations", "battle.idle_effects", "Idle effects", "A species shows an effect while it waits in a battle. Choose the effect of a species in the Model tab of the Species page.", Kind::Switch(false)),
     setting(2, "Animations", "battle.encounter_animation", "Start of a battle", "", Kind::Choice { default: 0, names: &LENGTHS }),
     setting(2, "Animations", "battle.mega_evolve_animation", "Mega Evolution", "", Kind::Choice { default: 0, names: &LENGTHS }),
     setting(2, "Animations", "battle.enemy_view", "Start seen from the opponent", "", Kind::Switch(false)),
@@ -250,8 +249,6 @@ pub const SETTINGS: [Setting; 153] = [
     setting(6, "Pokémon", "pokemon.shiny_rate", "Shiny chance", "", Kind::Choice { default: 0, names: &SHINY_RATES }),
     setting(6, "Pokémon", "pokemon.summary_editor", "Pokémon editor in the Summary", "Press Y in the Summary screen.", Kind::Switch(false)),
     setting(6, "Pokémon", "pokemon.no_ev_limit", "No limit of the base points", "", Kind::Switch(false)),
-    setting(6, "Pokémon", "pokemon.shop", "Pokémon in the shops", "The Poké Marts sell Pokémon.", Kind::Switch(false)),
-    setting(6, "Pokémon", "pokemon.egg_designs", "Egg designs", "The Egg of a species shows the model and the icon of its design. Choose the design of a species in the Model tab of the Species page.", Kind::Switch(false)),
     setting(6, "Pokémon", "pokemon.starter_preview", "Real starters on the choice screen", "The starter choice screen shows the Pokémon that the game gives: shiny, form, gender and the random choices.", Kind::Switch(false)),
     setting(6, "Day Care", "pokemon.instant_egg_hatch", "Eggs hatch at once", "", Kind::Switch(false)),
     setting(6, "Day Care", "pokemon.instant_max_exp", "Day Care gives the highest level", "", Kind::Switch(false)),
