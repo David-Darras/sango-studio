@@ -260,7 +260,7 @@ impl EncounterPage {
                     }
                 }
                 let has_card = session.sd.is_some();
-                let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(self.table.is_some()), import: Some(true), reset: Some(has_card && self.from_sd), save: Some(has_card && dirty), ..Default::default() });
+                let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(self.table.is_some()), import: Some(true), reset: Some(has_card && self.from_sd), ..Default::default() });
                 self.history.buttons(ui, self.tab != DEXNAV && self.table.is_some());
                 if clicks.export {
                     self.export_csv();
@@ -269,9 +269,6 @@ impl EncounterPage {
                     self.import_csv();
                 }
                 self.reset_open |= clicks.reset;
-                if clicks.save {
-                    self.save(session);
-                }
                 if dirty {
                     widget::badge(ui, "Not saved", color::AMBER);
                 } else if self.from_sd {
@@ -307,7 +304,7 @@ impl EncounterPage {
         self.status = Some(match std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display())).and_then(|text| data::Encounter::from_csv(&text, &base)) {
             Ok(table) => {
                 self.table = Some(table);
-                (true, "Imported. Save to keep it.".to_string())
+                (true, "Imported.".to_string())
             }
             Err(message) => (false, message),
         });
@@ -321,9 +318,17 @@ impl EncounterPage {
         }
     }
 
-    /// The question that comes when the user opens another map with changes that are not saved.
+    /// Writes the table and opens the other map. The question comes only when the table cannot be written.
     fn pending_dialog(&mut self, ctx: &egui::Context, session: &Session) {
         let Some(target) = self.pending else { return };
+        if session.sd.is_some() && !matches!(self.status, Some((false, _))) {
+            self.save(session);
+            if !self.dirty() {
+                self.load(target);
+                self.pending = None;
+                return;
+            }
+        }
         let mut done = false;
         egui::Window::new("Changes that are not saved").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
             ui.label("The table of this map has changes that are not saved.");

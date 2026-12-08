@@ -26,12 +26,12 @@ pub trait Module {
     /// One or two characters for the button of the side bar.
     fn icon(&self) -> &str;
 
-    /// True when the page has changes that are not saved: the window asks before it closes, and before another page opens.
+    /// True when the page has changes that are not saved: the application writes them at once.
     fn unsaved(&self) -> bool {
         false
     }
 
-    /// Writes the changes that are not saved, as the button Save of the page does. After the call, [`Module::unsaved`] tells if all
+    /// Writes the changes that are not saved. After the call, [`Module::unsaved`] tells if all
     /// is saved; a problem shows in the page.
     fn save_changes(&mut self, _ctx: &egui::Context, _session: &mut Session) {}
 

@@ -206,7 +206,7 @@ impl Ability {
     }
 
     /// The Reactions tab of an ability of the game. Without a file, the game runs its own code, and the tab shows the reaction of the
-    /// game as rules when the rules can do it. The first change puts the rules in the store: "Save" writes the file, and then the
+    /// game as rules when the rules can do it. The first change puts the rules in the store: the save writes the file, and then the
     /// plugin runs the rules in place of the code of the game.
     fn game_reactions_tab(&mut self, ui: &mut egui::Ui, session: &Session) {
         let id = self.id;
@@ -225,7 +225,7 @@ impl Ability {
                 self.draft = preset.clone().map(|rules| rules::CustomAbility::game(id as u8, rules));
             }
             match &mut self.draft {
-                // The reaction of the game as rules: a change makes a file at the next "Save".
+                // The reaction of the game as rules: a change makes a file at the next save.
                 Some(draft) => custom::reactions_ui(ui, draft),
                 None => {
                     ui.label(egui::RichText::new(rules::reasons::ability_reason(id as u8)).color(color::AMBER));
@@ -282,7 +282,6 @@ impl Ability {
 
     /// The picker, the buttons and the state.
     fn top_bar(&mut self, ui: &mut egui::Ui, session: &Session) {
-        let mut save = false;
         let mut reset = false;
         let mut add = false;
         let mut delete = false;
@@ -302,7 +301,6 @@ impl Ability {
                         export: Some(true),
                         import: Some(has_card),
                         reset: Some(has_card && !own),
-                        save: has_card.then(|| self.unsaved()),
                         notes: widget::ActionNotes {
                             new: "Adds an ability: then write its name, its description and its reactions.",
                             delete: if own { "Deletes this new ability." } else { "Only a new ability can be deleted, not one of the game." },
@@ -312,7 +310,7 @@ impl Ability {
                         all: false,
                     },
                 );
-                (add, delete, reset, save) = (clicks.new, clicks.delete, clicks.reset, clicks.save);
+                (add, delete, reset) = (clicks.new, clicks.delete, clicks.reset);
                 self.tools.export_open |= clicks.export;
                 self.tools.import_open |= clicks.import;
                 self.history.buttons(ui, true);
@@ -337,9 +335,6 @@ impl Ability {
         }
         if reset {
             self.tools.reset_open = true;
-        }
-        if save {
-            self.save(session);
         }
     }
 

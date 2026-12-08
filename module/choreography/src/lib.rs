@@ -476,7 +476,7 @@ impl Choreography {
                 }
                 let has_card = session.sd.is_some();
                 let notes = widget::ActionNotes { new: "Makes the choreography of a new move: empty, or starting from the choreography of a move of the game.", ..Default::default() };
-                let clicks = widget::action_bar(ui, widget::ActionBar { new: (!self.demo).then_some(("+ New", has_card)), export: Some(self.choreography.is_some()), import: Some(true), reset: Some(has_card && from_card), save: Some(has_card && dirty), notes, ..Default::default() });
+                let clicks = widget::action_bar(ui, widget::ActionBar { new: (!self.demo).then_some(("+ New", has_card)), export: Some(self.choreography.is_some()), import: Some(true), reset: Some(has_card && from_card), notes, ..Default::default() });
                 if clicks.new {
                     self.new_window = Some(NewChoreography { id: 0, start: link::Start::default() });
                 }
@@ -492,7 +492,7 @@ impl Choreography {
                             Ok(choreography) => {
                                 self.choreography = Some(choreography);
                                 self.selected = None;
-                                self.status = Some((true, "Imported. Save to keep it.".to_string()));
+                                self.status = Some((true, "Imported.".to_string()));
                             }
                             Err(message) => self.status = Some((false, format!("This file is not a choreography: {message}"))),
                         },
@@ -501,9 +501,6 @@ impl Choreography {
                     }
                 }
                 self.reset_open |= clicks.reset;
-                if let (true, Some(sd)) = (clicks.save, session.sd.as_ref()) {
-                    self.save(sd);
-                }
                 if dirty {
                     widget::badge(ui, "Not saved", color::AMBER);
                 } else if from_card {
@@ -570,7 +567,7 @@ impl Choreography {
                 Ok(choreography) => {
                     self.choreography = Some(choreography);
                     self.selected = None;
-                    self.status = Some((true, "The steps are replaced. Change them, then Save.".to_string()));
+                    self.status = Some((true, "The steps are replaced. Change them.".to_string()));
                 }
                 Err(message) => self.status = Some((false, message)),
             }
@@ -626,7 +623,7 @@ impl Choreography {
                     self.extra_for = None;
                     self.load(Some(sd));
                     self.history.clear();
-                    self.status = Some((true, "The choreography is made. Add its steps, then Save: the game plays it for the move.".to_string()));
+                    self.status = Some((true, "The choreography is made. Add its steps: the game plays it for the move.".to_string()));
                 }
                 Err(message) => self.status = Some((false, message)),
             }
@@ -790,7 +787,7 @@ impl Choreography {
                 let count = choreography.steps.len();
                 choreography.steps.clear();
                 self.selected = None;
-                self.status = Some((true, format!("The timeline is clear: {count} step(s) went. Ctrl+Z brings them back. Save to keep the change.")));
+                self.status = Some((true, format!("The timeline is clear: {count} step(s) went. Ctrl+Z brings them back.")));
             }
         }
         if let Some(choreography) = self.choreography.as_mut() {
@@ -978,7 +975,7 @@ impl Choreography {
             if widget::confirm_button(ui, "Cut", "Click again to cut") && to >= from {
                 let gone = choreography.cut(from, to);
                 self.selected = None;
-                self.status = Some((true, format!("The frames {from} to {to} are cut: {gone} step(s) went. Save to keep the change.")));
+                self.status = Some((true, format!("The frames {from} to {to} are cut: {gone} step(s) went.")));
             }
         });
     }

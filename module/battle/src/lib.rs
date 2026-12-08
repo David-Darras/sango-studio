@@ -456,7 +456,7 @@ impl Module for BattlePage {
         ui.horizontal_wrapped(|ui| {
             ui.label(widget::title(&format!("File {}{}", open.id, entry.as_ref().and_then(|e| e.name()).map(|n| format!(" · {n}")).unwrap_or_default())));
             ui.separator();
-            let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(true), import: Some(true), reset: Some(open.replaced), save: Some(open.dirty), ..Default::default() });
+            let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(true), import: Some(true), reset: Some(open.replaced), ..Default::default() });
             self.history.buttons(ui, true);
             let (button, export_all) = ui.add_enabled_ui(!open.pictures.is_empty(), |ui| widget::button_response(ui, "Export all", None)).inner;
             button.on_hover_text("Writes every picture of this part in a folder of your computer.");
@@ -488,14 +488,11 @@ impl Module for BattlePage {
                             open.retired.push(old);
                         }
                         open.dirty = true;
-                        self.status = Some((true, "Imported. Save to keep it.".to_string()));
+                        self.status = Some((true, "Imported.".to_string()));
                     }
                     Some(Err(message)) => self.status = Some((false, message)),
                     None => {}
                 }
-            }
-            if clicks.save {
-                save(open, session.sd.as_ref(), &mut self.status);
             }
             self.reset_open |= clicks.reset;
             if open.dirty {
@@ -636,7 +633,7 @@ impl Module for BattlePage {
                 let name = open.pictures[i].name.clone();
                 if let Some(path) = rfd::FileDialog::new().add_filter("PNG picture", &["png"]).pick_file() {
                     self.status = Some(match open.replace_picture(&name, &path) {
-                        Ok(()) => (true, format!("{name} is replaced. Save for the game to keep it.")),
+                        Ok(()) => (true, format!("{name} is replaced.")),
                         Err(e) => (false, e),
                     });
                 }

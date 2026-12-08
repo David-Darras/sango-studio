@@ -105,7 +105,7 @@ impl MachinePage {
         match std::fs::read_to_string(&path) {
             Ok(text) => {
                 self.moves = sango_species::read_machine_moves(&text);
-                self.status = Some((true, "Read. Save to keep it.".to_string()));
+                self.status = Some((true, "Read.".to_string()));
             }
             Err(error) => self.status = Some((false, error.to_string())),
         }
@@ -133,24 +133,21 @@ impl MachinePage {
         });
     }
 
-    fn bar(&mut self, ui: &mut egui::Ui, sd: &SdCard) {
+    fn bar(&mut self, ui: &mut egui::Ui) {
         widget::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let different = self.moves != game();
-                let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(true), import: Some(true), reset: Some(different), save: Some(self.changed()), ..Default::default() });
+                let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(true), import: Some(true), reset: Some(different), ..Default::default() });
                 self.history.buttons(ui, true);
                 if clicks.reset {
                     self.moves = game();
-                    self.status = Some((true, "The moves of the game are back. Save to keep them.".to_string()));
+                    self.status = Some((true, "The moves of the game are back.".to_string()));
                 }
                 if clicks.export {
                     self.export();
                 }
                 if clicks.import {
                     self.import();
-                }
-                if clicks.save {
-                    self.save(sd);
                 }
                 if self.changed() {
                     widget::badge(ui, "Not saved", color::AMBER);
@@ -270,7 +267,7 @@ impl Module for MachinePage {
             sd.root().hash(&mut hasher);
             self.history_key = hasher.finish();
         }
-        self.bar(ui, &sd);
+        self.bar(ui);
         ui.add_space(6.0);
         ui.horizontal_top(|ui| {
             self.picker_ui(ui);

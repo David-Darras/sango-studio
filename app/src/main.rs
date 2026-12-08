@@ -47,7 +47,22 @@ struct App {
     jump: Option<Jump>,
     /// The page history.
     trail: Trail,
+    /// When the open page saves its changes.
+    saving: Saving,
 }
+
+/// What the application keeps to save the changes of the open page at once.
+#[derive(Default)]
+struct Saving {
+    /// The time of the last key or click.
+    touched: f64,
+    /// The last save did not work: the next key or click tries again.
+    failed: bool,
+}
+
+/// The wait after a key, then after a key in a text field, before the changes are saved. A click saves at once.
+const AFTER_A_KEY: f64 = 0.5;
+const AFTER_TYPING: f64 = 1.2;
 
 /// A step of the page history: a page and the entry that it showed.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -110,7 +125,7 @@ impl App {
         let last = sango_core::remembered_page().and_then(|title| modules.iter().position(|m| m.title() == title));
         let current = std::env::var("SANGO_PAGE").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&i| i < modules.len()).or(last).unwrap_or(0);
         App { modules, current, session, frames: 0, side_bar_focus: true, warmed: 0, confirm_close: false,
-            pending_page: None, remembered: String::new(), in_sight: None, jump: None, trail: Trail::default() }
+            pending_page: None, remembered: String::new(), in_sight: None, jump: None, trail: Trail::default(), saving: Saving::default() }
     }
 
     /// All the pages, new and empty. The first one is Home. The pages go by section (see [`SECTIONS`]): the tools, what a Pokémon is,
@@ -356,6 +371,7 @@ impl App {
             return;
         }
         let here = Place { page: self.current, entry: self.modules[self.current].entry() };
+        self.save_page(ctx, self.current);
         if self.modules[self.current].unsaved() {
             self.pending_page = Some(target);
             self.trail.waiting = Some((way, entry, here));
@@ -432,11 +448,54 @@ impl App {
         }
     }
 
+    /// Saves the changes of a page, when it has some.
+    fn save_page(&mut self, ctx: &egui::Context, place: usize) {
+        if self.modules[place].unsaved() {
+            self.modules[place].save_changes(ctx, &mut self.session);
+        }
+    }
+
+    /// Saves the changes of the open page at once: at the release of a click, and a moment after the keys (longer while the user types
+    /// in a text field). A save that did not work is tried again after the next key or click; the page shows the problem.
+    fn auto_save(&mut self, ctx: &egui::Context) {
+        let (now, held, key, click) = ctx.input(|i| {
+            let key = i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. } | egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Cut));
+            (i.time, i.pointer.any_down(), key, i.pointer.any_released())
+        });
+        if key || held {
+            self.saving.touched = now;
+        }
+        if key || click {
+            self.saving.failed = false;
+        }
+        if click {
+            self.saving.touched = f64::NEG_INFINITY;
+        }
+        if self.pending_page.is_some() || self.confirm_close || !self.modules[self.current].unsaved() {
+            if !self.modules[self.current].unsaved() {
+                widget::forget_automatic_save(ctx);
+            }
+            return;
+        }
+        if self.saving.failed || held {
+            return;
+        }
+        let wait = if ctx.wants_keyboard_input() { AFTER_TYPING } else { AFTER_A_KEY };
+        let left = self.saving.touched + wait - now;
+        if left > 0.0 {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+            return;
+        }
+        self.modules[self.current].save_changes(ctx, &mut self.session);
+        self.saving.failed = self.modules[self.current].unsaved();
+        ctx.request_repaint();
+    }
+
     /// Asks a question about a page with changes that are not saved: Save, Don't save or Cancel. Gives the answer, then None while
     /// the window waits. Save writes the page; when a problem stops it, the answer is Cancel (the page shows the problem).
     fn ask(&mut self, ctx: &egui::Context, place: usize) -> Option<widget::Unsaved> {
         let title = self.modules[place].title().to_string();
-        let answer = widget::unsaved_window(ctx, &format!("the page {title}"))?;
+        let answer = widget::ask_window(ctx, &format!("the page {title}"))?;
         match answer {
             widget::Unsaved::Save => {
                 self.modules[place].save_changes(ctx, &mut self.session);
@@ -472,6 +531,12 @@ impl App {
     /// When the user closes the window with changes that are not saved, the window stays and asks for each page in turn (the page
     /// is shown behind the question): Save, Don't save or Cancel. Cancel stops the closing.
     fn close_guard(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().close_requested()) && !self.confirm_close {
+            for place in 0..self.modules.len() {
+                self.save_page(ctx, place);
+            }
+        }
+        // Only the changes that could not be saved ask a question.
         if ctx.input(|i| i.viewport().close_requested()) && !self.unsaved_pages().is_empty() && !self.confirm_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.confirm_close = true;
@@ -605,6 +670,8 @@ impl App {
             widget::set_page_focus(ctx, false);
             ctx.request_repaint();
         }
+
+        self.auto_save(ctx);
 
         // A page asked for another page by its title, maybe for one of its entries.
         if let Some(title) = widget::take_open_page(ctx) {
@@ -743,6 +810,7 @@ mod test {
             confirm_close: false,
             pending_page: None,
             trail: Default::default(),
+            saving: Default::default(),
             remembered: String::new(),
             in_sight: None,
             jump: None,
@@ -760,11 +828,12 @@ mod test {
         assert_eq!(app.current, 0);
     }
 
-    /// A page with a change that is not saved; "Don't save" forgets it.
+    /// A page with a change that is not saved; "Don't save" forgets it. Its save can fail.
     #[derive(Default)]
     struct Changed {
         changed: bool,
         saved: bool,
+        fails: bool,
     }
 
     impl Module for Changed {
@@ -778,8 +847,8 @@ mod test {
             self.changed
         }
         fn save_changes(&mut self, _ctx: &egui::Context, _session: &mut Session) {
-            self.changed = false;
-            self.saved = true;
+            self.changed = self.fails;
+            self.saved = !self.fails;
         }
         fn discard_changes(&mut self) -> bool {
             self.changed = false;
@@ -826,6 +895,7 @@ mod test {
             confirm_close: false,
             pending_page: None,
             trail: Default::default(),
+            saving: Default::default(),
             remembered: String::new(),
             in_sight: None,
             jump: None,
@@ -863,11 +933,92 @@ mod test {
         }
     }
 
-    /// Another page does not open while the open page has a change that is not saved: the window asks first.
+    /// A change is saved at once: at the next frames, without a button.
+    #[test]
+    fn a_change_is_saved_at_once() {
+        let mut app = App {
+            modules: vec![Box::new(Changed { changed: true, ..Default::default() })],
+            current: 0,
+            session: Session::default(),
+            frames: 20,
+            warmed: 0,
+            side_bar_focus: false,
+            confirm_close: false,
+            pending_page: None,
+            trail: Default::default(),
+            saving: Default::default(),
+            remembered: String::new(),
+            in_sight: None,
+            jump: None,
+        };
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput { time: Some(10.0), ..Default::default() }, |ctx| app.update_ctx(ctx));
+        assert!(app.unsaved_pages().is_empty());
+    }
+
+    /// A page that only opens has nothing to save: with the automatic save, it would write files by itself.
+    #[test]
+    fn a_page_that_opens_writes_nothing() {
+        let Ok(dump) = std::env::var("SANGO_DUMP") else { return };
+        let card = std::env::temp_dir().join(format!("sango_opens_{}", std::process::id()));
+        std::fs::create_dir_all(&card).unwrap();
+        let mut session = Session::default();
+        session.dump = Some(sango_core::Dump::open(&dump).unwrap());
+        session.sd = Some(sango_core::SdCard::open_with(card.to_str().unwrap(), None).unwrap());
+        let before = files(&card);
+        let mut app = App {
+            modules: App::pages(),
+            current: 0,
+            session,
+            frames: 20,
+            warmed: 0,
+            side_bar_focus: false,
+            confirm_close: false,
+            pending_page: None,
+            trail: Default::default(),
+            saving: Default::default(),
+            remembered: String::new(),
+            in_sight: None,
+            jump: None,
+        };
+        let mut wrong = Vec::new();
+        for place in 0..app.modules.len() {
+            let ctx = egui::Context::default();
+            app.current = place;
+            for frame in 0..8 {
+                let input = egui::RawInput { time: Some(frame as f64), screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1326.0, 785.0))), ..Default::default() };
+                let _ = ctx.run(input, |ctx| app.update_ctx(ctx));
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+            if app.modules[place].unsaved() || files(&card) != before {
+                wrong.push(app.modules[place].title().to_string());
+                break;
+            }
+        }
+        let _ = std::fs::remove_dir_all(&card);
+        assert!(wrong.is_empty(), "these pages have something to save as soon as they open: {wrong:?}");
+    }
+
+    /// The files of a folder and of its folders.
+    fn files(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                found.extend(files(&path));
+            } else {
+                found.push(path);
+            }
+        }
+        found.sort();
+        found
+    }
+
+    /// Another page does not open while the open page has a change that cannot be saved: the window asks first.
     #[test]
     fn another_page_waits_for_the_answer_about_the_changes() {
         let mut app = App {
-            modules: vec![Box::new(sango_home::Home::default()), Box::new(Changed { changed: true, saved: false })],
+            modules: vec![Box::new(sango_home::Home::default()), Box::new(Changed { changed: true, fails: true, ..Default::default() })],
             current: 1,
             session: Session::restore(),
             frames: 20,
@@ -876,6 +1027,7 @@ mod test {
             confirm_close: false,
             pending_page: None,
             trail: Default::default(),
+            saving: Default::default(),
             remembered: String::new(),
             in_sight: None,
             jump: None,
@@ -904,6 +1056,7 @@ mod test {
             confirm_close: false,
             pending_page: None,
             trail: Default::default(),
+            saving: Default::default(),
             remembered: String::new(),
             in_sight: None,
             jump: None,
@@ -956,6 +1109,7 @@ mod test {
             confirm_close: false,
             pending_page: None,
             trail: Default::default(),
+            saving: Default::default(),
             remembered: String::new(),
             in_sight: None,
             jump: None,
@@ -1003,6 +1157,7 @@ mod test {
             confirm_close: false,
             pending_page: None,
             trail: Default::default(),
+            saving: Default::default(),
             remembered: String::new(),
             in_sight: None,
             jump: None,
@@ -1060,6 +1215,7 @@ mod test {
             confirm_close: false,
             pending_page: None,
             trail: Default::default(),
+            saving: Default::default(),
             remembered: String::new(),
             in_sight: None,
             jump: None,
@@ -1122,6 +1278,7 @@ mod test {
             confirm_close: false,
             pending_page: None,
             trail: Default::default(),
+            saving: Default::default(),
             remembered: String::new(),
             in_sight: None,
             jump: None,
@@ -1177,6 +1334,7 @@ mod test {
             confirm_close: false,
             pending_page: None,
             trail: Default::default(),
+            saving: Default::default(),
             remembered: String::new(),
             in_sight: None,
             jump: None,
@@ -1231,6 +1389,7 @@ mod test {
             confirm_close: false,
             pending_page: None,
             trail: Default::default(),
+            saving: Default::default(),
             remembered: String::new(),
             in_sight: None,
             jump: None,
@@ -1282,6 +1441,7 @@ mod test {
             confirm_close: false,
             pending_page: None,
             trail: Default::default(),
+            saving: Default::default(),
             remembered: String::new(),
             in_sight: None,
             jump: None,
@@ -1356,6 +1516,7 @@ mod test {
             confirm_close: false,
             pending_page: None,
             trail: Default::default(),
+            saving: Default::default(),
             remembered: String::new(),
             in_sight: None,
             jump: None,

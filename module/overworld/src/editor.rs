@@ -169,6 +169,8 @@ pub struct Editor {
     pictures: Vec<crate::bch_edit::TextureBlob>,
     /// The block was turned: it is written even when nothing can be undone.
     force_export: bool,
+    /// The objects and the tiles as the block was read or written the last time.
+    written: (Snapshot, Vec<crate::edit::Prop>),
 }
 
 /// What tells a mesh from the others when the meshes change places.
@@ -401,8 +403,10 @@ impl Editor {
             tileset: None,
             pictures: Vec::new(),
             force_export: false,
+            written: Default::default(),
         };
         editor.rebuild()?;
+        editor.mark_written();
         Ok(editor)
     }
 
@@ -1096,9 +1100,16 @@ impl Editor {
         Ok(removed)
     }
 
-    /// True when the block must be written even without a step of undo (it was turned).
-    pub fn must_export(&self) -> bool {
-        self.force_export
+    /// True when the block has changes that are not written (an edit, an undo, a turn).
+    pub fn pending(&self) -> bool {
+        let (instances, tiles) = &self.written.0;
+        self.force_export || self.instances != *instances || self.tiles != *tiles || self.props != self.written.1
+    }
+
+    /// The block is written as it is now.
+    pub fn mark_written(&mut self) {
+        self.written = ((self.instances.clone(), self.tiles.clone()), self.props.clone());
+        self.force_export = false;
     }
 
     pub fn undo_depth(&self) -> usize {

@@ -367,7 +367,7 @@ impl ScriptPage {
                     self.load(session.sd.as_ref());
                 }
                 let has_card = session.sd.is_some();
-                let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(true), import: Some(true), reset: Some(has_card && from_card), save: Some(has_card && dirty), ..Default::default() });
+                let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(true), import: Some(true), reset: Some(has_card && from_card), ..Default::default() });
                 self.history.buttons(ui, !self.text.is_empty());
                 if widget::button(ui, "Check") {
                     self.check();
@@ -379,9 +379,6 @@ impl ScriptPage {
                     self.import_text();
                 }
                 self.reset_open |= clicks.reset;
-                if let (true, Some(sd)) = (clicks.save, session.sd.as_ref()) {
-                    self.save(sd);
-                }
                 if dirty {
                     widget::badge(ui, "Not saved", color::AMBER);
                 } else if from_card {

@@ -539,7 +539,7 @@ impl SavePage {
                 for at in 0..POCKETS.len() {
                     data::set_pocket(work, at, &[]);
                 }
-                self.status = Some((true, "The Bag is empty. Undo gives the items back; Save writes the change.".to_string()));
+                self.status = Some((true, "The Bag is empty. Undo gives the items back.".to_string()));
             }
         });
         ui.add_space(4.0);

@@ -380,7 +380,7 @@ impl ShopPage {
             stock.items = read_items(&text);
             stock.pokemon.clear();
         }
-        self.status = Some((true, "Read. Save to keep it.".to_string()));
+        self.status = Some((true, "Read.".to_string()));
     }
 
     fn bar(&mut self, ui: &mut egui::Ui, sd: &SdCard) {
@@ -391,20 +391,17 @@ impl ShopPage {
                 let game = Stock::game(&self.shops[at]);
                 let different = self.stocks[&at] != game;
                 let any = !self.changed().is_empty();
-                let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(true), import: Some(true), reset: Some(different), save: Some(any), ..Default::default() });
+                let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(true), import: Some(true), reset: Some(different), ..Default::default() });
                 self.history.buttons(ui, true);
                 if clicks.reset {
                     self.stocks.insert(at, game);
-                    self.status = Some((true, "The list of the game is back. Save to keep it.".to_string()));
+                    self.status = Some((true, "The list of the game is back.".to_string()));
                 }
                 if clicks.export {
                     self.export(at);
                 }
                 if clicks.import {
                     self.import(Some(sd), at);
-                }
-                if clicks.save {
-                    self.save_all(sd);
                 }
                 if any {
                     widget::badge(ui, "Not saved", color::AMBER);

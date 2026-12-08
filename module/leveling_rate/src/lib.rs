@@ -472,7 +472,7 @@ impl LevelingRate {
         let changed = (0..self.rate_count()).any(|rate| self.to_save(rate));
         let mut clicks = widget::ActionClicks::default();
         ui.horizontal_wrapped(|ui| {
-            clicks = widget::action_bar(ui, widget::ActionBar { new: Some(("+ New leveling rate", can_save && !at_limit)), delete: Some(can_save && own_rate), export: Some(true), import: Some(can_save), reset: Some(can_save), save: Some(can_save && changed), ..Default::default() });
+            clicks = widget::action_bar(ui, widget::ActionBar { new: Some(("+ New leveling rate", can_save && !at_limit)), delete: Some(can_save && own_rate), export: Some(true), import: Some(can_save), reset: Some(can_save), ..Default::default() });
             self.history.buttons(ui, true);
             if changed {
                 widget::badge(ui, "Not saved", color::AMBER);
@@ -740,7 +740,7 @@ impl LevelingRate {
         let original = self.romfs.as_ref().and_then(|romfs| romfs.curve(self.rate)).cloned();
         if let (Some(table), Some(curve)) = (self.table.as_mut(), original) {
             table.set_curve(self.rate, curve);
-            self.status = Some((true, "The table comes from the romfs again. Save to write it on the SD card.".into()));
+            self.status = Some((true, "The table comes from the romfs again.".into()));
         } else if self.rate >= LEVELING_RATE.len() {
             self.status = Some((false, "This custom leveling rate does not exist in the romfs.".into()));
         }
@@ -761,7 +761,7 @@ impl LevelingRate {
         }
         self.added.push(new_id);
         self.rate = new_id;
-        self.status = Some((true, format!("Leveling rate {new_id} was added. Edit its curve and click Save.")));
+        self.status = Some((true, format!("Leveling rate {new_id} was added. Edit its curve.")));
     }
 
     /// Deletes the open rate when it is an added one that no Pokémon uses: its file and its name leave the SD card at once.
@@ -983,9 +983,6 @@ impl Module for LevelingRate {
         self.reset_open |= clicks.reset;
         if widget::reset_window(ui.ctx(), &mut self.reset_open, "The leveling rate that is open", &mut []) {
             self.reset();
-        }
-        if clicks.save {
-            self.save(session);
         }
         ui.add_space(8.0);
         let wide = ui.available_width() >= 760.0 + LIST_CARD_WIDTH;

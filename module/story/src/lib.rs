@@ -272,12 +272,12 @@ impl StoryPage {
         });
         self.forget_buffers();
         self.status = Some(match result {
-            Ok(changed) => (true, format!("Read {changed} changed lines. Save to keep them.")),
+            Ok(changed) => (true, format!("Read {changed} changed lines.")),
             Err(message) => (false, message),
         });
     }
 
-    fn bar(&mut self, ui: &mut egui::Ui, sd: &SdCard, key: (usize, usize)) {
+    fn bar(&mut self, ui: &mut egui::Ui, key: (usize, usize)) {
         widget::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let different = match (self.files.get(&key), self.romfs(key.0, key.1)) {
@@ -285,13 +285,13 @@ impl StoryPage {
                     _ => false,
                 };
                 let any = !self.changed_keys().is_empty();
-                let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(true), import: Some(true), reset: Some(different), save: Some(any), ..Default::default() });
+                let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(true), import: Some(true), reset: Some(different), ..Default::default() });
                 self.history.buttons(ui, true);
                 if clicks.reset {
                     if let Some(game) = self.romfs(key.0, key.1) {
                         self.files.insert(key, game);
                         self.forget_buffers();
-                        self.status = Some((true, "The texts of the game are back. Save to keep them.".to_string()));
+                        self.status = Some((true, "The texts of the game are back.".to_string()));
                     }
                 }
                 if clicks.export {
@@ -299,9 +299,6 @@ impl StoryPage {
                 }
                 if clicks.import {
                     self.import(key);
-                }
-                if clicks.save {
-                    self.save(sd);
                 }
                 if any {
                     widget::badge(ui, "Not saved", color::AMBER);
@@ -435,7 +432,7 @@ impl Module for StoryPage {
             self.buffers_of = Some(key);
             self.forget_buffers();
         }
-        self.bar(ui, &sd, key);
+        self.bar(ui, key);
         ui.add_space(6.0);
         self.picker_card(ui);
         if visible {

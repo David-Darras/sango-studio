@@ -827,7 +827,6 @@ enum Action {
     Undo,
     Redo,
     Nudge([f32; 3]),
-    Export,
     /// Write the blocks that are drawn as a .glb file.
     ExportModels,
     /// Read a .glb file that a 3D program wrote again, and put the objects of the block where it left them.
@@ -916,6 +915,8 @@ pub struct Viewer {
     scripts_dirty: bool,
     /// The events changed since they were written: they are written when the mouse is up.
     events_dirty: bool,
+    /// The grid of the world changed and is not written yet.
+    matrix_dirty: bool,
     /// Fill: only the tiles that are free to walk.
     fill_free_only: bool,
     /// The event that was copied (Ctrl+C with an event selected).
@@ -1143,6 +1144,7 @@ impl Viewer {
             clipboard_extra: None,
             event_clip: None,
             events_dirty: false,
+            matrix_dirty: false,
             plugin_folder_text: plugin_folder.to_string_lossy().to_string(),
             newmap_cell: (0, 0),
             newmap_share: false,
@@ -1426,7 +1428,7 @@ impl Viewer {
             }
             Confirm::FlattenBlock => {
                 self.status = match self.editor.flatten_ground() {
-                    Ok(()) => "The terrain is flat. (Undo with Ctrl+Z.) Save to write the block.".into(),
+                    Ok(()) => "The terrain is flat. (Undo with Ctrl+Z.)".into(),
                     Err(message) => format!("Cannot flatten the terrain: {message}"),
                 };
                 self.heights = None;
@@ -1728,7 +1730,7 @@ impl Viewer {
                         Ok(_) => {
                             self.ev.matrix = Some(layout);
                             self.ev.neigh_key = None;
-                            format!("The cell ({c}, {r}) is empty. Save, then start the game again.")
+                            format!("The cell ({c}, {r}) is empty. Start the game again.")
                         }
                         Err(message) => format!("Cannot empty the cell: {message}"),
                     };
@@ -1863,7 +1865,7 @@ impl Viewer {
             events::write_matrix_override(&self.arc_dir, &sd, at.matrix, &layout)?;
             // 3. The file of the map: a copy of the file of a real map of the world, with no event.
             events::write_zone_pack(&self.arc_dir, &sd, zone, template, &MapEvents::default())?;
-            Ok(format!("The map {zone} is made in the cell ({c}, {r}) of the world {}, with the block {block}{}. It has no name yet (the game calls it as the map {zone} of the test world). {pictures} Save, then start the game again.", at.matrix, if self.newmap_share { format!(" (shared with the block {source})") } else { format!(", a copy of the block {source}") }))
+            Ok(format!("The map {zone} is made in the cell ({c}, {r}) of the world {}, with the block {block}{}. It has no name yet (the game calls it as the map {zone} of the test world). {pictures} Start the game again.", at.matrix, if self.newmap_share { format!(" (shared with the block {source})") } else { format!(", a copy of the block {source}") }))
         })();
         match result {
             Ok(message) => {
@@ -2038,7 +2040,7 @@ impl Viewer {
             self.events_save();
         }
         self.refresh(frame);
-        self.status = format!("Block {} is clear: no object, no grass, no ledge, {doors} door models, {removed} events taken away. Save to write the block.", self.editor.block_id());
+        self.status = format!("Block {} is clear: no object, no grass, no ledge, {doors} door models, {removed} events taken away.", self.editor.block_id());
     }
 
     /// Gives a block back to the game: its file is taken off the SD card and
@@ -2204,7 +2206,7 @@ impl Viewer {
                     self.heights = Some(self.ground_heights());
                     self.refresh(frame);
                 }
-                self.status = format!("What went out of the block is cut ({removed} triangles, and the objects outside). Save to write the block. Restore the original block to go back.");
+                self.status = format!("What went out of the block is cut ({removed} triangles, and the objects outside). Restore the original block to go back.");
             }
             Err(message) => self.status = format!("Cannot cut the block: {message}"),
         }
@@ -2243,28 +2245,25 @@ impl Viewer {
                     self.heights = Some(self.ground_heights());
                     self.refresh(frame);
                 }
-                self.status = format!("{}The block is turned (ground, objects, grass, collision, tiles, door models). The events (characters, signs, warps, triggers) did not turn. Turn it the other way to go back. Save to write the block.", shared.map_or(String::new(), |b| format!("This cell has its own block now ({b}); the other cells keep theirs. ")));
+                self.status = format!("{}The block is turned (ground, objects, grass, collision, tiles, door models). The events (characters, signs, warps, triggers) did not turn. Turn it the other way to go back.", shared.map_or(String::new(), |b| format!("This cell has its own block now ({b}); the other cells keep theirs. ")));
             }
             Err(message) => self.status = format!("Cannot turn the block: {message}"),
         }
     }
 
-    /// Writes the open block and the other blocks that have changes.
-    fn export_all(&mut self) -> Result<String, String> {
-        self.events_save_with(false);
+    /// Writes the blocks that have changes. A block that cannot be written waits for its next change.
+    fn write_blocks(&mut self) -> Result<(), String> {
         let dir = &self.export_dir;
-        let mut message = self.editor.export(dir)?;
-        let mut others = 0;
-        for (id, editor) in &self.world {
-            if editor.can_undo() || editor.can_redo() || editor.must_export() {
-                editor.export(dir).map_err(|e| format!("block {id}: {e}"))?;
-                others += 1;
+        let mut result = Ok(());
+        for editor in std::iter::once(&mut self.editor).chain(self.world.values_mut()) {
+            if editor.pending() {
+                editor.mark_written();
+                if let Err(message) = editor.export(dir) {
+                    result = Err(format!("block {}: {message}", editor.block_id()));
+                }
             }
         }
-        if others > 0 {
-            message += &format!("; {others} other blocks written too");
-        }
-        Ok(message)
+        result
     }
 
     /// The block of the world under a ray, when it is not the open block: the
@@ -2792,14 +2791,6 @@ impl Viewer {
                     Err(message) => format!("Cannot import the map: {message}"),
                 };
             }
-            Action::Export => {
-                let result = self.export_all();
-                self.status = match result {
-                    Ok(message) => message,
-                    Err(message) => format!("Save failed: {message}"),
-                };
-                return;
-            }
             Action::Duplicate => {
                 if self.selected.is_empty() {
                     return;
@@ -2833,7 +2824,7 @@ impl Viewer {
                     let n = self.events_copy_with_objects(low, high, delta);
                     let w = self.copy_walls(low, high, delta);
                     if n > 0 || w > 0 {
-                        self.status = format!("Copied next to the original with {n} events (door...) and {w} blocked tiles (save the events to keep them).");
+                        self.status = format!("Copied next to the original with {n} events (door...) and {w} blocked tiles.");
                     }
                 }
             }
@@ -2930,7 +2921,7 @@ impl Viewer {
                     let n = self.events_follow_objects(low, high, delta);
                     let w = self.move_walls(low, high, delta);
                     if n > 0 || w > 0 {
-                        self.status = format!("Moved. {n} events and {w} wall tiles moved with the objects (save the events to keep them).");
+                        self.status = format!("Moved. {n} events and {w} wall tiles moved with the objects.");
                     }
                 }
             }
@@ -3229,14 +3220,14 @@ impl Viewer {
             if let (Some(furniture), Some((new_low, new_high))) = (self.pending_extra.take(), self.selection_box()) {
                 let (n, w) = self.paste_furniture(&furniture, new_low, new_high);
                 if n > 0 || w > 0 {
-                    self.status = format!("Placed with {n} events and door models and {w} blocked tiles (save the events to keep them).");
+                    self.status = format!("Placed with {n} events and door models and {w} blocked tiles.");
                 }
             }
         } else if ok {
             let n = self.events_follow_objects(low, high, delta);
             let w = self.move_walls(low, high, delta);
             if n > 0 || w > 0 {
-                self.status = format!("Placed. {n} events and {w} wall tiles moved with the objects (save the events to keep them).");
+                self.status = format!("Placed. {n} events and {w} wall tiles moved with the objects.");
             }
         }
         self.refresh(frame);
@@ -3827,7 +3818,12 @@ impl Viewer {
         }
         self.refresh_neighbours(frame);
         self.track_history();
-        // The events are written as soon as the mouse is up: no button to press.
+        // The blocks, the events and the scripts are written as soon as the mouse is up: no button to press.
+        if !self.stroking && !ctx.input(|i| i.pointer.any_down()) {
+            if let Err(message) = self.write_blocks() {
+                self.status = format!("Save failed: {message}");
+            }
+        }
         if self.scripts_dirty && !ctx.input(|i| i.pointer.any_down()) {
             self.scripts_dirty = false;
             if let Err(message) = crate::scripts::write(&self.export_dir, &self.scripts) {
@@ -3837,6 +3833,14 @@ impl Viewer {
         if self.events_dirty && !ctx.input(|i| i.pointer.any_down()) {
             self.events_dirty = false;
             self.events_save_with(false);
+        }
+        if self.matrix_dirty && !ctx.input(|i| i.pointer.any_down()) {
+            self.matrix_dirty = false;
+            if let (Some(at), Some(matrix)) = (self.ev.at(), self.ev.matrix.as_ref()) {
+                if let Err(message) = events::write_matrix_override(&self.arc_dir, &self.export_dir, at.matrix, matrix) {
+                    self.status = format!("Cannot write the matrix: {message}");
+                }
+            }
         }
         if self.ev.neigh_key.is_none() && self.draws_around() {
             // The blocks around are still being opened.

@@ -689,7 +689,7 @@ impl EffectPage {
                 let notes = widget::ActionNotes { new: "Makes a new effect: a copy of an effect that you change. A choreography can use it.", ..Default::default() };
                 let is_new = self.file >= count && self.file >= 1;
                 let is_new = is_new && !limited;
-                let clicks = widget::action_bar(ui, widget::ActionBar { new: (!limited).then_some(("+ New", has_card)), delete: is_new.then_some(has_card), export: Some(self.effect.is_some()), import: Some(true), reset: Some(has_card && from_card), save: Some(has_card && dirty), notes, ..Default::default() });
+                let clicks = widget::action_bar(ui, widget::ActionBar { new: (!limited).then_some(("+ New", has_card)), delete: is_new.then_some(has_card), export: Some(self.effect.is_some()), import: Some(true), reset: Some(has_card && from_card), notes, ..Default::default() });
                 if clicks.new {
                     self.new_window = Some(self.file);
                 }
@@ -730,7 +730,7 @@ impl EffectPage {
                                 self.effect = Some(effect);
                                 self.layer = 0;
                                 self.forget_textures();
-                                self.status = Some((true, "Imported. Save to keep it.".to_string()));
+                                self.status = Some((true, "Imported.".to_string()));
                             }
                             Err(message) => self.status = Some((false, format!("This file is not an effect: {message}"))),
                         },
@@ -739,9 +739,6 @@ impl EffectPage {
                     }
                 }
                 self.reset_open |= clicks.reset;
-                if let (true, Some(sd)) = (clicks.save, session.sd.as_ref()) {
-                    self.save(sd);
-                }
                 if dirty {
                     widget::badge(ui, "Not saved", color::AMBER);
                 } else if from_card {
@@ -926,7 +923,7 @@ fn import_picture(effect: &mut Effect, place: usize) -> Option<(bool, String)> {
         effect.set_picture_rgba(place, image.as_raw())
     });
     Some(match result {
-        Ok(()) => (true, format!("Imported {}. Save to keep it.", path.display())),
+        Ok(()) => (true, format!("Imported {}.", path.display())),
         Err(message) => (false, message),
     })
 }

@@ -332,7 +332,6 @@ impl ZonePage {
                         export: Some(self.store.is_some()),
                         import: Some(card),
                         reset: Some(card),
-                        save: Some(card && dirty),
                         notes: widget::ActionNotes { export: "Writes the settings of all the maps in a CSV file.", import: "Reads a CSV file of settings of maps and writes the maps that change.", reset: "Puts this map back to the game: choose the parts in the window.", ..Default::default() },
                         ..Default::default()
                     },
@@ -368,9 +367,6 @@ impl ZonePage {
             self.import(sd);
         }
         self.reset_open |= clicks.reset;
-        if let (true, Some(sd)) = (clicks.save, sd) {
-            self.save(sd);
-        }
     }
 
     fn windows(&mut self, ctx: &egui::Context, sd: Option<&SdCard>) {

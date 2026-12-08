@@ -73,7 +73,7 @@ impl Store {
         self.list.iter().filter(|a| a.is_game()).map(|a| a.id as usize).collect()
     }
 
-    /// Puts the rules of an ability of the game in the list: they are saved with the next "Save".
+    /// Puts the rules of an ability of the game in the list: the next save writes them.
     pub fn insert(&mut self, ability: CustomAbility) {
         self.list.retain(|a| a.id != ability.id);
         self.list.push(ability);

@@ -142,7 +142,7 @@ impl Type {
         match self.list.add("New type", colour) {
             Some(id) => {
                 self.chart.clear_type(id);
-                self.status = Some((true, format!("The type {id} was added. Change its name on the left of its row, its effects in its row and its column, then Save.")));
+                self.status = Some((true, format!("The type {id} was added. Change its name on the left of its row, its effects in its row and its column.")));
             }
             None => self.status = Some((false, "The list of the new types is full.".into())),
         }
@@ -193,7 +193,6 @@ impl Type {
 
     /// The buttons and the state.
     fn top_bar(&mut self, ui: &mut egui::Ui, session: &Session) {
-        let mut save = false;
         let mut reset_more = false;
         let mut export = false;
         let mut import = false;
@@ -208,7 +207,6 @@ impl Type {
                         export: Some(true),
                         import: Some(has_card),
                         reset: Some(has_card),
-                        save: has_card.then(|| self.unsaved()),
                         all: true,
                         notes: widget::ActionNotes {
                             new: "Adds a type with the effects ×1 against every type. Then you change it like the other types.",
@@ -220,7 +218,7 @@ impl Type {
                         ..Default::default()
                     },
                 );
-                (add, export, import, reset_more, save) = (clicks.new, clicks.export, clicks.import, clicks.reset, clicks.save);
+                (add, export, import, reset_more) = (clicks.new, clicks.export, clicks.import, clicks.reset);
                 self.history.buttons(ui, true);
                 if self.dirty() {
                     widget::badge(ui, "Not saved", color::AMBER);
@@ -248,9 +246,6 @@ impl Type {
         }
         if import {
             self.tools.import_open = true;
-        }
-        if save {
-            self.save(session);
         }
     }
 
@@ -550,7 +545,7 @@ impl Type {
                 if widget::button(ui, "Use this icon") {
                     let pixels = draw::make_icon(&drawer.text, drawer.left.map(|c| c as u8), drawer.right.map(|c| c as u8), drawer.stars);
                     self.status = Some(match self.icons.import_rgba(drawer.id, drawer.language, &pixels) {
-                        Ok(()) => (true, "Icon drawn. Save writes it on the SD card.".to_string()),
+                        Ok(()) => (true, "Icon drawn.".to_string()),
                         Err(message) => (false, message),
                     });
                     done = true;
@@ -574,7 +569,7 @@ impl Type {
             IconAction::Import => {
                 if let Some(path) = rfd::FileDialog::new().add_filter("PNG image", &["png"]).pick_file() {
                     self.status = Some(match self.icons.import(id, language, &path) {
-                        Ok(()) => (true, "Icon imported. Save writes it on the SD card.".to_string()),
+                        Ok(()) => (true, "Icon imported.".to_string()),
                         Err(message) => (false, message),
                     });
                 }

@@ -328,8 +328,8 @@ impl TitlePage {
             let Some(path) = rfd::FileDialog::new().set_title("Import options of the title screen").add_filter("Settings", &["ini"]).pick_file() else { return };
             self.status = Some(match std::fs::read_to_string(&path) {
                 Ok(text) => match self.options.take(&text) {
-                    0 => (true, "Imported. Save to put it on the SD card.".to_string()),
-                    wrong => (true, format!("Imported. Save to put it on the SD card. {wrong} line(s) that are not understood are left out.")),
+                    0 => (true, "Imported.".to_string()),
+                    wrong => (true, format!("Imported. {wrong} line(s) that are not understood are left out.")),
                 },
                 Err(error) => (false, format!("{}: {error}", path.display())),
             });
@@ -352,7 +352,7 @@ impl TitlePage {
                     if let Some(doc) = &mut self.doc {
                         doc[screen] = sequence;
                         self.selected[screen] = None;
-                        self.status = Some((true, "Imported. Save to put it on the SD card.".to_string()));
+                        self.status = Some((true, "Imported.".to_string()));
                     }
                 }
                 Err(message) => self.status = Some((false, message)),
@@ -466,7 +466,6 @@ impl TitlePage {
                         export: files.then_some(self.store.is_some()),
                         import: files.then_some(card),
                         reset: Some(card),
-                        save: Some(card && unsaved),
                         notes: widget::ActionNotes { export, import, reset: "Puts the title screen back to the game: choose the parts in the window.", ..Default::default() },
                         ..Default::default()
                     },
@@ -540,9 +539,6 @@ impl TitlePage {
             // What the open tab shows is checked first.
             self.reset_parts = [self.tab == PICTURES, false, self.tab == 2, self.tab == POKEMON || self.tab == 3, self.tab == OPTIONS];
             self.reset_open = true;
-        }
-        if let (true, Some(sd)) = (clicks.save, sd) {
-            self.save_all(sd);
         }
         let [chosen, pictures, top, bottom, options] = &mut self.reset_parts;
         if widget::reset_window(ui.ctx(), &mut self.reset_open, "The title screen", &mut [("Chosen picture", chosen), ("All the pictures", pictures), ("Top screen", top), ("Bottom screen and its Pokémon", bottom), ("Options", options)]) {
@@ -1026,7 +1022,7 @@ impl Module for TitlePage {
             if widget::tabs(ui, "title", &TABS, &mut self.tab) {
                 self.drag = None;
             }
-            widget::checkbox(ui, &mut self.preview_on, "Preview").on_hover_text("Plays the two screens of the title screen beside the tabs, with the changes that are not saved yet.");
+            widget::checkbox(ui, &mut self.preview_on, "Preview").on_hover_text("Plays the two screens of the title screen beside the tabs.");
         });
         ui.add_space(6.0);
         if self.preview_on && self.tab != OPTIONS && ui.available_width() > 900.0 {

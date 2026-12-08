@@ -133,18 +133,18 @@ impl Dynamic {
         self.status = Some(match std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display())).and_then(|bytes| CameraFile::parse(bytes).ok_or_else(|| "This is not a camera file of the game.".to_string())) {
             Ok(file) => {
                 self.file = Some(file);
-                (true, format!("Imported {}. Save to keep it.", path.display()))
+                (true, format!("Imported {}.", path.display()))
             }
             Err(message) => (false, message),
         });
     }
 
-    fn tool_bar(&mut self, ui: &mut egui::Ui, sd: &SdCard) {
+    fn tool_bar(&mut self, ui: &mut egui::Ui) {
         widget::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let changed = self.file != self.saved;
                 let different = self.file.as_ref().is_some_and(|f| f.bytes() != self.game.as_slice());
-                let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(self.file.is_some()), import: Some(self.file.is_some()), reset: Some(different), save: Some(changed), ..Default::default() });
+                let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(self.file.is_some()), import: Some(self.file.is_some()), reset: Some(different), ..Default::default() });
                 self.history.buttons(ui, true);
                 if clicks.export {
                     self.export();
@@ -154,10 +154,7 @@ impl Dynamic {
                 }
                 if clicks.reset {
                     self.file = CameraFile::parse(self.game.clone());
-                    self.status = Some((true, "The file of the game is back. Save to keep it.".to_string()));
-                }
-                if clicks.save {
-                    self.save(sd);
+                    self.status = Some((true, "The file of the game is back.".to_string()));
                 }
                 if changed {
                     widget::badge(ui, "Not saved", color::AMBER);
@@ -375,7 +372,7 @@ impl Dynamic {
         if self.loaded != Some(self.chosen) && !self.entries.is_empty() {
             self.load(&sd);
         }
-        self.tool_bar(ui, &sd);
+        self.tool_bar(ui);
         if self.file.is_none() {
             ui.add_space(6.0);
             widget::missing_card(ui, "The archive of the cameras is not in the dump.");

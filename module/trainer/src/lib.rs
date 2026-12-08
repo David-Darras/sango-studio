@@ -365,9 +365,17 @@ impl Trainer {
         }
     }
 
-    /// The window that asks what to do with the changes of the open trainer when the user chooses another trainer.
+    /// Writes the open trainer and opens the other one. The question comes only when the trainer cannot be written.
     fn pending_dialog(&mut self, ctx: &egui::Context, session: &Session) {
         let Some(next) = self.pending else { return };
+        if let (Some(sd), false) = (session.sd.as_ref(), matches!(self.status, Some((false, _)))) {
+            self.save(sd);
+            if !self.dirty() {
+                self.trainer = next;
+                self.pending = None;
+                return;
+            }
+        }
         let current = self.open.as_ref().map_or(0, |open| open.id);
         let mut answer = None;
         egui::Window::new("Changes not saved").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)).show(ctx, |ui| {
@@ -857,7 +865,7 @@ impl Trainer {
                 self.trainer_picker(ui);
                 clicks = widget::action_bar(
                     ui,
-                    widget::ActionBar { new: Some(("+ New trainer", has_card && self.open.is_some())), export: Some(true), import: Some(has_card), reset: Some(has_card && self.open.is_some()), save: Some(has_card && dirty), ..Default::default() },
+                    widget::ActionBar { new: Some(("+ New trainer", has_card && self.open.is_some())), export: Some(true), import: Some(has_card), reset: Some(has_card && self.open.is_some()), ..Default::default() },
                 );
                 self.history.buttons(ui, self.open.is_some());
                 if dirty {
@@ -879,9 +887,6 @@ impl Trainer {
         let Some(sd) = session.sd.as_ref() else { return };
         if clicks.new {
             self.new_trainer(sd);
-        }
-        if clicks.save {
-            self.save(sd);
         }
         self.export_open |= clicks.export;
         self.import_open |= clicks.import;

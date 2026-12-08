@@ -616,7 +616,7 @@ impl Module for LayoutPage {
         // ---- The toolbar and the screen (center) ----
         let mut reset_asked = false;
         ui.horizontal_wrapped(|ui| {
-            let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(true), import: Some(true), reset: Some(open.replaced), save: Some(open.dirty), ..Default::default() });
+            let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(true), import: Some(true), reset: Some(open.replaced), ..Default::default() });
             match sango_ui::history::buttons(ui, !open.undo.is_empty(), !open.redo.is_empty()) {
                 Some(sango_ui::history::Step::Undo) => open.undo(),
                 Some(sango_ui::history::Step::Redo) => open.redo(),
@@ -638,16 +638,13 @@ impl Module for LayoutPage {
                             open.redo.clear();
                             open.forget_textures(None);
                             open.dirty = true;
-                            self.status = Some((true, "Imported. Save to keep it.".to_string()));
+                            self.status = Some((true, "Imported.".to_string()));
                         }
                         Err(message) => self.status = Some((false, message)),
                     },
                     Some(Err(message)) => self.status = Some((false, message)),
                     None => {}
                 }
-            }
-            if clicks.save {
-                action = Some(Action::Save);
             }
             reset_asked = clicks.reset;
             if open.dirty {

@@ -172,7 +172,7 @@ impl Store {
         self.list.keys().copied().collect()
     }
 
-    /// Puts the rules of an id in the list: they are saved with the next "Save".
+    /// Puts the rules of an id in the list: the next save writes them.
     pub fn insert(&mut self, id: u16, rules: Vec<Rule>) {
         self.list.insert(id, rules);
     }
@@ -236,7 +236,7 @@ pub fn rules_ui(ui: &mut egui::Ui, kind: &Kind, id: u16, rules: &mut Vec<Rule>) 
 }
 
 /// The reactions of a move or of an item of the game. Without a file, the game runs its own code: the page shows `preset`, the
-/// code of the game as rules, or else `reason`. The first change of the preset puts the rules in the store: "Save" writes the file,
+/// code of the game as rules, or else `reason`. The first change of the preset puts the rules in the store: the save writes the file,
 /// and then the plugin runs the rules in place of the code of the game. Gives a message for the status line, when there is one.
 pub fn reactions_tab(ui: &mut egui::Ui, store: &mut Store, draft: &mut Option<(u16, Vec<Rule>)>, id: u16, preset: Option<Vec<Rule>>, reason: &str, sd: Option<&SdCard>) -> Option<(bool, String)> {
     let kind = store.kind;
@@ -254,7 +254,7 @@ pub fn reactions_tab(ui: &mut egui::Ui, store: &mut Store, draft: &mut Option<(u
             *draft = preset.clone().map(|rules| (id, rules));
         }
         match draft.as_mut() {
-            // The code of the game as rules: a change makes a file at the next "Save".
+            // The code of the game as rules: a change makes a file at the next save.
             Some((_, rules)) => rules_ui(ui, kind, id, rules),
             None => {
                 ui.label(egui::RichText::new(reason).color(color::AMBER));

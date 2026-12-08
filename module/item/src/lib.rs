@@ -356,7 +356,6 @@ impl Item {
     /// The picker, the buttons and the state.
     fn top_bar(&mut self, ui: &mut egui::Ui, session: &Session) {
         let before = self.item;
-        let mut save = false;
         let mut reset_more = false;
         let mut export = false;
         let mut import = false;
@@ -382,7 +381,6 @@ impl Item {
                         export: Some(self.garc.is_some()),
                         import: Some(has_card),
                         reset: Some(has_card && !own),
-                        save: (self.data.is_some() && session.sd.is_some()).then(|| self.unsaved()),
                         notes: widget::ActionNotes {
                             new: "Adds an item that starts like this one (the same data). Then you change it like the other items.",
                             delete: "Deletes this new item.",
@@ -393,7 +391,7 @@ impl Item {
                         all: false,
                     },
                 );
-                (add, delete, export, import, reset_more, save) = (clicks.new, clicks.delete, clicks.export, clicks.import, clicks.reset, clicks.save);
+                (add, delete, export, import, reset_more) = (clicks.new, clicks.delete, clicks.export, clicks.import, clicks.reset);
                 self.history.buttons(ui, self.loaded.is_some() && self.data.is_some());
                 if self.data.is_some() && self.dirty() {
                     widget::badge(ui, "Not saved", color::AMBER);
@@ -431,9 +429,6 @@ impl Item {
         }
         if import {
             self.tools.import_open = true;
-        }
-        if save {
-            self.save(session);
         }
     }
 

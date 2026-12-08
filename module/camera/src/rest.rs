@@ -110,17 +110,14 @@ impl Static {
         });
     }
 
-    fn bar(&mut self, ui: &mut egui::Ui, sd: &SdCard) {
+    fn bar(&mut self, ui: &mut egui::Ui) {
         widget::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let changed = self.places != self.saved;
-                let clicks = widget::action_bar(ui, widget::ActionBar { reset: Some(self.places != Places::game()), save: Some(changed), ..Default::default() });
+                let clicks = widget::action_bar(ui, widget::ActionBar { reset: Some(self.places != Places::game()), ..Default::default() });
                 if clicks.reset {
                     self.places = Places::game();
-                    self.status = Some((true, "The numbers of the game are back. Save to keep them.".to_string()));
-                }
-                if clicks.save {
-                    self.save(sd);
+                    self.status = Some((true, "The numbers of the game are back.".to_string()));
                 }
                 if changed {
                     widget::badge(ui, "Not saved", color::AMBER);
@@ -230,7 +227,7 @@ impl Static {
         if self.loaded_for.as_deref() != Some(sd.root()) {
             self.load(&sd);
         }
-        self.bar(ui, &sd);
+        self.bar(ui);
         ui.add_space(6.0);
         ui.columns(2, |columns| {
             self.chooser(&mut columns[0]);

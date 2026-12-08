@@ -246,9 +246,6 @@ impl Viewer {
         }
         let (ctrl, shift, alt) = ctx.input(|i| (i.modifiers.command, i.modifiers.shift, i.modifiers.alt));
         let pressed = |key: egui::Key| ctx.input(|i| i.key_pressed(key));
-        if ctrl && pressed(egui::Key::S) {
-            cmd.action = Some(Action::Export);
-        }
         if ctrl && shift && pressed(egui::Key::O) {
             cmd.action = Some(Action::ImportModels);
         }
@@ -326,9 +323,6 @@ impl Viewer {
                         cmd.action = Some(Action::ImportModels);
                     }
                     ui.separator();
-                    if menu_item(ui, "Save the block", "Ctrl+S", true) {
-                        cmd.action = Some(Action::Export);
-                    }
                     ui.separator();
                     if menu_item(ui, "Quit", "", true) {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -454,10 +448,6 @@ impl Viewer {
                 if ui.add_enabled(self.can_redo(), egui::Button::new("Redo").min_size(egui::vec2(56.0, 28.0))).on_hover_text("Redo (Ctrl+Y)").clicked() {
                     cmd.action = Some(Action::Redo);
                 }
-                ui.separator();
-                if ui.add(egui::Button::new("Save").min_size(egui::vec2(66.0, 28.0))).on_hover_text("Save the block (Ctrl+S)").clicked() {
-                    cmd.action = Some(Action::Export);
-                }
             });
             ui.add_space(2.0);
         });
@@ -542,7 +532,7 @@ impl Viewer {
                     ],
                 ),
                 ("When an event is selected", &[("Click", "select an event (a character, a warp, a sign...)"), ("G then click", "move it to a tile"), ("Arrows", "move one tile"), ("Delete", "remove it")]),
-                ("Project", &[("Ctrl+Shift+E / Ctrl+Shift+O", "export the blocks that are drawn as a 3D model (glTF) / bring back the objects that a 3D program moved"), ("Ctrl+S", "save"), ("Ctrl+Z / Ctrl+Y", "undo / redo")]),
+                ("Project", &[("Ctrl+Shift+E / Ctrl+Shift+O", "export the blocks that are drawn as a 3D model (glTF) / bring back the objects that a 3D program moved"), ("Ctrl+Z / Ctrl+Y", "undo / redo")]),
             ];
             for (title, list) in rows {
                 ui.label(section_title(title));

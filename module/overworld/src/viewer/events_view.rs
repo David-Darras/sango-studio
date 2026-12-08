@@ -744,7 +744,7 @@ impl Viewer {
             }
         }
         if moved > 0 && self.editor.set_props(props).is_ok() {
-            self.status = format!("{} The door model of the warp moved with it (save the block to keep it).", self.status);
+            self.status = format!("{} The door model of the warp moved with it.", self.status);
         }
     }
 
@@ -1787,19 +1787,12 @@ impl Viewer {
                         }
                     }
                 }
-                ui.horizontal(|ui| {
-                    if ui.button("Save the world blocks").on_hover_text("Every map that uses this grid gets the new blocks").clicked() {
-                        self.status = match events::write_matrix_override(&self.arc_dir, &self.export_dir, at.matrix, &matrix) {
-                            Ok(message) => format!("Matrix {} written in {message}. Start the game again.", at.matrix),
-                            Err(e) => format!("Cannot write the matrix: {e}"),
-                        };
-                    }
-                    if ui.button("Reset the world blocks").clicked() {
-                        self.confirm = Some(super::chrome::Confirm::ResetMatrix);
-                    }
-                });
+                if ui.button("Reset the world blocks").clicked() {
+                    self.confirm = Some(super::chrome::Confirm::ResetMatrix);
+                }
             });
         self.ev.matrix = Some(matrix);
+        self.matrix_dirty |= changed;
         changed
     }
 
@@ -1947,10 +1940,7 @@ impl Viewer {
             };
         }
         ui.horizontal(|ui| {
-            if ui.button("Save the events").on_hover_text("Saves the events of the maps").clicked() {
-                self.events_save();
-            }
-            if ui.button("Read again").on_hover_text("Reads the events of the file again (the changes that you did not save are lost)").clicked() {
+            if ui.button("Read again").on_hover_text("Reads the events of the file again").clicked() {
                 self.events_load_map();
                 changed = true;
             }
@@ -2198,7 +2188,7 @@ fn prop_fields(ui: &mut egui::Ui, d: &mut crate::edit::Prop) -> bool {
     c |= number(ui, "Scale x", &mut d.scale[0]);
     c |= number(ui, "Scale y", &mut d.scale[1]);
     c |= number(ui, "Scale z", &mut d.scale[2]);
-    ui.label("The props are saved with the block: use Save the block.");
+    ui.label("The props are saved with the block: they go with it.");
     c
 }
 

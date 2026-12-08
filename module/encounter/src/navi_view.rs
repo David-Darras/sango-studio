@@ -170,7 +170,7 @@ impl NaviView {
         let mut clicks = widget::ActionClicks::default();
         widget::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                clicks = widget::action_bar(ui, widget::ActionBar { reset: Some(from_card || changed), save: Some(unsaved), ..Default::default() });
+                clicks = widget::action_bar(ui, widget::ActionBar { reset: Some(from_card || changed), ..Default::default() });
                 if unsaved {
                     widget::badge(ui, "Not saved", color::AMBER);
                 } else if from_card {
@@ -184,19 +184,6 @@ impl NaviView {
             }
         });
         let mut message = None;
-        if clicks.save {
-            if let Some(navi) = self.navi.as_mut() {
-                message = Some(match navi.save() {
-                    Ok(size) => {
-                        if let Some(sd) = session.sd.as_ref() {
-                            let _ = sd.mark_changed("dexnav/0.bin");
-                        }
-                        (true, if size == 0 { "The DexNav of the game is back.".to_string() } else { format!("Saved ({size} bytes). Restart the game to see the change.") })
-                    }
-                    Err(e) => (false, e),
-                });
-            }
-        }
         self.reset_open |= clicks.reset;
         if widget::reset_window(ui.ctx(), &mut self.reset_open, "The DexNav", &mut []) {
             if let Some(navi) = self.navi.as_mut() {
@@ -302,7 +289,7 @@ impl NaviView {
                     if widget::button(ui, "Import") {
                         if let Some(path) = rfd::FileDialog::new().add_filter("PNG", &["png"]).pick_file() {
                             message = Some(match self.import(at, &path) {
-                                Ok(()) => (true, "The picture is changed. Save the DexNav to use it in the game.".to_string()),
+                                Ok(()) => (true, "The picture is changed.".to_string()),
                                 Err(e) => (false, e),
                             });
                         }
@@ -388,7 +375,7 @@ impl NaviView {
             }
             done += 1;
         }
-        (true, format!("{done} pictures imported. Save the DexNav to use them in the game."))
+        (true, format!("{done} pictures imported."))
     }
 
 

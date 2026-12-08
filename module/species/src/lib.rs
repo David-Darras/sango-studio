@@ -825,7 +825,6 @@ impl Species {
     /// The menus, the two buttons and the state.
     fn top_bar(&mut self, ui: &mut egui::Ui, session: &Session) {
         let mut reset_more = false;
-        let mut save = false;
         let mut add_form = false;
         let mut delete_open = false;
         let before = (self.species, self.form);
@@ -1050,7 +1049,6 @@ impl Species {
                         export: Some(self.garc.is_some()),
                         import: Some(has_card),
                         reset: Some(has_card),
-                        save: self.data.is_some().then(|| self.unsaved()),
                         all: true,
                         notes: widget::ActionNotes {
                             new: "Makes a new species-form (for example \"Rotom-Ice\"), with its own data, icon and model. It starts as a copy of the open one or as a template.",
@@ -1061,7 +1059,7 @@ impl Species {
                         },
                     },
                 );
-                (add_form, delete_open, reset_more, save) = (clicks.new, clicks.delete, clicks.reset, clicks.save);
+                (add_form, delete_open, reset_more) = (clicks.new, clicks.delete, clicks.reset);
                 self.tools.export_open |= clicks.export;
                 self.tools.import_open |= clicks.import;
                 self.tools.focus_window |= clicks.export || clicks.import;
@@ -1106,9 +1104,6 @@ impl Species {
             if let Some(part) = data_tools::tab_part(self.tab) {
                 self.tools.parts[data_tools::Part::ALL.iter().position(|p| *p == part).unwrap_or(0)] = true;
             }
-        }
-        if save {
-            self.save(session);
         }
     }
 
@@ -1195,7 +1190,7 @@ impl Species {
                     self.form = 0;
                     self.loaded = None;
                     self.list_rows = None;
-                    self.status = Some((true, format!("#{number:04} {} is made. Change its data with the tabs and press Save. A running game takes it in a few seconds.", state.name.trim())));
+                    self.status = Some((true, format!("#{number:04} {} is made. Change its data with the tabs. A running game takes it in a few seconds.", state.name.trim())));
                 }
                 Err(message) => self.status = Some((false, message)),
             }
@@ -1217,7 +1212,7 @@ impl Species {
                 self.form = form;
                 self.loaded = None;
                 self.list_rows = None;
-                self.status = Some((true, format!("{} is made. Change its data with the tabs and press Save. A running game takes it in a few seconds; if the form does not show, restart the game.", entry_name(species, form))));
+                self.status = Some((true, format!("{} is made. Change its data with the tabs. A running game takes it in a few seconds; if the form does not show, restart the game.", entry_name(species, form))));
             }
             Err(message) => self.status = Some((false, message)),
         }

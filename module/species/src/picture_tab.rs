@@ -198,7 +198,7 @@ impl PictureTab {
         })();
         match result {
             Ok(()) if sd.is_some() => (true, "The pictures are made from the model, and written.".to_string()),
-            Ok(()) => (true, "The pictures are made from the model. Save to write them on the SD card.".to_string()),
+            Ok(()) => (true, "The pictures are made from the model.".to_string()),
             Err(message) => (false, message),
         }
     }
@@ -258,7 +258,7 @@ impl PictureTab {
                             };
                             if let Some(path) = path {
                                 self.status = Some(match self.import(&path, file) {
-                                    Ok(()) => (true, "The picture is changed. Save to write it on the SD card.".to_string()),
+                                    Ok(()) => (true, "The picture is changed.".to_string()),
                                     Err(message) => (false, message),
                                 });
                             }

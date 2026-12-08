@@ -173,7 +173,7 @@ impl Save {
 /// `loaded` is the file as the studio read it, and `edited` the file with the changes of the user. The studio reads the file of the
 /// disk again and changes only the blocks that the user changed, so what the game saved in the other blocks stays. When the game
 /// saved one of the changed blocks after the read, nothing is written. Gives the file as it is now, and the changed blocks.
-pub fn write_changes(path: &Path, loaded: &Save, edited: &Save, backups: &Path) -> Result<(Save, Vec<usize>), String> {
+pub fn write_changes(path: &Path, loaded: &Save, edited: &Save, backups: Option<&Path>) -> Result<(Save, Vec<usize>), String> {
     let changed = edited.changed_blocks(loaded);
     let mut disk = Save::read(path)?;
     if changed.is_empty() {
@@ -186,7 +186,9 @@ pub fn write_changes(path: &Path, loaded: &Save, edited: &Save, backups: &Path) 
             conflicts.join(", ")
         ));
     }
-    keep_a_copy(path, backups)?;
+    if let Some(backups) = backups {
+        keep_a_copy(path, backups)?;
+    }
     for &block in &changed {
         let new = edited.block(block).to_vec();
         disk.block_mut(block).copy_from_slice(&new);
@@ -291,7 +293,7 @@ mod test {
         std::fs::write(&path, game.to_bytes()).unwrap();
         let mut edited = loaded.clone();
         edited.block_mut(MISC)[8] = 5;
-        let (now, changed) = write_changes(&path, &loaded, &edited, &backups).unwrap();
+        let (now, changed) = write_changes(&path, &loaded, &edited, Some(&backups)).unwrap();
         assert_eq!(changed, vec![MISC]);
         assert_eq!((now.block(MISC)[8], now.block(PLAY_TIME)[0]), (5, 7));
         assert_eq!(Save::read(&path).unwrap().block(PLAY_TIME)[0], 7);
@@ -299,7 +301,7 @@ mod test {
         assert_eq!(Save::read(&copies(&backups)[0]).unwrap().block(MISC)[8], 0);
         // The game saved the same block: nothing is written.
         edited.block_mut(PLAY_TIME)[0] = 9;
-        assert!(write_changes(&path, &loaded, &edited, &backups).err().unwrap().contains("play time"));
+        assert!(write_changes(&path, &loaded, &edited, Some(&backups)).err().unwrap().contains("play time"));
         assert_eq!(Save::read(&path).unwrap().block(PLAY_TIME)[0], 7);
         let _ = std::fs::remove_dir_all(folder);
     }

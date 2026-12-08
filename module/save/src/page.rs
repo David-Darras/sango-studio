@@ -80,6 +80,8 @@ pub struct SavePage {
     history: History<Overrides>,
     /// Grows at each read of the file: the history starts again.
     reads: u64,
+    /// A copy of the file as it was read is kept: the changes of the same reading do not make more copies.
+    backed_up: bool,
 }
 
 fn modified(path: &Path) -> Option<SystemTime> {
@@ -170,6 +172,7 @@ impl SavePage {
         self.modified = modified(file);
         self.outdated = false;
         self.reads += 1;
+        self.backed_up = false;
         match Save::read(file) {
             Ok(save) => {
                 self.edited = Some(save.clone());
@@ -207,7 +210,8 @@ impl SavePage {
     /// Writes the changes in the file and sends them to the running game.
     fn save(&mut self, session: &Session) {
         let (Some(file), Some(loaded), Some(edited)) = (&session.save_file, &self.loaded, &self.edited) else { return };
-        let (now, changed) = match format::write_changes(file, loaded, edited, &sango_core::setting::save_copies_folder()) {
+        let copies = sango_core::setting::save_copies_folder();
+        let (now, changed) = match format::write_changes(file, loaded, edited, (!self.backed_up).then_some(copies.as_path())) {
             Ok(done) => done,
             Err(message) => {
                 self.status = Some((false, message));
@@ -228,6 +232,7 @@ impl SavePage {
             Some(_) => {}
             None => message += " To send the change to a running game, choose the SD card folder in Home.",
         }
+        self.backed_up |= !changed.is_empty();
         self.modified = modified(file);
         self.outdated = false;
         self.reads += 1;
@@ -236,12 +241,13 @@ impl SavePage {
         self.status = Some((good, message));
     }
 
-    /// Puts the content of another file in the page. It is written at the next Save.
+    /// Puts the content of another file in the page. It is written at once, after a copy of the file of the game.
     fn take(&mut self, file: &Path) {
         match Save::read(file) {
             Ok(save) => {
                 self.edited = Some(save);
-                self.status = Some((true, "The page shows this file. Press Save to write it in the save of the game.".to_string()));
+                self.backed_up = false;
+                self.status = Some((true, "The page shows this file.".to_string()));
             }
             Err(message) => self.status = Some((false, message)),
         }
@@ -305,13 +311,12 @@ impl SavePage {
                     export: Some(ready),
                     import: Some(ready),
                     reset: Some(ready && has_copies),
-                    save: Some(changed),
                     notes: widget::ActionNotes {
                         new: "A Pokémon of the player in the chosen place (tabs Party and Boxes)",
                         delete: "Removes the chosen Pokémon",
                         export: "Writes a copy of the save in a file that you choose",
-                        import: "Shows another save: Save then writes it",
-                        reset: "Puts back a copy of the save from before a Save",
+                        import: "Reads another save and writes it in the save of the game",
+                        reset: "Puts back a copy of the save from before your changes",
                     },
                     all: false,
                 },
@@ -346,9 +351,6 @@ impl SavePage {
         }
         if clicks.reset {
             self.copies_open = true;
-        }
-        if clicks.save {
-            self.save(session);
         }
         if again {
             if let Some(file) = session.save_file.clone() {

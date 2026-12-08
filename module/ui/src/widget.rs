@@ -1543,16 +1543,6 @@ mod test {
 }
 
 
-/// The Save button of a page: in the color of the actions when something changed, greyed out (and not clickable) when there is
-/// nothing to save. Gives true when it is clicked.
-pub fn save_button(ui: &mut egui::Ui, changed: bool) -> bool {
-    let ink = if changed { color::WHITE } else { color::MUTED };
-    let fill = if changed { color::ACCENT } else { color::SURFACE };
-    let (response, clicked) = ui.add_enabled_ui(changed, |ui| button_response(ui, egui::RichText::new("Save").color(ink), Some(fill))).inner;
-    tip(response, if changed { "Writes the changes on the SD card.  (Ctrl+S)" } else { "Nothing changed: there is nothing to save.  (Ctrl+S)" });
-    clicked && changed
-}
-
 /// What the user answers to the window of the changes that are not saved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unsaved {
@@ -1564,9 +1554,32 @@ pub enum Unsaved {
     Stay,
 }
 
-/// The window that a page shows before it opens another entry while its changes are not saved. `what` says what was changed (for
-/// example "#0025 Pikachu"). Gives the answer of the user, or None while the window waits.
+/// What a page does before it opens another entry while its changes are not saved. The changes are saved at once, without a question:
+/// the answer is Save. Only when the page asks again for the same entry (the save did not work) the window comes, see [`ask_window`].
 pub fn unsaved_window(ctx: &egui::Context, what: &str) -> Option<Unsaved> {
+    let key = egui::Id::new(SAVED_FOR_KEY);
+    if ctx.data(|d| d.get_temp::<String>(key)).as_deref() != Some(what) {
+        ctx.data_mut(|d| d.insert_temp(key, what.to_string()));
+        return Some(Unsaved::Save);
+    }
+    let answer = ask_window(ctx, what);
+    if answer.is_some() {
+        forget_automatic_save(ctx);
+    }
+    answer
+}
+
+/// Everything is saved: the next [`unsaved_window`] saves without a question again.
+pub fn forget_automatic_save(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<String>(egui::Id::new(SAVED_FOR_KEY)));
+}
+
+/// The key, in the memory of the interface, of the changes that [`unsaved_window`] asked to save.
+const SAVED_FOR_KEY: &str = "sango_saved_for";
+
+/// The window about changes that could not be saved. `what` says what was changed (for example "#0025 Pikachu"). Gives the answer of
+/// the user, or None while the window waits.
+pub fn ask_window(ctx: &egui::Context, what: &str) -> Option<Unsaved> {
     let mut answer = None;
     let mut open = true;
     egui::Window::new("Changes not saved").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).open(&mut open).show(ctx, |ui| {
@@ -1593,8 +1606,8 @@ pub fn unsaved_window(ctx: &egui::Context, what: &str) -> Option<Unsaved> {
 }
 
 /// The buttons of the top bar of a page, in the same order and with the same look on every page: `+ New …` (blue), `Delete` (two clicks),
-/// `Export`, `Import`, `Reset`, then `Save` (blue when something changed, grey when there is nothing to save). A button that is `None` is
-/// not shown; `Some(false)` shows it greyed out.
+/// `Export`, `Import`, then `Reset`. A button that is `None` is not shown; `Some(false)` shows it greyed out. There is no button to
+/// save: the application saves each change at once.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ActionBar<'a> {
     /// The text of the button that adds an entry (`+ New trainer`), and true when it can be used.
@@ -1603,8 +1616,6 @@ pub struct ActionBar<'a> {
     pub export: Option<bool>,
     pub import: Option<bool>,
     pub reset: Option<bool>,
-    /// True when something changed: the button Save is blue.
-    pub save: Option<bool>,
     /// True when Export and Import are for all the entries, with a choice of what: the buttons then say it.
     pub all: bool,
     /// What the buttons do on this page, shown over them with their shortcut.
@@ -1629,14 +1640,12 @@ pub struct ActionClicks {
     pub export: bool,
     pub import: bool,
     pub reset: bool,
-    pub save: bool,
 }
 
-/// The keyboard shortcuts of the top bar: Ctrl+N (+ New), Ctrl+E (Export), Ctrl+I (Import), Ctrl+R (Reset), Ctrl+S (Save).
+/// The keyboard shortcuts of the top bar: Ctrl+N (+ New), Ctrl+E (Export), Ctrl+I (Import), Ctrl+R (Reset).
 pub const SHORTCUT_NEW: &str = "Ctrl+N";
 pub const SHORTCUT_EXPORT: &str = "Ctrl+E";
 pub const SHORTCUT_IMPORT: &str = "Ctrl+I";
-pub const SHORTCUT_SAVE: &str = "Ctrl+S";
 pub const SHORTCUT_RESET: &str = "Ctrl+R";
 
 /// True when the shortcut Ctrl (or Cmd) + `key` was pressed in this frame. The key is used. Nothing while a window of the page (or a
@@ -1653,7 +1662,7 @@ pub fn action_bar(ui: &mut egui::Ui, bar: ActionBar) -> ActionClicks {
     // The words of a button never break. When the buttons do not fit after what the row already has, they all go to the next line.
     let wrap_before = ui.style().wrap_mode;
     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-    let texts: Vec<&str> = [bar.new.map(|(text, _)| text), bar.delete.map(|_| "Delete"), bar.export.map(|_| export_text), bar.import.map(|_| import_text), bar.reset.map(|_| "Reset"), bar.save.map(|_| "Save")].into_iter().flatten().collect();
+    let texts: Vec<&str> = [bar.new.map(|(text, _)| text), bar.delete.map(|_| "Delete"), bar.export.map(|_| export_text), bar.import.map(|_| import_text), bar.reset.map(|_| "Reset")].into_iter().flatten().collect();
     let widths: Vec<f32> = texts.iter().map(|text| button_width(ui, text)).collect();
     // After the buttons come the two buttons of undo and redo, and the state of the entry.
     let all: f32 = widths.iter().sum::<f32>() + AFTER_THE_BUTTONS;
@@ -1698,11 +1707,6 @@ pub fn action_bar(ui: &mut egui::Ui, bar: ActionBar) -> ActionClicks {
         let (response, clicked) = ui.add_enabled_ui(enabled, |ui| button_response(ui, "Reset", None)).inner;
         tip(response, &with(bar.notes.reset, SHORTCUT_RESET));
         clicks.reset = clicked || (enabled && shortcut(ui, egui::Key::R));
-    }
-    if let Some(changed) = bar.save {
-        room(ui);
-        clicks.save = save_button(ui, changed);
-        clicks.save |= changed && shortcut(ui, egui::Key::S);
     }
     ui.style_mut().wrap_mode = wrap_before;
     clicks
@@ -1841,7 +1845,7 @@ mod top_bar_test {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     ui.horizontal(|ui| {
                         let notes = ActionNotes { export: "Writes a file.", delete: "Removes it.", ..Default::default() };
-                        action_bar(ui, ActionBar { new: Some(("+ New", on)), delete: Some(on), export: Some(on), import: Some(on), reset: Some(on), save: Some(on), notes, all: false });
+                        action_bar(ui, ActionBar { new: Some(("+ New", on)), delete: Some(on), export: Some(on), import: Some(on), reset: Some(on), notes, all: false });
                     });
                 });
             });
@@ -1855,7 +1859,7 @@ mod top_bar_test {
     fn each_button_shows_its_text_and_its_shortcut_even_when_grey() {
         for on in [true, false] {
             let screen = draw(on, None);
-            for (button, text) in [("+ New", "Ctrl+N"), ("Delete", "Removes it."), ("Export", "Writes a file.  (Ctrl+E)"), ("Import", "Ctrl+I"), ("Save", "Ctrl+S")] {
+            for (button, text) in [("+ New", "Ctrl+N"), ("Delete", "Removes it."), ("Export", "Writes a file.  (Ctrl+E)"), ("Import", "Ctrl+I")] {
                 let at = screen.iter().find(|(shown, _)| shown == button).map(|(_, at)| *at).unwrap();
                 assert!(draw(on, Some(at)).iter().any(|(shown, _)| shown.contains(text)), "{button} (enabled: {on}) shows {text}");
             }

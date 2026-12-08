@@ -120,12 +120,12 @@ impl Nature {
         });
     }
 
-    fn tool_bar(&mut self, ui: &mut egui::Ui, sd: Option<&SdCard>) {
+    fn tool_bar(&mut self, ui: &mut egui::Ui) {
         widget::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let full = self.table.natures.len() >= MAX_COUNT;
                 let changed = self.table != self.saved;
-                let clicks = widget::action_bar(ui, widget::ActionBar { new: Some(("+ New nature", !full)), export: Some(true), import: Some(true), reset: Some(!self.table.is_game()), save: Some(changed && sd.is_some()), ..Default::default() });
+                let clicks = widget::action_bar(ui, widget::ActionBar { new: Some(("+ New nature", !full)), export: Some(true), import: Some(true), reset: Some(!self.table.is_game()), ..Default::default() });
                 self.history.buttons(ui, true);
                 {
                     if clicks.new {
@@ -145,11 +145,6 @@ impl Nature {
                     self.import_csv();
                 }
                 self.reset_open |= clicks.reset;
-                if clicks.save {
-                    if let Some(sd) = sd {
-                        self.save(sd);
-                    }
-                }
                 if full {
                     ui.label(widget::hint("The table has the most natures that the game can use."));
                 }
@@ -324,11 +319,10 @@ impl Module for Nature {
         if self.opened_for.as_deref() != Some(sd.root()) {
             self.open(sd);
         }
-        let sd = session.sd.clone();
-        self.tool_bar(ui, sd.as_ref());
+        self.tool_bar(ui);
         if widget::reset_window(ui.ctx(), &mut self.reset_open, "All the natures", &mut []) {
             self.table = NatureTable::game();
-            self.status = Some((true, "The natures of the game are back. Save to keep them.".to_string()));
+            self.status = Some((true, "The natures of the game are back.".to_string()));
         }
         ui.add_space(6.0);
         // The places of NAME_LANGUAGES in the languages of the game: English, then the order of the game.

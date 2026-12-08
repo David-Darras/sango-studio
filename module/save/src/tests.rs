@@ -397,7 +397,7 @@ fn save_writes_the_file_and_asks_the_game() {
     data::move_player(edited, Place { map: 7, x: 9.0, y: 0.0, z: 9.0, facing: 1 });
     window.frame(Default::default());
     assert!(window.page.unsaved());
-    window.frame(sango_ui::history::test_keys(egui::Key::S));
+    sango_ui::Module::save_changes(&mut window.page, &egui::Context::default(), &mut window.session);
     assert!(!window.page.unsaved(), "{:?}", window.page.status);
     let written = Save::read(&folder.join("main")).unwrap();
     assert_eq!(Trainer::read(&written).money, 5000);

@@ -315,17 +315,17 @@ impl FixedPage {
                 // The lines that have 12 numbers are encounters, the ones that have 23 are gifts.
                 read_encounters(&text, &mut self.tables.encounters);
                 read_gifts(&text, &mut self.tables.gifts);
-                self.status = Some((true, "Read. Save to keep it.".to_string()));
+                self.status = Some((true, "Read.".to_string()));
             }
             Err(error) => self.status = Some((false, error.to_string())),
         }
     }
 
-    fn bar(&mut self, ui: &mut egui::Ui, sd: &SdCard) {
+    fn bar(&mut self, ui: &mut egui::Ui) {
         widget::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let different = self.tables != Tables::game();
-                let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(true), import: Some(true), reset: Some(self.entry_differs()), save: Some(self.changed()), ..Default::default() });
+                let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(true), import: Some(true), reset: Some(self.entry_differs()), ..Default::default() });
                 self.history.buttons(ui, true);
                 if clicks.reset {
                     let key = self.selected as usize;
@@ -335,16 +335,13 @@ impl FixedPage {
                         let at = (key - ENCOUNTER_COUNT).min(GIFT_COUNT - 1);
                         self.tables.gifts[at] = vanilla::GIFTS[at];
                     }
-                    self.status = Some((true, "The entry of the game is back. Save to keep it.".to_string()));
+                    self.status = Some((true, "The entry of the game is back.".to_string()));
                 }
                 if clicks.export {
                     self.export();
                 }
                 if clicks.import {
                     self.import();
-                }
-                if clicks.save {
-                    self.save(sd);
                 }
                 if self.changed() {
                     widget::badge(ui, "Not saved", color::AMBER);
@@ -592,7 +589,7 @@ impl Module for FixedPage {
             sd.root().hash(&mut hasher);
             self.history_key = hasher.finish();
         }
-        self.bar(ui, &sd);
+        self.bar(ui);
         ui.add_space(6.0);
         self.picker_card(ui);
         ui.add_space(6.0);

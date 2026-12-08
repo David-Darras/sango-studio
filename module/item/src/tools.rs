@@ -331,7 +331,7 @@ impl Item {
             Outcome::Cancel => {}
             Outcome::Apply(pixels) => {
                 self.status = Some(match self.icons.import_rgba(self.item, &pixels) {
-                    Ok(()) => (true, "Icon changed. Save writes it on the SD card.".to_string()),
+                    Ok(()) => (true, "Icon changed.".to_string()),
                     Err(message) => (false, message),
                 });
             }
@@ -351,7 +351,7 @@ impl Item {
     fn import_icon(&mut self) {
         let Some(path) = rfd::FileDialog::new().add_filter("PNG image", &["png"]).pick_file() else { return };
         self.status = Some(match self.icons.import(self.item, &path) {
-            Ok(()) => (true, "Icon imported. Save writes it on the SD card.".to_string()),
+            Ok(()) => (true, "Icon imported.".to_string()),
             Err(message) => (false, message),
         });
     }

@@ -233,7 +233,7 @@ impl FeaturePage {
                 choices.retain(|key, _| on_features(key));
                 self.choices = choices;
                 let note = if wrong == 0 { String::new() } else { format!(" {wrong} line(s) that are not understood are left out.") };
-                self.status = Some((true, format!("Imported. Save to put it on the SD card.{note}")));
+                self.status = Some((true, format!("Imported.{note}")));
             }
             Err(error) => self.status = Some((false, format!("{}: {error}", path.display()))),
         }
@@ -251,7 +251,6 @@ impl FeaturePage {
                         export: Some(true),
                         import: Some(true),
                         reset: Some(card),
-                        save: Some(card && dirty),
                         notes: widget::ActionNotes { export: "Writes the settings that you changed in a file.", import: "Reads a file of settings.", reset: "Gives settings the value of the game again: choose them in the window.", ..Default::default() },
                         ..Default::default()
                     },
@@ -284,9 +283,6 @@ impl FeaturePage {
         if clicks.reset {
             self.reset_parts = [true, false];
             self.reset_open = true;
-        }
-        if let (true, Some(sd)) = (clicks.save, sd) {
-            self.save(sd);
         }
         let [tab, all] = &mut self.reset_parts;
         let open_tab = format!("The tab {}", TABS[self.tab]);

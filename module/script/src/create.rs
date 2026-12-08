@@ -158,7 +158,7 @@ impl Creator {
             let number = self.chosen;
             ui.horizontal_wrapped(|ui| {
                 let changed = self.events[number] != self.saved[number];
-                let clicks = widget::action_bar(ui, widget::ActionBar { new: Some(("+ New script", true)), delete: Some(!self.saved[number].is_empty()), save: Some(changed), ..Default::default() });
+                let clicks = widget::action_bar(ui, widget::ActionBar { new: Some(("+ New script", true)), delete: Some(!self.saved[number].is_empty()), ..Default::default() });
                 self.history.buttons(ui, true);
                 if clicks.new {
                     if let Some(free) = (0..COUNT).find(|&n| self.events[n].is_empty() && self.saved[n].is_empty() && n != self.chosen) {
@@ -167,9 +167,6 @@ impl Creator {
                     } else {
                         self.status = Some((false, "All the scripts are used.".to_string()));
                     }
-                }
-                if clicks.save {
-                    self.save(sd, number);
                 }
                 if clicks.delete {
                     self.events[number] = Event::default();

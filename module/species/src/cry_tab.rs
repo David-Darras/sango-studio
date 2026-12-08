@@ -290,7 +290,7 @@ impl CryTab {
         }
         self.pending.insert(file, built);
         self.shown = None;
-        Ok(format!("{} is the cry now ({:.2} seconds). Save to keep it.", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), made.seconds()))
+        Ok(format!("{} is the cry now ({:.2} seconds).", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), made.seconds()))
     }
 
     /// Puts the cry of the game back: forgets the change and removes the file of the SD card.

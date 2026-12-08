@@ -316,7 +316,7 @@ impl FontPage {
         widget::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 picked = self.font_menu(ui);
-                clicks = widget::action_bar(ui, widget::ActionBar { export: Some(true), import: Some(true), reset: Some(replaced), save: Some(dirty && single), ..Default::default() });
+                clicks = widget::action_bar(ui, widget::ActionBar { export: Some(true), import: Some(true), reset: Some(replaced), ..Default::default() });
                 self.history.buttons(ui, true);
                 if dirty {
                     widget::badge(ui, "Not saved", color::AMBER);
@@ -335,10 +335,6 @@ impl FontPage {
                 }
             }
         });
-        if clicks.save {
-            self.status = Some(self.save(sd, id));
-            *reload = true;
-        }
         // Export: the sheet of the glyphs (a PNG and a CSV file of the widths).
         if clicks.export {
             self.status = Some(self.export_sheet(id));
@@ -427,7 +423,7 @@ impl FontPage {
                         Ok((font, report)) => {
                             let ctx = ui.ctx().clone();
                             self.show(&ctx, font);
-                            self.status = Some((true, format!("{} glyphs drawn from {}, {} not in that font. Save to keep them.", report.drawn, choice.name, report.missing)));
+                            self.status = Some((true, format!("{} glyphs drawn from {}, {} not in that font.", report.drawn, choice.name, report.missing)));
                             made = true;
                         }
                         Err(e) => self.status = Some((false, e)),
@@ -538,6 +534,21 @@ impl Module for FontPage {
 
     fn icon(&self) -> &str {
         "🔤"
+    }
+
+    fn unsaved(&self) -> bool {
+        // A font that has several variants cannot be saved for the game.
+        self.open.as_ref().is_some_and(|open| open.dirty && self.entries.iter().any(|e| (e.id, e.language) == (open.id, open.language) && e.variants == 1))
+    }
+
+    fn save_changes(&mut self, _ctx: &egui::Context, session: &mut Session) {
+        let (Some(sd), Some(id)) = (session.sd.as_ref(), self.open.as_ref().map(|open| open.id)) else { return };
+        let (done, message) = self.save(sd, id);
+        if let Some(open) = self.open.as_mut().filter(|_| done) {
+            open.saved = open.font.bytes().to_vec();
+            (open.dirty, open.replaced) = (false, true);
+        }
+        self.status = Some((done, message));
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, session: &mut Session) {

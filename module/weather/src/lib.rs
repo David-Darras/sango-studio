@@ -235,7 +235,7 @@ impl WeatherPage {
                     self.world.set_part(part, &new)
                 })();
                 self.pictures.status = Some(match result {
-                    Ok(()) => (true, format!("{name} is replaced. Save for the game to keep it.")),
+                    Ok(()) => (true, format!("{name} is replaced.")),
                     Err(message) => (false, message),
                 });
             }

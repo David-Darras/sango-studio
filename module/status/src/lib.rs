@@ -197,7 +197,7 @@ impl StatusPage {
         }
         self.custom = None;
         self.chosen = 0;
-        self.status = Some((true, "The condition was removed. Save to keep it.".into()));
+        self.status = Some((true, "The condition was removed.".into()));
     }
 
     fn file_name(number: usize) -> String {
@@ -279,11 +279,11 @@ impl StatusPage {
                         Err(message) => return (false, message),
                     }
                 }
-                (done > 0, if done > 0 { format!("{done} files were read. Save to keep them.") } else { format!("The folder has no file named like {}.", Self::file_name(1)) })
+                (done > 0, if done > 0 { format!("{done} files were read.") } else { format!("The folder has no file named like {}.", Self::file_name(1)) })
             })
         } else if let Some(number) = self.icon() {
             rfd::FileDialog::new().add_filter("PNG picture", &["png"]).pick_file().map(|path| match self.import_icon(number, &path) {
-                Ok(()) => (true, "The icon was changed. Save to keep it.".to_string()),
+                Ok(()) => (true, "The icon was changed.".to_string()),
                 Err(message) => (false, message),
             })
         } else {
@@ -335,7 +335,6 @@ impl StatusPage {
                         export: Some(true),
                         import: Some(has_card),
                         reset: Some(has_card),
-                        save: has_card.then(|| self.changed()),
                         all: true,
                         notes: widget::ActionNotes {
                             new: "Adds a status condition of your own, with an icon. There is one at most.",
@@ -366,7 +365,7 @@ impl StatusPage {
             let _ = self.icons.import_rgba_everywhere(custom::ICON, &draw::make_icon("bleeding", custom::BLEED_ICON));
             self.custom = Some(custom);
             self.chosen = CONDITIONS.len();
-            self.status = Some((true, "Bleed is ready. Change it as you want, then Save.".into()));
+            self.status = Some((true, "Bleed is ready. Change it as you want.".into()));
         }
         if clicks.delete && self.is_custom() {
             self.delete_custom();
@@ -379,9 +378,6 @@ impl StatusPage {
         }
         if clicks.reset {
             self.reset_open = true;
-        }
-        if clicks.save {
-            self.save(session);
         }
     }
 
@@ -405,7 +401,7 @@ impl StatusPage {
             } else if reaction && self.chosen < CONDITIONS.len() {
                 self.reactions.reset_condition(self.chosen);
             }
-            self.status = Some((true, "The numbers of the game are back. Save to keep them.".into()));
+            self.status = Some((true, "The numbers of the game are back.".into()));
         }
     }
 
@@ -437,7 +433,7 @@ impl StatusPage {
                 if widget::button(ui, "Use this icon") {
                     let result = if drawer.number == custom::ICON { self.icons.import_rgba_everywhere(drawer.number, &pixels) } else { self.icons.import_rgba(drawer.number, drawer.language, &pixels) };
                     self.status = Some(match result {
-                        Ok(()) => (true, "Icon drawn. Save writes it on the SD card.".to_string()),
+                        Ok(()) => (true, "Icon drawn.".to_string()),
                         Err(message) => (false, message),
                     });
                     done = true;
