@@ -352,6 +352,14 @@ fn identity(ui: &mut egui::Ui, data: &mut GameData, lists: &Lists, items: &Arc<M
             }
         });
 
+        let egg = pokemon.is_egg();
+        line!(ui, if egg { "Egg steps left" } else { "Friendship" }, pokemon, file, friendship, set_friendship, {
+            let mut value = pokemon.friendship();
+            if widget::spin(ui, &mut value, 0.0, MOST) {
+                pokemon.set_friendship(value);
+            }
+        });
+
         line!(ui, "Shiny", pokemon, file, is_shiny, set_shiny, {
             let mut shiny = pokemon.is_shiny();
             if widget::checkbox(ui, &mut shiny, "Shiny").changed() {
@@ -414,14 +422,6 @@ fn identity(ui: &mut egui::Ui, data: &mut GameData, lists: &Lists, items: &Arc<M
             let mut item = pokemon.item();
             if menus::item_menu(ui, "save_held", &mut item, 260.0, true) {
                 pokemon.set_item(item);
-            }
-        });
-
-        let egg = pokemon.is_egg();
-        line!(ui, if egg { "Egg steps left" } else { "Friendship" }, pokemon, file, friendship, set_friendship, {
-            let mut value = pokemon.friendship();
-            if widget::spin(ui, &mut value, 0.0, MOST) {
-                pokemon.set_friendship(value);
             }
         });
 
