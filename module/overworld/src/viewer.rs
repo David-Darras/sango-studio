@@ -946,6 +946,9 @@ pub struct Viewer {
     /// The block or the world that the user asked for: the viewer changes at the end of the frame.
     pending_block: Option<usize>,
     pending_world: Option<usize>,
+    /// The map that another page asked for, and the map to edit once the block that was opened for it is read.
+    pending_map: Option<usize>,
+    wanted_map: Option<usize>,
     /// The point of the map under the pointer.
     hover: Option<Vec3>,
     /// Where the camera goes (it moves over a few frames).
@@ -1167,6 +1170,8 @@ impl Viewer {
             world_filter: String::new(),
             pending_block: None,
             pending_world: None,
+            pending_map: None,
+            wanted_map: None,
             hover: None,
             cam_goal: None,
             help_open: false,
@@ -2379,6 +2384,49 @@ impl Viewer {
         }
     }
 
+    /// The number of the map that is edited.
+    pub(crate) fn current_map(&self) -> Option<usize> {
+        self.ev.at().map(|at| at.map)
+    }
+
+    /// Opens a map at the next frame: its world, and a block that has a part of it.
+    pub(crate) fn show_map(&mut self, map: usize) {
+        self.pending_map = Some(map);
+    }
+
+    fn go_to_map(&mut self, map: usize, frame: &Frame) {
+        if self.current_map() == Some(map) {
+            return;
+        }
+        if self.worlds.is_empty() {
+            self.worlds = crate::events::list_worlds(&self.arc_dir).unwrap_or_default();
+        }
+        let Some(world) = self.worlds.iter().find(|world| world.maps.contains(&map)) else { return };
+        let (matrix, maps) = (world.matrix, world.maps.clone());
+        let Ok(layout) = crate::events::read_matrix(&self.arc_dir, &self.export_dir, matrix) else { return };
+        let usable = |slot: &usize| usize::from(layout.ids[*slot]) < 857;
+        let slots = 0..layout.ids.len();
+        let owned = slots.clone().filter(usable).find(|&slot| events_view::map_of_cell(&layout, slot % layout.width, slot / layout.width) == Some(map));
+        let Some(slot) = owned.or_else(|| slots.clone().find(usable)) else { return };
+        let block = usize::from(layout.ids[slot]);
+        if block == self.editor.block_id() {
+            if let Some(place) = self.ev.maps.iter().position(|at| at.map == map) {
+                self.switch_map(place);
+                self.refresh(frame);
+                return;
+            }
+        }
+        self.tileset_hint = crate::events::map_tileset(&self.arc_dir, map);
+        self.switch_block(block, frame);
+        if self.editor.block_id() == block {
+            let at = |map| events::MapAt { map, matrix, column: slot % layout.width, row: slot / layout.width, width: layout.width, height: layout.height };
+            let list = maps.into_iter().map(at).collect();
+            self.keep_world = Some((layout, list));
+            self.ev.loaded = false;
+            self.wanted_map = Some(map);
+        }
+    }
+
     /// Sends only the squares of the events to the graphics card.
     fn refresh_events(&mut self, frame: &Frame) {
         let Some(state) = frame.wgpu_render_state() else { return };
@@ -2631,7 +2679,7 @@ impl Viewer {
             format!("{} pieces", self.selected.len())
         };
         format!(
-            "{what}: {}\nat x {:.0} z {:.0}, size {:.0} x {:.0}, height {:.0}..{:.0}",
+            "{what}: {}\nat X {:.0}, Z {:.0}, size {:.0} x {:.0}, Height {:.0} to {:.0}",
             names.join(", "),
             (low[0] + high[0]) / 2.0,
             (low[2] + high[2]) / 2.0,
@@ -3209,6 +3257,11 @@ impl Viewer {
         if !self.ev.loaded {
             // The maps of the block: the list of the worlds shows the world that is open.
             self.events_enter();
+            if let Some(map) = self.wanted_map.take() {
+                if let Some(place) = self.ev.maps.iter().position(|at| at.map == map) {
+                    self.switch_map(place);
+                }
+            }
             self.scripts = crate::scripts::read(&self.export_dir);
             crate::scripts::set_data_labels(&self.scripts);
             crate::config::save(&self.arc_dir, self.editor.block_id());
@@ -3767,6 +3820,10 @@ impl Viewer {
         }
         if let Some(cell) = self.pending_cell.take() {
             self.set_current_cell(cell, frame);
+        }
+        if let Some(map) = self.pending_map.take() {
+            self.go_to_map(map, frame);
+            ctx.request_repaint();
         }
         self.refresh_neighbours(frame);
         self.track_history();

@@ -333,8 +333,8 @@ fn fields(ui: &mut egui::Ui, block: &mut Block) {
         Block::TrainerBattle { trainer } => number_field(ui, "Trainer number", trainer, 65535),
         Block::Warp { map, x, z } => {
             number_field(ui, "Map", map, 65535);
-            number_field(ui, "tile X", x, 65535);
-            number_field(ui, "tile Z", z, 65535);
+            number_field(ui, "Tile X", x, 65535);
+            number_field(ui, "Tile Z", z, 65535);
         }
         Block::Fade { out } => {
             ui.selectable_value(out, true, "Fade out");

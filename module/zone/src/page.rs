@@ -65,12 +65,14 @@ pub struct ZonePage {
     reset_parts: [bool; 4],
     /// The map that the user chose while the open one had changes: the window asks first.
     pending: Option<usize>,
+    /// The map that the pages of the maps share.
+    shared_map: widget::SharedMap,
     history: History<Option<Edit>>,
 }
 
 impl Default for ZonePage {
     fn default() -> Self {
-        ZonePage { opened_for: None, store: None, error: None, zone: FIRST_ZONE, edit: None, saved: None, game: None, changed: Vec::new(), name_files: Vec::new(), game_cameras: None, places: Vec::new(), musics: lists::musics(), language: sango_ui::language::preferred(), camera_shown: 0, status: None, reset_open: false, reset_parts: [true; 4], pending: None, history: History::default() }
+        ZonePage { opened_for: None, store: None, error: None, zone: FIRST_ZONE, edit: None, saved: None, game: None, changed: Vec::new(), name_files: Vec::new(), game_cameras: None, places: Vec::new(), musics: lists::musics(), language: sango_ui::language::preferred(), camera_shown: 0, status: None, reset_open: false, reset_parts: [true; 4], pending: None, history: History::default(), shared_map: Default::default() }
     }
 }
 
@@ -512,18 +514,18 @@ impl ZonePage {
             picker(ui, "zone_fly_map", &map_label(map as usize), menu_width(ui), &mut map, None, || vec![Group { title: String::new(), entries: (0..count).map(|z| (z as u16, map_label(z))).collect() }]);
             settings.set(data::FLY_MAP, i64::from(map));
             ui.end_row();
-            tile_row(ui, "X", "from left to right", settings, game, data::FLY_X);
+            tile_row(ui, "Tile X", "from left to right", settings, game, data::FLY_X);
+            tile_row(ui, "Tile Z", "from top to bottom", settings, game, data::FLY_Z);
             number_row(ui, "Height", "", settings, game, data::FLY_Y);
-            tile_row(ui, "Z", "from top to bottom", settings, game, data::FLY_Z);
         });
     }
 
     fn start_card(ui: &mut egui::Ui, edit: &mut Edit, game: &Edit) {
         let (settings, game) = (&mut edit.settings, &game.settings);
         grid(ui, "zone_start", |ui| {
-            tile_row(ui, "X", "from left to right", settings, game, data::START_X);
+            tile_row(ui, "Tile X", "from left to right", settings, game, data::START_X);
+            tile_row(ui, "Tile Z", "from top to bottom", settings, game, data::START_Z);
             number_row(ui, "Height", "", settings, game, data::START_Y);
-            tile_row(ui, "Z", "from top to bottom", settings, game, data::START_Z);
         });
     }
 
@@ -712,7 +714,18 @@ impl Module for ZonePage {
             ui.label(egui::RichText::new(message).color(color::ROSE));
             return;
         }
+        let visible = ui.is_visible();
+        if visible {
+            let count = self.store.as_ref().map_or(0, Store::zone_count);
+            if let Some(map) = self.shared_map.follow(ui.ctx(), Some(self.zone)).filter(|&map| map < count && !self.dirty()) {
+                self.status = None;
+                self.load(sd.as_ref(), map);
+            }
+        }
         self.top_bar(ui, sd.as_ref());
+        if visible {
+            self.shared_map.share(ui.ctx(), Some(self.zone));
+        }
         self.windows(ui.ctx(), sd.as_ref());
         ui.add_space(8.0);
         self.cards(ui, sd.as_ref());

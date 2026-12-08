@@ -69,6 +69,8 @@ pub struct EncounterPage {
     fill_levels: (u8, u8),
     /// The map to open when the user agrees to lose the changes.
     pending: Option<usize>,
+    /// The map that the pages of the maps share.
+    shared_map: widget::SharedMap,
     navi: navi_view::NaviView,
 }
 
@@ -94,6 +96,7 @@ impl Default for EncounterPage {
             fill_species: form_key(1, 0),
             fill_levels: (5, 5),
             pending: None,
+            shared_map: Default::default(),
             navi: navi_view::NaviView::default(),
         }
     }
@@ -559,7 +562,17 @@ impl Module for EncounterPage {
             ui.label(widget::hint("Choose the SD card on the Home page to open the wild Pokémon."));
             return;
         }
+        let visible = ui.is_visible();
+        if visible {
+            if let Some(map) = self.shared_map.follow(ui.ctx(), Some(self.zone)).filter(|&map| map < self.names.len() && !self.dirty()) {
+                self.status = None;
+                self.load(map);
+            }
+        }
         self.tool_bar(ui, session);
+        if visible {
+            self.shared_map.share(ui.ctx(), Some(self.zone));
+        }
         self.pending_dialog(ui.ctx(), session);
         self.reset_dialog(ui.ctx(), session);
         ui.add_space(8.0);

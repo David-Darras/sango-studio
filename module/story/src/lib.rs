@@ -111,6 +111,9 @@ pub struct StoryPage {
     opened_for: Option<PathBuf>,
     /// The file that is open: a number of the archive.
     selected: u16,
+    /// The map that the pages of the maps share, and the map of the open file that was chosen: several maps can use one file.
+    shared_map: widget::SharedMap,
+    map: Option<usize>,
     language: usize,
     /// The files that were read, with the changes. The key is the language and the file.
     files: HashMap<(usize, usize), TextFile>,
@@ -135,6 +138,8 @@ impl Default for StoryPage {
             entries: Vec::new(),
             opened_for: None,
             selected: 0,
+            shared_map: Default::default(),
+            map: None,
             language: sango_ui::language::preferred(),
             files: HashMap::new(),
             saved: HashMap::new(),
@@ -151,6 +156,12 @@ impl Default for StoryPage {
 }
 
 impl StoryPage {
+    /// The map of the open file. A file of shared texts has none.
+    fn shown_map(&self) -> Option<usize> {
+        let entry = self.entries.iter().find(|entry| entry.file == self.selected as usize)?;
+        self.map.filter(|map| entry.zones.contains(map)).or_else(|| entry.zones.first().copied())
+    }
+
     /// Reads the list of files and the names of the maps.
     fn open(&mut self, dump: &Dump, sd: &SdCard) {
         self.archives = (0..LANGUAGES.len()).map(|language| Garc::open(&dump.archive(text::story_archive(language))).ok()).collect();
@@ -410,6 +421,14 @@ impl Module for StoryPage {
             self.opened_for = Some(dump.root().to_path_buf());
             self.open(&dump, &sd);
         }
+        let visible = ui.is_visible();
+        if visible {
+            if let Some(map) = self.shared_map.follow(ui.ctx(), self.shown_map()) {
+                if let Some(entry) = self.entries.iter().find(|entry| entry.zones.contains(&map)) {
+                    (self.selected, self.map) = (entry.file as u16, Some(map));
+                }
+            }
+        }
         let key = (self.language, self.selected as usize);
         self.load(&sd, key.0, key.1);
         if self.buffers_of != Some(key) {
@@ -419,6 +438,9 @@ impl Module for StoryPage {
         self.bar(ui, &sd, key);
         ui.add_space(6.0);
         self.picker_card(ui);
+        if visible {
+            self.shared_map.share(ui.ctx(), self.shown_map());
+        }
         // The language or the file may have changed in the card: the page draws the new one in the next frame.
         let key = (self.language, self.selected as usize);
         if self.buffers_of != Some(key) {

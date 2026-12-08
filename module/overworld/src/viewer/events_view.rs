@@ -116,7 +116,7 @@ impl Default for EventsState {
 pub(super) const ONLY_MAP_NOTE: &str = "Draws the blocks and the events of the open map alone: the view is quicker. Without it, the other maps of the world are drawn too.";
 
 /// The map that has the largest part of a block of a world, from the grid of the maps.
-fn map_of_cell(matrix: &events::MatrixLayout, column: usize, row: usize) -> Option<usize> {
+pub(super) fn map_of_cell(matrix: &events::MatrixLayout, column: usize, row: usize) -> Option<usize> {
     const CELLS: usize = 4;
     let mut parts: std::collections::BTreeMap<u16, usize> = Default::default();
     for y in 0..CELLS {
@@ -1307,7 +1307,7 @@ impl Viewer {
                 let old = if kind == Kind::Warp { self.warp_block_tile(index) } else { None };
                 let old_pos = if kind == Kind::Warp { self.ev.now.warps.get(index).map(|w| (w.x, w.z)) } else { None };
                 self.events_set_tile(kind, index, tx, tz, Some(hit.point.y));
-                self.status = format!("The {} is in tile ({tx}, {tz}).", kind.name());
+                self.status = format!("The {} is at Tile X {tx}, Tile Z {tz}.", kind.name());
                 if kind == Kind::Warp {
                     let new = self.warp_block_tile(index);
                     self.move_door_wall(old, new);
@@ -1441,9 +1441,9 @@ impl Viewer {
         };
         self.ev.selected = Some((kind, index));
         self.status = if kind == Kind::Character {
-            format!("New character in tile ({tx}, {tz}) of the map {}, with the script of the character that gave its values. Start the game again.", self.ev.at().map_or("?".to_string(), |z| format!("{} [{}]", map_name(z.map as u16), z.map)))
+            format!("New character at Tile X {tx}, Tile Z {tz} of the map {}, with the script of the character that gave its values. Start the game again.", self.ev.at().map_or("?".to_string(), |z| format!("{} [{}]", map_name(z.map as u16), z.map)))
         } else {
-            format!("New {} in tile ({tx}, {tz}). Its script is 65535: the game ignores it until you give it one.", kind.name())
+            format!("New {} at Tile X {tx}, Tile Z {tz}. Its script is 65535: the game ignores it until you give it one.", kind.name())
         };
     }
 
@@ -2127,11 +2127,11 @@ fn sign_fields(ui: &mut egui::Ui, s: &mut Sign) -> bool {
     c |= choice_by_name(ui, "Script", &mut s.id, &crate::scripts::choices());
     c |= number(ui, "Kind (0..10)", &mut s.kind);
     c |= choice_u8(ui, "Talk from", &mut s.facing, &talk_options());
-    c |= number(ui, "Tile x", &mut s.x);
-    c |= number(ui, "Tile z", &mut s.z);
+    c |= number(ui, "Tile X", &mut s.x);
+    c |= number(ui, "Tile Z", &mut s.z);
+    c |= number(ui, "Height", &mut s.height);
     c |= number(ui, "Width (tiles)", &mut s.width);
     c |= number(ui, "Depth (tiles)", &mut s.depth);
-    c |= number(ui, "Height", &mut s.height);
     c
 }
 
@@ -2141,11 +2141,11 @@ fn trigger_fields(ui: &mut egui::Ui, t: &mut Trigger) -> bool {
     c |= number(ui, "Work (0 = always)", &mut t.work_id);
     c |= number(ui, "Value of the work", &mut t.param);
     c |= choice(ui, "Starts when", &mut t.check_kind, &check_options());
-    c |= number(ui, "Tile x", &mut t.x);
-    c |= number(ui, "Tile z", &mut t.z);
+    c |= number(ui, "Tile X", &mut t.x);
+    c |= number(ui, "Tile Z", &mut t.z);
+    c |= number(ui, "Height", &mut t.height);
     c |= number(ui, "Width (tiles)", &mut t.width);
     c |= number(ui, "Depth (tiles)", &mut t.depth);
-    c |= number(ui, "Height", &mut t.height);
     c
 }
 
@@ -2159,9 +2159,9 @@ fn warp_fields(ui: &mut egui::Ui, w: &mut Warp) -> bool {
         w.kind = kind.min(255) as u8;
         c = true;
     }
-    c |= number(ui, "x (units, tile x 18 + 9)", &mut w.x);
-    c |= number(ui, "y (height)", &mut w.y);
-    c |= number(ui, "z (units, tile x 18 + 9)", &mut w.z);
+    c |= number(ui, "X (units: Tile X x 18 + 9)", &mut w.x);
+    c |= number(ui, "Z (units: Tile Z x 18 + 9)", &mut w.z);
+    c |= number(ui, "Height", &mut w.y);
     c |= number(ui, "Width (tiles)", &mut w.width);
     c |= number(ui, "Depth (tiles)", &mut w.depth);
     ui.label("A map or an exit that does not exist can freeze the game. A door must be on a wall tile.");
@@ -2179,11 +2179,11 @@ fn character_fields(ui: &mut egui::Ui, ch: &mut Character) -> bool {
     c |= number(ui, "Parameter 0 (sight range)", &mut ch.param[0]);
     c |= number(ui, "Parameter 1", &mut ch.param[1]);
     c |= number(ui, "Parameter 2", &mut ch.param[2]);
-    c |= number(ui, "Tile x", &mut ch.x);
-    c |= number(ui, "Tile z", &mut ch.z);
+    c |= number(ui, "Tile X", &mut ch.x);
+    c |= number(ui, "Tile Z", &mut ch.z);
     c |= number(ui, "Height", &mut ch.height);
-    c |= number(ui, "Area x", &mut ch.trigger[0]);
-    c |= number(ui, "Area z", &mut ch.trigger[1]);
+    c |= number(ui, "Area Tile X", &mut ch.trigger[0]);
+    c |= number(ui, "Area Tile Z", &mut ch.trigger[1]);
     c |= number(ui, "Area width", &mut ch.trigger[2]);
     c |= number(ui, "Area depth", &mut ch.trigger[3]);
     c
@@ -2192,9 +2192,9 @@ fn character_fields(ui: &mut egui::Ui, ch: &mut Character) -> bool {
 fn prop_fields(ui: &mut egui::Ui, d: &mut crate::edit::Prop) -> bool {
     let mut c = false;
     c |= number(ui, "Model of the door", &mut d.kind);
-    c |= number(ui, "x (units, tile x 18 + 9)", &mut d.x);
-    c |= number(ui, "y (height)", &mut d.y);
-    c |= number(ui, "z (units, tile x 18 + 9)", &mut d.z);
+    c |= number(ui, "X (units: Tile X x 18 + 9)", &mut d.x);
+    c |= number(ui, "Z (units: Tile Z x 18 + 9)", &mut d.z);
+    c |= number(ui, "Height", &mut d.y);
     c |= number(ui, "Scale x", &mut d.scale[0]);
     c |= number(ui, "Scale y", &mut d.scale[1]);
     c |= number(ui, "Scale z", &mut d.scale[2]);

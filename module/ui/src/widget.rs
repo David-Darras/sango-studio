@@ -212,6 +212,39 @@ pub fn take_open_page(ctx: &egui::Context) -> Option<String> {
 /// The key, in the memory of the interface, of the title of the page that was asked for.
 const OPEN_PAGE_KEY: &str = "sango_open_page";
 
+/// The map that the pages of the maps share: a map that the user chooses in one of them opens in the others too. Each of these pages
+/// keeps one `SharedMap`, calls [`SharedMap::follow`] before it draws and [`SharedMap::share`] after, only when it is on the screen.
+#[derive(Default)]
+pub struct SharedMap {
+    /// The shared map that this page saw the last time.
+    shared: Option<usize>,
+    /// The map that this page showed the last time.
+    own: Option<usize>,
+}
+
+impl SharedMap {
+    /// Gives the map that the page must open because another page chose it. `own` is the map that the page shows.
+    pub fn follow(&mut self, ctx: &egui::Context, own: Option<usize>) -> Option<usize> {
+        let shared = ctx.data(|d| d.get_temp::<usize>(egui::Id::new(SHARED_MAP_KEY)));
+        if shared == self.shared {
+            return None;
+        }
+        (self.shared, self.own) = (shared, own);
+        shared.filter(|&map| Some(map) != own)
+    }
+
+    /// Gives the map of this page to the others when the user chose another one here.
+    pub fn share(&mut self, ctx: &egui::Context, own: Option<usize>) {
+        if let Some(map) = own.filter(|_| own != self.own) {
+            (self.shared, self.own) = (own, own);
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new(SHARED_MAP_KEY), map));
+        }
+    }
+}
+
+/// The key, in the memory of the interface, of the map that the pages share.
+const SHARED_MAP_KEY: &str = "sango_shared_map";
+
 /// A page that is not written yet. Without the two folders of Home, it asks for them.
 pub fn placeholder(ui: &mut egui::Ui, name: &str, text: &str, session: &sango_core::Session) {
     ui.add_space(8.0);
@@ -1237,6 +1270,21 @@ mod test {
         assert_eq!(stepped(255.0, 1.0, 0.0, 255.0), 255.0);
         assert_eq!(stepped(0.0, -10.0, 0.0, 255.0), 0.0);
         assert_eq!(stepped(250.0, 10.0, 0.0, 255.0), 255.0);
+    }
+
+    #[test]
+    fn the_pages_share_the_chosen_map() {
+        let ctx = egui::Context::default();
+        let (mut first, mut second) = (SharedMap::default(), SharedMap::default());
+        assert_eq!(first.follow(&ctx, Some(4)), None);
+        first.share(&ctx, Some(4));
+        assert_eq!(second.follow(&ctx, Some(9)), Some(4), "the other page opens the map of the first one");
+        second.share(&ctx, Some(4));
+        second.share(&ctx, Some(7));
+        assert_eq!(first.follow(&ctx, Some(4)), Some(7), "a choice goes back to the first page");
+        first.share(&ctx, Some(4));
+        assert_eq!(first.follow(&ctx, Some(4)), None, "a page that cannot open the map keeps its own one");
+        assert_eq!(second.follow(&ctx, Some(7)), None);
     }
 
     #[test]

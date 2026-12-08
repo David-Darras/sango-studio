@@ -496,12 +496,9 @@ impl Viewer {
         let Some(p) = self.hover else { return "move the mouse over the map".to_string() };
         let tile = ((p.x + BLOCK_HALF) / TILE).floor() as i32;
         let tile_z = ((p.z + BLOCK_HALF) / TILE).floor() as i32;
-        let mut text = format!("x {:.0}  z {:.0}  height {:.0}  tile ({tile}, {tile_z})", p.x, p.z, p.y);
-        if let Some(at) = self.ev.at() {
-            let zx = crate::events::local_to_tile(p.x, at.column).floor() as i32;
-            let zz = crate::events::local_to_tile(p.z, at.row).floor() as i32;
-            text += &format!("  map tile ({zx}, {zz})");
-        }
+        // The tiles of the map, as the events and the other pages count them. Without a map, the tiles of the block.
+        let (x, z) = self.ev.at().map_or((tile, tile_z), |at| (crate::events::local_to_tile(p.x, at.column).floor() as i32, crate::events::local_to_tile(p.z, at.row).floor() as i32));
+        let mut text = format!("Tile X {x}, Tile Z {z}, Height {:.0}", p.y);
         if let Some(name) = &self.hover_event {
             text += &format!("   -   {name}");
         }

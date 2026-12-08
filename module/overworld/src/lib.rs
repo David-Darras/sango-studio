@@ -53,6 +53,8 @@ pub struct Overworld {
     root: Option<PathBuf>,
     /// The frames that the page waited before it opened the editor: the page is drawn first, and the opening takes some seconds.
     waited: u32,
+    /// The map that the pages of the maps share.
+    shared_map: widget::SharedMap,
 }
 
 /// Opens the editor on the block that was open the last time.
@@ -131,7 +133,11 @@ impl Module for Overworld {
             return;
         }
         if let Some(viewer) = self.viewer.as_mut() {
+            if let Some(map) = self.shared_map.follow(ui.ctx(), viewer.current_map()) {
+                viewer.show_map(map);
+            }
             viewer.ui(ui);
+            self.shared_map.share(ui.ctx(), viewer.current_map());
         }
         // The viewer writes the files of the maps by itself.
         if edit::take_lists_changed() {
