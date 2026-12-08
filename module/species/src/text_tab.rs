@@ -54,15 +54,65 @@ pub(crate) struct Field {
     /// The number of lines of the text: 1 for a line, more for a text box.
     rows: usize,
     hint: &'static str,
+    /// What the page lets the user type. A file of texts that is imported is not checked.
+    limit: Option<Limit>,
 }
 
+/// The longest text of a field, in characters of the game (a special sign is one character).
+#[derive(Clone, Copy)]
+struct Limit {
+    /// The most characters, with the line breaks.
+    characters: usize,
+    /// The most lines.
+    lines: usize,
+    /// The count is amber above this number, and the text on hover says why.
+    warn: usize,
+    why: &'static str,
+}
+
+impl Limit {
+    /// The characters and the lines of a text. None while a tag is not complete.
+    fn measure(text: &str) -> Option<(usize, usize)> {
+        let codes = sango_core::text::text_to_chars(text).ok()?;
+        let characters = codes.iter().filter(|code| **code != 0).count();
+        Some((characters, codes.iter().filter(|code| **code == 0x000A).count() + 1))
+    }
+
+    /// True when a change is refused: it goes over the limit and makes the text longer. A text that is already too long can be
+    /// corrected and made shorter.
+    fn refuses(&self, before: &str, after: &str) -> bool {
+        let Some((characters, lines)) = Self::measure(after) else { return false };
+        let (old_characters, old_lines) = Self::measure(before).unwrap_or((0, 1));
+        (characters > self.characters && characters > old_characters) || (lines > self.lines && lines > old_lines)
+    }
+
+    /// The count, at the right of the name of the field.
+    fn count(&self, ui: &mut egui::Ui, text: &str) {
+        let Some((characters, lines)) = Self::measure(text) else { return };
+        let mut shown = format!("{characters} / {}", self.characters);
+        if self.lines > 1 {
+            shown += &format!(", {lines} / {} lines", self.lines);
+        }
+        let over = characters > self.characters || lines > self.lines;
+        let color = if over { color::ROSE } else if characters > self.warn { color::AMBER } else { color::MUTED };
+        let label = ui.label(egui::RichText::new(shown).color(color).size(12.5));
+        if characters > self.warn {
+            label.on_hover_text(self.why);
+        }
+    }
+}
+
+const NAME: Limit = Limit { characters: 18, lines: 1, warn: 12, why: "A Pokémon of the player holds a name of 12 characters." };
+const CATEGORY: Limit = Limit { characters: 32, lines: 1, warn: 32, why: "" };
+const ENTRY: Limit = Limit { characters: 256, lines: 6, warn: 180, why: "The Pokédex squeezes a text this long." };
+
 pub(crate) const FIELDS: [Field; 6] = [
-    Field { label: "Name", key: "name", file: 98, line: Line::Species, rows: 1, hint: "" },
-    Field { label: "Category", key: "category", file: 2, line: Line::Species, rows: 1, hint: "The Pokédex shows it with the word Pokémon, as in Seed Pokémon." },
-    Field { label: "Description", key: "entry", file: 6, line: Line::Species, rows: 5, hint: "The text that Alpha Sapphire shows. A line break is a line break of the text." },
-    Field { label: "Form name", key: "form_name", file: 5, line: Line::Place, rows: 1, hint: "The name that the Pokédex gives to this form. The first form has none." },
-    Field { label: "Height", key: "height", file: 4, line: Line::Place, rows: 1, hint: "The height as the Pokédex writes it. It does not change with the height of the data." },
-    Field { label: "Weight", key: "weight", file: 1, line: Line::Place, rows: 1, hint: "The weight as the Pokédex writes it. It does not change with the weight of the data." },
+    Field { label: "Name", key: "name", file: 98, line: Line::Species, rows: 1, hint: "", limit: Some(NAME) },
+    Field { label: "Category", key: "category", file: 2, line: Line::Species, rows: 1, hint: "The Pokédex shows it with the word Pokémon, as in Seed Pokémon.", limit: Some(CATEGORY) },
+    Field { label: "Description", key: "entry", file: 6, line: Line::Species, rows: 5, hint: "The text that Alpha Sapphire shows. A line break is a line break of the text.", limit: Some(ENTRY) },
+    Field { label: "Form name", key: "form_name", file: 5, line: Line::Place, rows: 1, hint: "The name that the Pokédex gives to this form. The first form has none.", limit: None },
+    Field { label: "Height", key: "height", file: 4, line: Line::Place, rows: 1, hint: "The height as the Pokédex writes it. It does not change with the height of the data.", limit: None },
+    Field { label: "Weight", key: "weight", file: 1, line: Line::Place, rows: 1, hint: "The weight as the Pokédex writes it. It does not change with the weight of the data.", limit: None },
 ];
 
 /// The state of the Text tab.
@@ -203,6 +253,9 @@ impl TextTab {
                         .horizontal(|ui| {
                             let (name, back) = widget::field_name(ui, field.label, changed);
                             name.on_hover_text(field.hint);
+                            if let (Some(limit), Some(now)) = (field.limit, &now) {
+                                limit.count(ui, now);
+                            }
                             back
                         })
                         .inner;
@@ -258,8 +311,11 @@ impl TextTab {
             return;
         };
         let buffer = self.buffers.entry(key).or_insert(original);
+        let before = buffer.clone();
         let response = sango_ui::game_text::edit(ui, key, buffer, if field.rows == 1 { 1 } else { 3 }, self.box_width);
-        if response.changed() {
+        if response.changed() && field.limit.is_some_and(|limit| limit.refuses(&before, buffer)) {
+            *buffer = before;
+        } else if response.changed() {
             match file.set_text(line, buffer) {
                 Ok(()) => {
                     self.errors.remove(&key);
@@ -278,6 +334,18 @@ impl TextTab {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn a_text_does_not_grow_over_its_limit() {
+        let long = "a".repeat(18);
+        assert!(!NAME.refuses("a", &long) && NAME.refuses(&long, &format!("{long}a")));
+        assert!(!NAME.refuses(&long, "[char 246E]bcdefghijklmnopqr"), "a special sign is one character");
+        let older = "a".repeat(300);
+        assert!(!ENTRY.refuses(&older, &older[1..]) && ENTRY.refuses(&older, &format!("{older}a")), "a longer text can only shrink");
+        assert!(!ENTRY.refuses("a", "a\nb\nc\nd\ne\nf"));
+        assert!(ENTRY.refuses("a\nb\nc\nd\ne\nf", "a\nb\nc\nd\ne\nf\ng"), "six lines at most");
+        assert!(!NAME.refuses("a", "[tag"), "a tag that is not complete is left to the check of the file");
+    }
 
     /// With the dump of the game: the texts of Bulbasaur are read in every language, one is changed, saved on
     /// the SD card and read again, and a text with a wrong tag is not kept.
