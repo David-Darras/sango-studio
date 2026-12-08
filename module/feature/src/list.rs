@@ -165,7 +165,7 @@ pub const SETTINGS: [Setting; 151] = [
     setting(TITLE_PAGE, "Title screen", "title.skip_screen", "Skip the title screen", "The game loads the save at once.", Kind::Switch(false)),
     setting(TITLE_PAGE, "Title screen", "title.skip_menu", "Skip the title menu", "With a save, the game goes to the map.", Kind::Switch(false)),
     setting(0, "Outlines", "graphics.outlines", "Outlines", "The dark line around the 3D models. The game has it.", Kind::Switch(true)),
-    setting(0, "Outlines", "graphics.outline_width", "Width of the outlines", "0: the width of the game.", Kind::Decimal { default: 0.0, min: 0.0, max: 10.0, step: 0.1 }),
+    setting(0, "Outlines", "graphics.outline_width", "Width of the outlines in battle", "0: the width of the game. The overworld keeps its width.", Kind::Decimal { default: 0.0, min: 0.0, max: 10.0, step: 0.1 }),
     setting(0, "Outlines", "graphics.use_outline_color", "Another color for the outlines", "", Kind::Switch(false)),
     setting(0, "Outlines", "graphics.outline_color", "Color of the outlines", "It shows with Another color for the outlines.", Kind::Color(0x000000)),
     setting(0, "Lights", "graphics.use_ambient_light", "Another ambient light", "The light that comes from everywhere.", Kind::Switch(false)),
