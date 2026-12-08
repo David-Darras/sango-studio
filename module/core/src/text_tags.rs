@@ -29,11 +29,10 @@
 //! | `[page]` | BE01 | | A dialogue: the player presses A, then the text box is cleared. |
 //! | `[wait 30]` | BE02 | the time, in frames (decimal in the plain form) | A dialogue: the text stops for this time. |
 //! | `[color #FF8000]` | BD10 | red, green, blue (0 to 255) | Plugin: the next characters have this color. |
-//! | `[gradient #FF0000 #0000FF]` | BD11 | red, green, blue of the top, then of the bottom | Plugin: the next characters go from the first color at the top to the second at the bottom. |
 //! | `[size 150]` | BD12 | the size, in percent of the normal size | Plugin: the next characters have this size. |
 //! | `[/size]` | BD13 | | Plugin: the next characters have the normal size. |
 //!
-//! `[/color]` also ends `[color #RRGGBB]` and `[gradient ...]`. Without the plugin, the game does nothing for the codes BD10 to
+//! `[/color]` also ends `[color #RRGGBB]`. Without the plugin, the game does nothing for the codes BD10 to
 //! BD13 (the code of the game skips an unknown tag of the group BD): the text shows in its normal color and size.
 
 /// The character that starts a tag.
@@ -64,7 +63,6 @@ pub const SCROLL: u16 = 0xBE00;
 pub const PAGE: u16 = 0xBE01;
 pub const WAIT: u16 = 0xBE02;
 pub const RGB: u16 = 0xBD10;
-pub const GRADIENT: u16 = 0xBD11;
 pub const SIZE: u16 = 0xBD12;
 pub const SIZE_END: u16 = 0xBD13;
 pub const EDITOR_COLOR: u16 = 0xFF00;
@@ -86,7 +84,6 @@ pub fn name(values: &[u16]) -> Option<String> {
         (PAGE, []) => "[page]".into(),
         (WAIT, [time]) => format!("[wait {time}]"),
         (RGB, p) if p.len() == 3 && bytes(p) => format!("[color {}]", hex(p)),
-        (GRADIENT, p) if p.len() == 6 && bytes(p) => format!("[gradient {} {}]", hex(&p[..3]), hex(&p[3..])),
         (SIZE, [size]) => format!("[size {size}]"),
         (SIZE_END, []) => "[/size]".into(),
         _ => return None,
@@ -141,7 +138,6 @@ pub fn describe(values: &[u16]) -> String {
         (0xBD08, _) => "End of the squeezed word.".into(),
         (0xBDFF, _) => "A mark of the tools of the game: the text is not used. The game does nothing with it.".into(),
         (RGB, _) => "Plugin: the next letters have this color. [/color] ends it. Without the plugin, nothing changes.".into(),
-        (GRADIENT, _) => "Plugin: the next letters go from the first color at the top to the second at the bottom. [/color] ends it.".into(),
         (SIZE, _) => format!("Plugin: the next letters have {}% of the normal size. [/size] ends it.", first.unwrap_or(100)),
         (SIZE_END, _) => "Plugin: the next letters have the normal size again.".into(),
         (SCROLL, _) => "Dialogue: the player presses A, then the text goes up by one line.".into(),
@@ -230,13 +226,6 @@ pub fn parse(words: &[&str]) -> Option<Result<Vec<u16>, String>> {
             },
             _ => wrong("write the time in frames: [wait 30]."),
         },
-        "gradient" => match rest {
-            [top, bottom] => match (parse_hex(top), parse_hex(bottom)) {
-                (Some(a), Some(b)) => Some(Ok(vec![GRADIENT, a[0], a[1], a[2], b[0], b[1], b[2]])),
-                _ => wrong("the two colors are #RRGGBB."),
-            },
-            _ => wrong("write two colors: [gradient #RRGGBB #RRGGBB]."),
-        },
         "size" => match rest {
             [word] => match word.parse::<u16>() {
                 Ok(size) if (SIZE_RANGE.0..=SIZE_RANGE.1).contains(&size) => Some(Ok(vec![SIZE, size])),
@@ -255,8 +244,6 @@ pub enum Paint {
     Normal,
     /// One color (red, green, blue).
     Color([u8; 3]),
-    /// A color at the top and a color at the bottom.
-    Gradient([u8; 3], [u8; 3]),
 }
 
 /// A part of the plain form of a line: its place (in bytes of the text), whether it is a mark in square brackets, and the look
@@ -309,7 +296,6 @@ pub fn spans(text: &str) -> Vec<Span> {
                 (Some(COLOR), [c]) => paint = GAME_COLORS.get(*c as usize).map_or(paint, |(_, rgb)| Paint::Color(*rgb)),
                 (Some(COLOR_END), _) => paint = Paint::Normal,
                 (Some(RGB), p) if p.len() == 3 => paint = Paint::Color([p[0] as u8, p[1] as u8, p[2] as u8]),
-                (Some(GRADIENT), p) if p.len() == 6 => paint = Paint::Gradient([p[0] as u8, p[1] as u8, p[2] as u8], [p[3] as u8, p[4] as u8, p[5] as u8]),
                 (Some(EDITOR_COLOR), [0]) => paint = Paint::Normal,
                 (Some(EDITOR_COLOR), [c]) => paint = EDITOR_COLORS.get(*c as usize).map_or(paint, |rgb| Paint::Color(*rgb)),
                 (Some(SIZE), [s]) => size = *s,
@@ -332,7 +318,7 @@ mod test {
 
     #[test]
     fn the_readable_names_go_both_ways() {
-        for values in [vec![COLOR, 6], vec![COLOR_END], vec![CENTER, 0], vec![RIGHT, 0], vec![SCROLL], vec![PAGE], vec![WAIT, 30], vec![RGB, 255, 128, 0], vec![GRADIENT, 255, 0, 0, 0, 0, 255], vec![SIZE, 150], vec![SIZE_END]] {
+        for values in [vec![COLOR, 6], vec![COLOR_END], vec![CENTER, 0], vec![RIGHT, 0], vec![SCROLL], vec![PAGE], vec![WAIT, 30], vec![RGB, 255, 128, 0], vec![SIZE, 150], vec![SIZE_END]] {
             let text = name(&values).unwrap();
             let inside = &text[1..text.len() - 1];
             let words: Vec<&str> = inside.split_whitespace().collect();
@@ -370,7 +356,7 @@ mod test {
         // `[[` is the character `[`, not a mark.
         assert_eq!(spans("a[[b").len(), 1);
         // A tag that is typed letter by letter never stops the program, and its parts cover the whole text.
-        let typed = "Ab [tag BD00 0006]c [gradient #FF0000 #0000FF]d [size 150]e";
+        let typed = "Ab [tag BD00 0006]c [color #FF0000]d [size 150]e";
         for end in 0..=typed.len() {
             if !typed.is_char_boundary(end) {
                 continue;
@@ -379,7 +365,7 @@ mod test {
             let parts = spans(text);
             assert_eq!(parts.iter().map(|s| s.end - s.start).sum::<usize>(), text.len(), "{text}");
         }
-        for text in ["[é", "a [Pokémon", "[tag é", "[", "[tag", "[tag]", "[tag ]", "[tag zz]", "[color", "[color]", "[gradient #FF", "[size", "[size x]", "[]", "]["] {
+        for text in ["[é", "a [Pokémon", "[tag é", "[", "[tag", "[tag]", "[tag ]", "[tag zz]", "[color", "[color]", "[color #FF", "[size", "[size x]", "[]", "]["] {
             spans(text);
         }
     }

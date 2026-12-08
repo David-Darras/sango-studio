@@ -90,16 +90,14 @@ struct Shared {
     keyboard_head: f32,
     /// The chosen group of the keyboard.
     group: usize,
-    /// The colors of the buttons "Color" and "Gradient".
+    /// The color of the button "Color".
     rgb: [u8; 3],
-    top: [u8; 3],
-    bottom: [u8; 3],
     /// The size of the button "Size", in percent.
     size: u16,
 }
 
 fn shared(ctx: &egui::Context) -> Shared {
-    ctx.data_mut(|d| d.get_temp::<Shared>(egui::Id::new("game_text_shared"))).unwrap_or(Shared { rgb: [255, 128, 0], top: [255, 230, 80], bottom: [255, 80, 0], size: 150, ..Shared::default() })
+    ctx.data_mut(|d| d.get_temp::<Shared>(egui::Id::new("game_text_shared"))).unwrap_or(Shared { rgb: [255, 128, 0], size: 150, ..Shared::default() })
 }
 
 fn set_shared(ctx: &egui::Context, value: Shared) {
@@ -121,13 +119,11 @@ fn layout(ui: &egui::Ui, text: &str, wrap: f32) -> LayoutJob {
             TextFormat { font_id: egui::FontId::monospace(base.size * 0.72), color: if valid { color::MUTED } else { color::ROSE }, background: if valid { color::SURFACE_STRONG } else { egui::Color32::TRANSPARENT }, ..Default::default() }
         } else {
             let scale = (span.size as f32 / 100.0).clamp(0.6, 1.8);
-            let (color, underline) = match span.paint {
-                Paint::Normal => (color::TEXT, egui::Stroke::NONE),
-                Paint::Color(rgb) => (rgb32(rgb), egui::Stroke::NONE),
-                // The field cannot draw a gradient: the letters have the top color, and a line of the bottom color.
-                Paint::Gradient(top, bottom) => (rgb32(top), egui::Stroke::new(2.0_f32, rgb32(bottom))),
+            let color = match span.paint {
+                Paint::Normal => color::TEXT,
+                Paint::Color(rgb) => rgb32(rgb),
             };
-            TextFormat { font_id: egui::FontId::new(base.size * scale, base.family.clone()), color, underline, ..Default::default() }
+            TextFormat { font_id: egui::FontId::new(base.size * scale, base.family.clone()), color, ..Default::default() }
         };
         job.append(piece, 0.0, format);
     }
@@ -310,18 +306,11 @@ fn mark_tooltip(ui: &mut egui::Ui, mark: &str) {
             ui.label(text_tags::describe(values));
             // The colors of a letter after the tag.
             let after = text_tags::spans(&format!("{mark}x"));
-            let swatches: Vec<[u8; 3]> = match after.last().map(|span| span.paint) {
-                Some(Paint::Color(rgb)) => vec![rgb],
-                Some(Paint::Gradient(top, bottom)) => vec![top, bottom],
-                _ => Vec::new(),
-            };
-            if !swatches.is_empty() {
+            if let Some(Paint::Color(rgb)) = after.last().map(|span| span.paint) {
                 ui.horizontal(|ui| {
-                    for rgb in swatches {
-                        let (rect, _) = ui.allocate_exact_size(egui::vec2(28.0, 16.0), egui::Sense::hover());
-                        ui.painter().rect_filled(rect, egui::Rounding::same(4.0), rgb32(rgb));
-                        ui.label(widget::hint(&format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2])));
-                    }
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(28.0, 16.0), egui::Sense::hover());
+                    ui.painter().rect_filled(rect, egui::Rounding::same(4.0), rgb32(rgb));
+                    ui.label(widget::hint(&format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2])));
                 });
             }
         }
@@ -375,23 +364,9 @@ fn format_bar(ui: &mut egui::Ui, id: egui::Id, text: &mut String, dialogue: bool
             wrap_selection(&ctx, id, text, &format!("[color #{r:02X}{g:02X}{b:02X}]"), "[/color]");
         }
         ui.separator();
-        egui::color_picker::color_edit_button_srgb(ui, &mut state.top).on_hover_text("The color of the top of the letters");
-        egui::color_picker::color_edit_button_srgb(ui, &mut state.bottom).on_hover_text("The color of the bottom of the letters");
-        if ui.small_button("Gradient").on_hover_text("The letters go from the first color at the top to the second at the bottom. Needs the plugin.").clicked() {
-            let ([a, b, c], [d, e, f]) = (state.top, state.bottom);
-            wrap_selection(&ctx, id, text, &format!("[gradient #{a:02X}{b:02X}{c:02X} #{d:02X}{e:02X}{f:02X}]"), "[/color]");
-        }
-        ui.separator();
         ui.add(egui::DragValue::new(&mut state.size).range(text_tags::SIZE_RANGE.0..=text_tags::SIZE_RANGE.1).suffix(" %").speed(1.0));
         if ui.small_button("Size").on_hover_text("The size of the letters. Needs the plugin. A large size can go out of the text box.").clicked() {
             wrap_selection(&ctx, id, text, &format!("[size {}]", state.size), "[/size]");
-        }
-        ui.separator();
-        if ui.small_button("Center").on_hover_text("The line is in the middle of the text box.").clicked() {
-            insert_at_cursor(&ctx, id, text, "[center]");
-        }
-        if ui.small_button("Right").on_hover_text("The line ends at the right side of the text box.").clicked() {
-            insert_at_cursor(&ctx, id, text, "[right]");
         }
         if dialogue {
             ui.separator();
@@ -422,7 +397,7 @@ fn clear_marks(ctx: &egui::Context, id: egui::Id, text: &mut String) {
     for span in text_tags::spans(text) {
         let piece = &text[span.start..span.end];
         let inside = span.start >= a && span.end <= b;
-        let styling = ["[color ", "[/color]", "[gradient ", "[size ", "[/size]"].iter().any(|start| piece.starts_with(start));
+        let styling = ["[color ", "[/color]", "[size ", "[/size]"].iter().any(|start| piece.starts_with(start));
         if !(span.mark && inside && styling) {
             kept.push_str(piece);
         }
