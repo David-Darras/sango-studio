@@ -9,7 +9,7 @@
   You change the game on your computer. The game reads your changes while it runs.
 </p>
 
-<p align="center"><img src="docs/screenshots/hero.jpg" alt="Sango Studio: the Overworld page, a town in 3D" width="900"></p>
+<p align="center"><img src="docs/screenshots/hero.jpg" alt="Sango Studio: the World page, a town in 3D" width="900"></p>
 
 ---
 
@@ -65,11 +65,11 @@ reads. See [Where the files are](docs/storage.md).
 </tr></table>
 <p align="center"><img src="docs/screenshots/effect.png" alt="The Effect page: the preview of the particles of Toxic and the settings of a layer" width="800"></p>
 
-### World
+### Overworld
 
 | Page | What you can do |
 | --- | --- |
-| **Overworld** | The maps in 3D: paint the tiles, move the warps, the signs and the characters, edit the zones. |
+| **World** | The maps in 3D: paint the tiles, move the warps, the signs and the characters, edit the zones. |
 | **Encounter** | The wild Pokémon of each map and the DexNav. |
 | **Character** | Export and import the 3D models of the characters. Swap a character for another one. |
 | **Script** | Read and write the field scripts, with a built-in assembler. |

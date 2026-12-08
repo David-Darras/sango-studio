@@ -23,7 +23,7 @@ use sango_ui::{widget, Module, Session};
 const SIDE_BAR_WIDTH: f32 = 184.0;
 
 /// The sections of the side bar: the place of their first page in [`App::pages`], and their title.
-const SECTIONS: [(usize, &str); 5] = [(1, "Tools"), (7, "Pokémon"), (16, "Battle"), (22, "World"), (32, "Look and sound")];
+const SECTIONS: [(usize, &str); 5] = [(1, "Tools"), (7, "Pokémon"), (17, "Battle"), (22, "Overworld"), (32, "Look and sound")];
 
 struct App {
     modules: Vec<Box<dyn Module>>,
@@ -64,7 +64,7 @@ fn section_of(place: usize) -> &'static str {
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         sango_ui::theme::apply(&cc.egui_ctx);
-        // The 3D Maps page draws in 3D with the graphics of the window.
+        // The World page draws in 3D with the graphics of the window.
         if let Some(state) = cc.wgpu_render_state.clone() {
             cc.egui_ctx.data_mut(|d| d.insert_temp(egui::Id::new(sango_overworld::RENDER_STATE_KEY), state));
         }
@@ -80,7 +80,7 @@ impl App {
     }
 
     /// All the pages, new and empty. The first one is Home. The pages go by section (see [`SECTIONS`]): the tools, what a Pokémon is,
-    /// the battle, the world, then the look and the sound. A section starts with the pages that are changed the most often; the ones
+    /// the battle, the overworld, then the look and the sound. A section starts with the pages that are changed the most often; the ones
     /// that are set once and forgotten (the leveling rates, the formulas, the fonts) come last.
     fn pages() -> Vec<Box<dyn Module>> {
         vec![
@@ -102,14 +102,14 @@ impl App {
             Box::new(sango_status::StatusPage::default()),
             Box::new(sango_nature::Nature::default()),
             Box::new(sango_leveling_rate::LevelingRate::default()),
+            Box::new(sango_formula::Formula::default()),
             // Battle.
             Box::new(sango_trainer::Trainer::default()),
             Box::new(sango_choreography::Choreography::with_viewer(Box::new(sango_stage::StageViewer::default()))),
             Box::new(sango_effect::EffectPage::default()),
             Box::new(sango_battle::BattlePage::default()),
             Box::new(sango_camera::CameraPage::default()),
-            Box::new(sango_formula::Formula::default()),
-            // World.
+            // Overworld.
             Box::new(sango_overworld::Overworld::default()),
             Box::new(sango_encounter::EncounterPage::default()),
             Box::new(sango_zone::ZonePage::default()),
@@ -413,8 +413,8 @@ impl App {
                 }
             }
         } else {
-            // The 3D Maps page uses Escape to cancel a placement: only F6 goes back to the side bar there.
-            let escape_free = self.modules.get(self.current).is_some_and(|module| module.title() == "3D Maps");
+            // The World page uses Escape to cancel a placement: only F6 goes back to the side bar there.
+            let escape_free = self.modules.get(self.current).is_some_and(|module| module.title() == "World");
             let key_return = ctx.input_mut(|i| (!escape_free && i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) || i.consume_key(egui::Modifiers::NONE, egui::Key::F6));
             if key_return || widget::take_sidebar_focus_request(ctx) {
                 self.side_bar_focus = true;
@@ -432,8 +432,8 @@ impl App {
         self.session.focus_page = !self.side_bar_focus && self.jump.is_none();
         widget::set_page_focus(ctx, self.session.focus_page);
         self.side_bar(ctx);
-        // The 3D Maps page uses all the area, for the 3D view.
-        let margin = if self.modules.get(self.current).is_some_and(|module| module.title() == "3D Maps") { 0.0 } else { 18.0 };
+        // The World page uses all the area, for the 3D view.
+        let margin = if self.modules.get(self.current).is_some_and(|module| module.title() == "World") { 0.0 } else { 18.0 };
         let frame = egui::Frame::none().fill(color::WHITE).inner_margin(egui::Margin::same(margin));
         // The menus of Pokémon, items and moves read the dump and the SD card of the session.
         // The names that the user changed show in every page.
@@ -526,7 +526,7 @@ fn run() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport,
         renderer: eframe::Renderer::Wgpu,
-        // The 3D Maps page draws a 3D scene that needs a depth buffer.
+        // The World page draws a 3D scene that needs a depth buffer.
         depth_buffer: 32,
         wgpu_options: wgpu_options(),
         ..Default::default()
@@ -1211,8 +1211,10 @@ mod side_bar_test {
     fn the_sections_start_at_their_first_page() {
         let pages = App::pages();
         let first: Vec<&str> = SECTIONS.iter().map(|(place, _)| pages[*place].title()).collect();
-        assert_eq!(first, ["Save", "Species", "Trainer", "3D Maps", "Layout"]);
+        assert_eq!(first, ["Save", "Species", "Trainer", "World", "Layout"]);
         assert_eq!(pages[0].title(), "Home");
         assert_eq!(pages.len(), 37);
+        let section = |title: &str| section_of(pages.iter().position(|page| page.title() == title).expect(title));
+        assert_eq!((section("Formula"), section("World"), section("Map Properties")), ("Pokémon", "Overworld", "Overworld"));
     }
 }

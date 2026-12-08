@@ -65,7 +65,7 @@ const AREAS: [(&str, &str); 41] = [
     ("layout", "Layouts"),
     ("music", "Music"),
     ("bgm", "Music"),
-    ("overworld", "3D maps"),
+    ("overworld", "World maps"),
     ("zone", "Zones"),
     ("weather", "Weather"),
     ("encounter", "Encounters"),

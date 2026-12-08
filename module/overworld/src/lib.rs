@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! The 3D Maps page of Sango Studio: the editor of the blocks, the tiles, the events and the models of the maps.
+//! The World page of Sango Studio: the editor of the blocks, the tiles, the events and the models of the maps.
 #![allow(dead_code)]
 
 mod bch;
@@ -43,7 +43,7 @@ use std::path::{Path, PathBuf};
 /// The key where the application keeps the graphics of the window, for the pages that draw in 3D.
 pub const RENDER_STATE_KEY: &str = "sango_wgpu_render_state";
 
-/// The 3D Maps page: the maps of the game, their ground, their objects, their events and their models.
+/// The World page: the maps of the game, their ground, their objects, their events and their models.
 #[derive(Default)]
 pub struct Overworld {
     viewer: Option<viewer::Viewer>,
@@ -70,7 +70,7 @@ fn open(state: &eframe::egui_wgpu::RenderState, root: &Path, sango: &Path, maps:
 
 impl Module for Overworld {
     fn title(&self) -> &str {
-        "3D Maps"
+        "World"
     }
 
     fn icon(&self) -> &str {
@@ -83,7 +83,7 @@ impl Module for Overworld {
             return;
         }
         let (Some(dump), Some(sd)) = (session.dump.as_ref(), session.sd.as_ref()) else {
-            ui.heading("3D Maps");
+            ui.heading("World");
             ui.add_space(8.0);
             widget::missing_card(ui, session.missing().unwrap_or("Choose the dump of the game and the SD card on the Home page."));
             return;
@@ -99,7 +99,7 @@ impl Module for Overworld {
         if self.viewer.is_none() && self.error.is_none() {
             if self.waited < 2 {
                 self.waited += 1;
-                ui.heading("3D Maps");
+                ui.heading("World");
                 ui.add_space(8.0);
                 ui.label(widget::hint("Opening the map…"));
                 ui.ctx().request_repaint();
@@ -115,7 +115,7 @@ impl Module for Overworld {
             }
         }
         if let Some(message) = self.error.clone() {
-            ui.heading("3D Maps");
+            ui.heading("World");
             ui.add_space(8.0);
             widget::card(ui, |ui| {
                 ui.set_width(560.0_f32.min(ui.available_width()));

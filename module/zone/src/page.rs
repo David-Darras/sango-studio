@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! The Map Data page: a map is chosen at the top, and tabs show its values.
+//! The Map Properties page: a map is chosen at the top, and tabs show its values.
 
 use crate::data::{self, Camera, Edit, Field, Settings, Store, CAMERA_COUNT, CAMERA_VALUES};
 use crate::lists::{self, BATTLE_BACKGROUNDS, MAP_CHANGES, NAME_WINDOWS, WEATHERS};
@@ -669,7 +669,7 @@ impl ZonePage {
 
 impl Module for ZonePage {
     fn title(&self) -> &str {
-        "Map Data"
+        "Map Properties"
     }
 
     fn icon(&self) -> &str {
@@ -696,7 +696,7 @@ impl Module for ZonePage {
         widget::set_page_focus(ui.ctx(), session.focus_page);
         widget::update_navigation(ui);
         ui.add_space(8.0);
-        ui.heading("Map Data");
+        ui.heading("Map Properties");
         ui.add_space(8.0);
         let Some(dump) = session.dump.as_ref() else {
             widget::missing_card(ui, session.missing().unwrap_or("Choose the dump of the game on the Home page."));

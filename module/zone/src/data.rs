@@ -23,7 +23,7 @@
 //! | The 16 cameras of an area (68 bytes each) | archive 14, file of the area: part 6 of its pack | `overworld/area/<area>.bin` |
 //! | The names of the places | the texts of each language, file 90 | `game_text/<language>/90.bin` |
 //!
-//! A map pack has also the events (part 1, the page 3D Maps), the scripts (part 2) and the wild Pokémon (part 3, the page
+//! A map pack has also the events (part 1, the page World), the scripts (part 2) and the wild Pokémon (part 3, the page
 //! Encounter): they stay as they are. A file that is again the one of the game leaves the SD card.
 
 use sango_core::text::{self, TextFile, LANGUAGES};
