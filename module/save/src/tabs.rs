@@ -13,9 +13,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! The tabs of the page: the party, the boxes, the Bag, the map, the trainer and the events.
+//! The tabs of the page: the party, the boxes, the Bag, the map, the events and the settings.
 
-use crate::controls::{self, menu, text_field, Cell};
+use crate::controls::{self, menu, menu_showing, text_field, Cell};
 use crate::data::{self, Place, Trainer, BOX_COUNT, BOX_SLOTS, PARTY_SLOTS, POCKETS, TILE};
 use crate::editor::{self, Origin};
 use crate::{event_names, events};
@@ -155,7 +155,7 @@ impl SavePage {
         let (country, console) = mine.map_or((0, who[0x2C]), |p| (p.data[0xE0], p.data[0xE2]));
         let map = data::place(save).map;
         let place = self.data.as_ref().and_then(|d| d.map(map)).map_or(0, |m| m.place);
-        Origin { version: who[4], country, region: who[0x2C], console, language: Trainer::language(save), place }
+        Origin { version: who[4], country, region: who[0x2C], console, language: Trainer::language_in(save), place }
     }
 
     /// True when the button "+ New Pokémon" has a free place.
@@ -225,7 +225,7 @@ impl SavePage {
         }
     }
 
-    pub(crate) fn trainer_tab(&mut self, ui: &mut egui::Ui, loaded: &Save, work: &mut Save) {
+    pub(crate) fn settings_tab(&mut self, ui: &mut egui::Ui, loaded: &Save, work: &mut Save) {
         let file = Trainer::read(loaded);
         let mut now = Trainer::read(work);
         // Two columns: the player and the time on the left, the badges, the Mega Evolution and the options on the right.
@@ -237,8 +237,7 @@ impl SavePage {
                 ui.label(widget::title("Trainer")).on_hover_text("The Pokémon of the player stay theirs only with the same name and the same two numbers.");
                 egui::Grid::new("save_trainer").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
                     value!(ui, "Name", now, file, name, text_field(ui, "player_name", &mut now.name, data::NAME_LENGTH, 180.0));
-                    value!(ui, "Rival", now, file, rival, text_field(ui, "rival_name", &mut now.rival, data::NAME_LENGTH, 180.0));
-                    value!(ui, "Character", now, file, gender, {
+                    value!(ui, "Gender", now, file, gender, {
                         let names: Vec<String> = GENDERS.iter().map(|g| g.to_string()).collect();
                         let mut at = usize::from(now.gender);
                         if menu(ui, "player_gender", &mut at, &names, 180.0) {
@@ -295,6 +294,22 @@ impl SavePage {
                 ui.set_min_width(ui.available_width());
                 ui.label(widget::title("Options of the game"));
                 egui::Grid::new("save_options").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
+                    if name(ui, "Language", now.language != file.language) {
+                        now.language = file.language;
+                    }
+                    let names: Vec<String> = data::LANGUAGES.iter().map(|(_, name)| name.to_string()).collect();
+                    let mut at = data::LANGUAGES.iter().position(|(number, _)| *number == now.language).unwrap_or(names.len());
+                    let shown = names.get(at).cloned().unwrap_or_else(|| format!("Value {}", now.language));
+                    if menu_showing(ui, "language", &mut at, &names, &shown, 150.0) {
+                        now.language = data::LANGUAGES[at].0;
+                    }
+                    ui.end_row();
+                    // The game reads the language when it starts.
+                    if now.language != file.language {
+                        ui.label("");
+                        ui.label(widget::hint("At the next start of the game"));
+                        ui.end_row();
+                    }
                     for option in data::OPTIONS {
                         let old = option.get(file.options);
                         if name(ui, option.name, option.get(now.options) != old) {
@@ -815,8 +830,8 @@ mod test {
     }
 
     #[test]
-    fn the_party_is_the_first_tab_and_the_trainer_the_last() {
-        assert_eq!((crate::page::TABS[PARTY_TAB], crate::page::TABS[BOX_TAB], crate::page::TABS[5]), ("Party", "Boxes", "Trainer"));
+    fn the_party_is_the_first_tab_and_the_settings_the_last() {
+        assert_eq!((crate::page::TABS[PARTY_TAB], crate::page::TABS[BOX_TAB], crate::page::TABS[5]), ("Party", "Boxes", "Settings"));
         assert_eq!(&crate::page::TABS[1..4], ["Map", "Events", "Bag"]);
     }
 }

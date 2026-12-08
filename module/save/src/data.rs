@@ -49,7 +49,7 @@ fn put_u32(bytes: &mut [u8], at: usize, value: u32) {
     bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
 }
 
-/// The player: the name, the numbers, the money and the play time.
+/// The player: the name, the numbers, the money, the play time and the options of the game.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Trainer {
     pub name: String,
@@ -57,7 +57,8 @@ pub struct Trainer {
     pub secret_id: u16,
     /// 0 male, 1 female.
     pub gender: u8,
-    pub rival: String,
+    /// The language of the game: see [`LANGUAGES`].
+    pub language: u8,
     pub money: u32,
     pub battle_points: u32,
     /// One bit for each of the eight badges.
@@ -75,7 +76,8 @@ const TRAINER_NAME_AT: usize = 0x48;
 const MEGA_AT: usize = 0x14A;
 const MONEY_AT: usize = 0x08;
 const BADGES_AT: usize = 0x0C;
-const RIVAL_AT: usize = 0x10;
+const GENDER_AT: usize = 5;
+const LANGUAGE_AT: usize = 0x2D;
 const POINTS_AT: usize = 0x30;
 
 impl Trainer {
@@ -85,8 +87,8 @@ impl Trainer {
             name: pokemon::read_text(&who[TRAINER_NAME_AT..TRAINER_NAME_AT + 26]),
             trainer_id: u16_at(who, 0),
             secret_id: u16_at(who, 2),
-            gender: who[5],
-            rival: pokemon::read_text(&misc[RIVAL_AT..RIVAL_AT + 26]),
+            gender: who[GENDER_AT],
+            language: who[LANGUAGE_AT],
             money: u32_at(misc, MONEY_AT),
             battle_points: u32_at(misc, POINTS_AT),
             badges: u32_at(misc, BADGES_AT),
@@ -107,12 +109,10 @@ impl Trainer {
         }
         put_u16(who, 0, self.trainer_id);
         put_u16(who, 2, self.secret_id);
-        who[5] = self.gender;
+        who[GENDER_AT] = self.gender;
+        who[LANGUAGE_AT] = self.language;
         put_u16(who, MEGA_AT, self.mega);
         let misc = save.block_mut(format::MISC);
-        if self.rival != old.rival {
-            pokemon::write_text(&mut misc[RIVAL_AT..RIVAL_AT + 26], &self.rival);
-        }
         put_u32(misc, MONEY_AT, self.money);
         put_u32(misc, POINTS_AT, self.battle_points);
         put_u32(misc, BADGES_AT, self.badges);
@@ -120,12 +120,33 @@ impl Trainer {
         put_u16(time, 0, self.hours);
         time[2] = self.minutes;
         time[3] = self.seconds;
-        put_u32(save.block_mut(format::OPTIONS), 0, self.options);
+        // The options keep the kind of text of the language: the game takes it for the Japanese letters.
+        let mut options = self.options;
+        if self.language != old.language {
+            if let Some(text) = text_of_language(self.language) {
+                options = (options & !(0xF << 4)) | (text << 4);
+            }
+        }
+        put_u32(save.block_mut(format::OPTIONS), 0, options);
     }
 
-    /// The language of the game of the player (1 Japanese, 2 English, 3 French, 4 Italian, 5 German, 7 Spanish, 8 Korean).
-    pub fn language(save: &Save) -> u8 {
-        save.block(format::TRAINER)[0x2D]
+    /// The language of the game of the player, without the rest of the player: see [`LANGUAGES`].
+    pub fn language_in(save: &Save) -> u8 {
+        save.block(format::TRAINER)[LANGUAGE_AT]
+    }
+}
+
+/// The languages of the game, with their numbers in the save.
+pub const LANGUAGES: [(u8, &str); 7] = [(1, "Japanese"), (2, "English"), (3, "French"), (4, "Italian"), (5, "German"), (7, "Spanish"), (8, "Korean")];
+
+/// The kind of text that the options keep for a language: kana, then kanji, then one for each other language.
+fn text_of_language(language: u8) -> Option<u32> {
+    match language {
+        1 => Some(0),
+        2..=5 => Some(u32::from(language)),
+        7 => Some(6),
+        8 => Some(7),
+        _ => None,
     }
 }
 
@@ -139,12 +160,13 @@ pub struct Option_ {
 }
 
 /// The options of the menu of the game that the page shows.
-pub const OPTIONS: [Option_; 5] = [
-    Option_ { name: "Text speed", shift: 0, bits: 2, values: &["Slow", "Normal", "Fast"] },
-    Option_ { name: "Battle effects", shift: 2, bits: 1, values: &["Off", "On"] },
+pub const OPTIONS: [Option_; 4] = [
+    // The menu of the game has no "Instant", but the game reads it.
+    Option_ { name: "Text speed", shift: 0, bits: 2, values: &["Slow", "Normal", "Fast", "Instant"] },
+    // The game keeps 0 when the effects show.
+    Option_ { name: "Battle effects", shift: 2, bits: 1, values: &["On", "Off"] },
     Option_ { name: "Battle style", shift: 3, bits: 1, values: &["Switch", "Set"] },
     Option_ { name: "Buttons", shift: 13, bits: 2, values: &["Normal", "L = A", "No L and R"] },
-    Option_ { name: "Ask to save before a connection", shift: 15, bits: 1, values: &["No", "Yes"] },
 ];
 
 impl Option_ {
@@ -314,12 +336,14 @@ mod test {
         let mut save = format::empty_for_test();
         let mut trainer = Trainer::read(&save);
         trainer.name = "David".into();
-        trainer.rival = "Serena".into();
+        trainer.language = 7;
         trainer.money = 1234;
         trainer.badges = 0b101;
         trainer.hours = 12;
         OPTIONS[0].set(&mut trainer.options, 2);
         trainer.write(&mut save);
+        // Spanish text is the kind 6 in the options.
+        trainer.options |= 6 << 4;
         assert_eq!(Trainer::read(&save), trainer);
         assert_eq!(OPTIONS[0].get(trainer.options), 2);
     }

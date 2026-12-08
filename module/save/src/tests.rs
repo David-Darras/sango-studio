@@ -232,6 +232,38 @@ fn an_item_of_the_bag_moves_with_the_keys_and_the_mouse() {
     let _ = std::fs::remove_dir_all(folder);
 }
 
+/// The tab Settings works with the keys only: the list of the languages, and the options keep the kind of text.
+#[test]
+fn the_keys_choose_the_language() {
+    let Some(dump) = dump() else { return };
+    let folder = folder("language");
+    let mut save = format::empty_for_test();
+    let mut trainer = data::Trainer::read(&save);
+    trainer.language = 2;
+    trainer.write(&mut save);
+    let mut window = Window::new(&folder, &save.to_bytes(), dump);
+    window.frame(Default::default());
+    window.page.tab = 5;
+    window.frame(Default::default());
+    let widgets = window.ctx.data(|d| d.get_temp::<Vec<widget::FocusableWidget>>(egui::Id::new("sango_focusable_widgets"))).unwrap();
+    let mut chosen = false;
+    for one in widgets {
+        window.page.tab = 5;
+        window.frame(Default::default());
+        // The arrows change a list and open no window.
+        window.focus(one.id);
+        window.key(egui::Key::ArrowDown);
+        window.frame(Default::default());
+        let trainer = data::Trainer::read(window.save());
+        chosen = trainer.language == 3 && (trainer.options >> 4) & 0xF == 3;
+        if chosen {
+            break;
+        }
+    }
+    assert!(chosen, "no list gives the language with the keys");
+    let _ = std::fs::remove_dir_all(folder);
+}
+
 /// The tab Events works with the keys only: from the tabs, Ctrl and the arrows reach the check boxes, and Enter sets an event.
 #[test]
 fn the_keys_set_an_event() {

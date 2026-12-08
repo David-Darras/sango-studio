@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-pub const TABS: [&str; 6] = ["Party", "Map", "Events", "Bag", "Boxes", "Trainer"];
+pub const TABS: [&str; 6] = ["Party", "Map", "Events", "Bag", "Boxes", "Settings"];
 /// The blocks that each tab changes, to mark the tabs that have changes.
 const TAB_BLOCKS: [&[usize]; 6] = [
     &[format::PARTY],
@@ -371,7 +371,7 @@ impl SavePage {
             2 => self.events_tab(ui, &loaded, &mut work),
             3 => self.bag_tab(ui, &mut work),
             4 => self.boxes_tab(ui, &loaded, &mut work),
-            _ => self.trainer_tab(ui, &loaded, &mut work),
+            _ => self.settings_tab(ui, &loaded, &mut work),
         });
         let mut changes = overrides(&loaded, &work);
         if self.history.track(ui, self.reads, &mut changes) {

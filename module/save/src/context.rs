@@ -61,7 +61,7 @@ pub struct GameData {
 /// The language of the player of a save file: its place in the list of the languages of the game.
 pub fn language_of(file: &std::path::Path) -> Option<usize> {
     let save = crate::format::Save::read(file).ok()?;
-    Some(language_index(crate::data::Trainer::language(&save)))
+    Some(language_index(crate::data::Trainer::language_in(&save)))
 }
 
 /// The place of the list of the languages of the language of a Pokémon or of a player.
