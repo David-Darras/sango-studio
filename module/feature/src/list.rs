@@ -266,7 +266,7 @@ pub const SETTINGS: [Setting; 151] = [
     setting(3, "Marks on the map", "marks.radius", "Tiles around the player", "", Kind::Whole { default: 5, min: 1, max: 8 }),
     setting(3, "Marks on the map", "marks.opacity", "Opacity (%)", "", Kind::Whole { default: 80, min: 10, max: 100 }),
     setting(4, "Pokémon", "pokemon.shiny_rate", "Shiny chance", "The chance that a new Pokémon is shiny.", Kind::Choice { default: 0, names: &SHINY_RATES }),
-    setting(4, "Pokémon", "pokemon.summary_editor", "Pokémon editor in the Summary", "Press Y in the Summary screen.", Kind::Switch(false)),
+    setting(4, "Pokémon", "pokemon.summary_editor", "Pokémon editor in the Summary", "Press Y in the Summary screen. It is the legal editor: nature, ability, form, IVs, EVs and contest values.", Kind::Switch(false)),
     setting(4, "Pokémon", "pokemon.no_ev_limit", "No limit of the base points", "Vitamins and wings raise a base point of a stat up to 255.", Kind::Switch(false)),
     setting(4, "Pokémon", "pokemon.starter_preview", "Real starters on the choice screen", "The starter choice screen shows the Pokémon that the game gives: shiny, form, gender and the random choices.", Kind::Switch(false)),
     setting(4, "Day Care", "pokemon.instant_egg_hatch", "Eggs hatch at once", "An Egg of the team hatches without the walk.", Kind::Switch(false)),
