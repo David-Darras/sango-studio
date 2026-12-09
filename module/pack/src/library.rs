@@ -1201,6 +1201,61 @@ impl Library {
         Ok(models)
     }
 
+    /// Writes the names, the categories and the Pokédex entries of the species of the active packs into the files of texts of the
+    /// SD card (`game_text/<language>/<file>.bin`): the line of a species is its number. The file of the card is the base when
+    /// there is one, else the file of the game. Returns the number of files that changed.
+    pub fn write_texts(&self, sd: &SdCard, dump: &Dump) -> Result<usize, String> {
+        use sango_core::text::{TextFile, LANGUAGES};
+        self.write_texts_from(sd, &|language, file| {
+            let archive = Garc::open(&dump.archive(LANGUAGES[language].archive))?;
+            TextFile::from_bytes(archive.first_file(file).ok_or_else(|| format!("The archive {} has no file {file}.", LANGUAGES[language].archive))?)
+        })
+    }
+
+    /// [`Library::write_texts`] with the function that gives the file of the game for a language and a file number.
+    fn write_texts_from(&self, sd: &SdCard, game_file: &dyn Fn(usize, usize) -> Result<sango_core::text::TextFile, String>) -> Result<usize, String> {
+        use sango_core::text::{self, TextFile, LANGUAGES};
+        // The files that give each field: the name, the category, and the entry of both versions of the game.
+        const FIELDS: [(&str, &[usize]); 3] = [("name", &[98]), ("category", &[2]), ("entry", &[6, 7])];
+        let mut files: std::collections::BTreeMap<(usize, usize), (TextFile, bool)> = std::collections::BTreeMap::new();
+        for pack in self.packs.iter().filter(|pack| self.is_active(&pack.id)) {
+            for (name, extras) in &pack.extras {
+                let Some(number) = self.number_of(name) else { continue };
+                for (field, targets) in FIELDS {
+                    let Some(by_language) = extras.texts.get(field) else { continue };
+                    for (language, info) in LANGUAGES.iter().enumerate() {
+                        let Some(value) = by_language.get(info.folder) else { continue };
+                        for &file in targets {
+                            if !files.contains_key(&(language, file)) {
+                                let on_card = sd.read(&text::sd_path(language, file)).and_then(|bytes| TextFile::from_bytes(&bytes).ok());
+                                let base = match on_card {
+                                    Some(found) => found,
+                                    None => game_file(language, file)?,
+                                };
+                                files.insert((language, file), (base, false));
+                            }
+                            let entry = files.get_mut(&(language, file)).unwrap();
+                            if entry.0.text(usize::from(number)).as_deref() != Some(value.as_str()) {
+                                entry.0.set_text_growing(usize::from(number), value).map_err(|e| format!("{name}: {e}"))?;
+                                entry.1 = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut changed = 0;
+        for ((language, file), (content, dirty)) in files {
+            if dirty {
+                let path = text::sd_path(language, file);
+                sd.write(&path, &content.to_bytes())?;
+                sd.mark_changed(&path)?;
+                changed += 1;
+            }
+        }
+        Ok(changed)
+    }
+
     /// Writes everything: the registry, the packs and the table (see [`Library::save`]), the models (see
     /// [`Library::write_models`]) and the icons (see [`Library::write_icons`]).
     pub fn apply(&mut self, sd: &SdCard, dump: &Dump) -> Result<usize, String> {
@@ -1209,6 +1264,7 @@ impl Library {
         // The list of the models is written without the SD card object: the plugin must read it again.
         sd.bump_reload("species")?;
         self.write_icons(sd)?;
+        self.write_texts(sd, dump)?;
         Ok(models)
     }
 }
@@ -1258,3 +1314,39 @@ mod files_test {
     }
 }
 
+#[cfg(test)]
+mod texts_test {
+    use super::*;
+    use crate::pack::SpeciesExtras;
+    use sango_core::text::TextFile;
+
+    /// The texts of a species of a pack go to the line of its number, in the file of the card or else in the file of the game, and
+    /// a second call changes nothing.
+    #[test]
+    fn the_texts_of_a_species_are_written_at_its_number() {
+        let folder = std::env::temp_dir().join(format!("sango_pack_texts_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("sd")).unwrap();
+        let sd = SdCard::open(folder.join("sd").to_str().unwrap()).unwrap();
+        let mut pack = crate::Pack { id: "t".into(), name: "t".into(), version: "1".into(), ..crate::Pack::default() };
+        let mut extras = SpeciesExtras::default();
+        extras.texts.entry("name".into()).or_default().insert("fr".into(), "Brindibou".into());
+        extras.texts.entry("entry".into()).or_default().insert("en".into(), "A bird.
+It hoots.".into());
+        pack.extras.insert("Rowlet".into(), extras);
+        pack.species.push(crate::pack::PackSpecies { name: "Rowlet".into(), model: ModelRef::Native { native: 25 }, data: crate::pack::to_hex(&[0; 0x50]), moves: vec![], evolutions: vec![] });
+        let mut library = Library::default();
+        library.install(pack).unwrap();
+        let number = usize::from(library.number_of("Rowlet").unwrap());
+        let game = |_: usize, _: usize| Ok(TextFile::with_empty_lines(10));
+        assert_eq!(library.write_texts_from(&sd, &game).unwrap(), 3, "the name in French and the entry in two files");
+        let read = |language: usize, file: usize| TextFile::from_bytes(&sd.read(&sango_core::text::sd_path(language, file)).unwrap()).unwrap();
+        assert_eq!(read(3, 98).text(number).as_deref(), Some("Brindibou"));
+        assert_eq!(read(2, 6).text(number).as_deref(), Some("A bird.
+It hoots."));
+        assert_eq!(read(2, 7).text(number).as_deref(), Some("A bird.
+It hoots."));
+        assert_eq!(library.write_texts_from(&sd, &game).unwrap(), 0, "nothing changes the second time");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+}

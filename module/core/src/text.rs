@@ -207,6 +207,15 @@ impl TextFile {
         self.lines.get(line).map(|chars| chars_to_text(&chars[..text_end(chars).unwrap_or(chars.len())]))
     }
 
+    /// Gives a line a new text, in the plain form. A line past the end makes the file longer, with empty lines.
+    pub fn set_text_growing(&mut self, line: usize, text: &str) -> Result<(), String> {
+        while self.lines.len() <= line {
+            self.lines.push(vec![0]);
+            self.flags.push(0);
+        }
+        self.set_text(line, text)
+    }
+
     /// Gives a line a new text, in the plain form. The line must exist.
     pub fn set_text(&mut self, line: usize, text: &str) -> Result<(), String> {
         let mut chars = text_to_chars(text)?;

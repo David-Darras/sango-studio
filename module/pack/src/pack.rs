@@ -108,6 +108,22 @@ pub struct PackSpecies {
     pub evolutions: Vec<Evolution>,
 }
 
+/// What a pack adds to a species besides its data: the texts in each language, the egg moves and the notes about what the game
+/// cannot have yet. The key of the species is its name.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpeciesExtras {
+    /// The texts: the field (`name`, `category` or `entry`), then the language (`ja`, `ja_kanji`, `en`, `fr`, `it`, `de`, `es`, `ko`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub texts: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    /// The egg moves, by move number.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub egg_moves: Vec<u16>,
+    /// What the species has in the games that made it and that this game does not have yet (a move, an ability, a machine). The
+    /// pack leaves it out and says so here, so that it can be added later.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+}
+
 /// A form of a species, with its own data.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PackForm {
@@ -301,6 +317,9 @@ pub struct Pack {
     pub species: Vec<PackSpecies>,
     #[serde(default)]
     pub forms: Vec<PackForm>,
+    /// The texts, the egg moves and the notes of the species, by the name of the species.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub extras: std::collections::BTreeMap<String, SpeciesExtras>,
     /// Models that no species and no form uses now, and that the pack keeps: the original of a model that the user replaced by an
     /// imported one, so that the original can come back.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -434,6 +453,16 @@ impl Pack {
     pub fn check(&self) -> Result<(), String> {
         if self.id.is_empty() || self.id.chars().any(|c| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')) {
             return Err("The id of the pack must have letters, digits, '-' or '_'.".into());
+        }
+        for (name, extras) in &self.extras {
+            if !self.species.iter().any(|s| &s.name == name) {
+                return Err(format!("The extra data names the species '{name}', which the pack does not have."));
+            }
+            for field in extras.texts.keys() {
+                if !["name", "category", "entry"].contains(&field.as_str()) {
+                    return Err(format!("The species '{name}' has a text '{field}', which is not a text of a species."));
+                }
+            }
         }
         for icon in &self.icons {
             if icon.file.is_empty() || icon.file.chars().count() > 60 || icon.file.chars().any(|c| c == '/' || c == '\\' || c.is_control()) {
