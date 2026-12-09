@@ -3026,6 +3026,7 @@ version = "0.1.0"
 dependencies = [
  "image",
  "sango-core",
+ "sango-modelport",
  "serde",
  "serde_json",
  "zip",

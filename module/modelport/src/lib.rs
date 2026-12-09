@@ -36,6 +36,7 @@ pub mod geometry;
 pub mod gltf;
 pub mod model;
 pub mod motion;
+pub mod outline;
 pub mod patricia;
 pub mod pc;
 pub mod pica;

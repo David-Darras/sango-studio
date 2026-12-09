@@ -701,6 +701,8 @@ pub fn write_model_bch(model: &ModelSpec, templates: &[Template], model_name: &s
         additive: bool,
         reads: [bool; 3],
         tint: f32,
+        /// The kind of outline of the material (`$EdgeType`): 0 normals and vertex color, 1 vertex color only.
+        edge: u32,
     }
     let mut candidates: Vec<Candidate> = Vec::new();
     for (place, tp) in templates.iter().enumerate() {
@@ -719,6 +721,7 @@ pub fn write_model_bch(model: &ModelSpec, templates: &[Template], model_name: &s
                 additive: template_additive(tp, tp.c32(md)),
                 reads: pictures_read(tp, tp.c32(md)),
                 tint: tint(tp, tp.c32(md)),
+                edge: tp.metadata(tp.c32(tp.c32(md) + 0x10C)).iter().find(|(n, _, _)| n == "$EdgeType").and_then(|(_, _, w)| w.first().copied()).unwrap_or(0),
             });
         }
     }
@@ -730,6 +733,11 @@ pub fn write_model_bch(model: &ModelSpec, templates: &[Template], model_name: &s
             let mut s: i64 = [8, 4, 2].iter().zip(cand.units.iter().zip(want.iter())).filter(|(_, (a, b))| a == b).map(|(w, _)| *w).sum();
             s += if material_class(&cand.name) == class { 2 } else { 0 };
             s += if cand.name == name { 16 } else { common_prefix(&cand.name, name) as i64 };
+            // A material that draws its outline from the color of its vertices only (the name ends with Vco) has no outline where the
+            // vertices of a new model are white: the new model would show the lines of its eyes and none around its body.
+            if cand.edge == 1 && !name.contains("Vco") {
+                s -= 30;
+            }
             s += if cand.blend.1 == blend[1] { 8 } else { 0 };
             s += if cand.blend.0 == blend[0] { 4 } else { 0 };
             if blend.len() > 2 && cand.additive == blend[2] {
