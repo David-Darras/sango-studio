@@ -105,6 +105,49 @@ struct Jump {
     at: usize,
 }
 
+/// A line of the list "Go to a page" that is not a page: a Pokémon, a move, an item or an ability, with the page that shows it.
+struct EntryHit {
+    page: &'static str,
+    entry: usize,
+    name: String,
+}
+
+/// The most lines of entries that the list shows.
+const MAX_ENTRY_HITS: usize = 40;
+
+/// The Pokémon, moves, items and abilities whose name has the typed text. The names that start with it come first. Nothing for a text
+/// of one letter: it would match nearly everything.
+fn entry_hits(wanted: &str) -> Vec<EntryHit> {
+    if wanted.chars().count() < 2 {
+        return Vec::new();
+    }
+    let mut starts = Vec::new();
+    let mut inside = Vec::new();
+    let mut check = |page: &'static str, entry: usize, name: String| {
+        let simple = sango_ui::picker::simple(&name);
+        if simple.starts_with(wanted) {
+            starts.push(EntryHit { page, entry, name });
+        } else if simple.contains(wanted) {
+            inside.push(EntryHit { page, entry, name });
+        }
+    };
+    for species in 1..=sango_species_base::SPECIES_COUNT {
+        check("Species", sango_species_base::form_key(species, 0) as usize, sango_species_base::species_name(species));
+    }
+    for (place, name) in sango_species_base::live::moves().iter().enumerate() {
+        check("Move", place + 1, name.clone());
+    }
+    for (place, name) in sango_species_base::live::items().iter().enumerate() {
+        check("Item", place + 1, name.clone());
+    }
+    for (place, name) in sango_species_base::live::abilities().iter().enumerate() {
+        check("Ability", place + 1, name.clone());
+    }
+    starts.extend(inside);
+    starts.truncate(MAX_ENTRY_HITS);
+    starts
+}
+
 /// The section of the side bar that holds a page, when it is in one.
 fn section_of(place: usize) -> &'static str {
     SECTIONS.iter().rev().find(|(first, _)| *first <= place).map_or("", |(_, title)| title)
@@ -204,8 +247,8 @@ impl App {
             ui.label(widget::hint(&format!("v{}", sango_core::VERSION)));
             ui.add_space(8.0);
             // A button for the mouse: the keys use Ctrl+K, so it does not take the focus of the page.
-            let button = ui.add(egui::Button::new("Go to a page").min_size(egui::vec2(ui.available_width(), 0.0)).shortcut_text("Ctrl+K"));
-            if button.on_hover_text("Opens a list of all the pages: type a part of a name, then Enter.").clicked() {
+            let button = ui.add(egui::Button::new("Go to...").min_size(egui::vec2(ui.available_width(), 0.0)).shortcut_text("Ctrl+K"));
+            if button.on_hover_text("Opens a list of all the pages, Pokémon, moves, items and abilities: type a part of a name, then Enter.").clicked() {
                 self.jump = Some(Jump::default());
             }
             // The page history, for the mouse: the keys use Alt+Left and Alt+Right.
@@ -273,18 +316,21 @@ impl App {
         });
         let wanted = sango_ui::picker::simple(&jump.search);
         let found: Vec<usize> = (0..self.modules.len()).filter(|&i| sango_ui::picker::simple(self.modules[i].title()).contains(&wanted)).collect();
+        let entries = if self.session.missing().is_none() { entry_hits(&wanted) } else { Vec::new() };
+        let total = found.len() + entries.len();
         if down {
             jump.at += 1;
         }
         if up {
             jump.at = jump.at.saturating_sub(1);
         }
-        jump.at = jump.at.min(found.len().saturating_sub(1));
+        jump.at = jump.at.min(total.saturating_sub(1));
         let mut chosen = if enter { found.get(jump.at).copied() } else { None };
+        let mut chosen_entry: Option<(&'static str, usize)> = if enter && jump.at >= found.len() { entries.get(jump.at - found.len()).map(|hit| (hit.page, hit.entry)) } else { None };
         let mut open = true;
-        egui::Window::new("Go to a page").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP, [0.0, 70.0]).open(&mut open).show(ctx, |ui| {
+        egui::Window::new("Go to...").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP, [0.0, 70.0]).open(&mut open).show(ctx, |ui| {
             ui.set_width(320.0);
-            let field = ui.add(egui::TextEdit::singleline(&mut jump.search).hint_text("A part of the name of a page").desired_width(f32::INFINITY));
+            let field = ui.add(egui::TextEdit::singleline(&mut jump.search).hint_text("A page, a Pokémon, a move, an item or an ability").desired_width(f32::INFINITY));
             field.request_focus();
             if field.changed() {
                 jump.at = 0;
@@ -304,12 +350,30 @@ impl App {
                         }
                     });
                 }
-                if found.is_empty() {
-                    ui.label(widget::hint("No page has this name."));
+                for (line, hit) in entries.iter().enumerate() {
+                    let line = found.len() + line;
+                    ui.horizontal(|ui| {
+                        let row = ui.selectable_label(line == jump.at, &hit.name);
+                        ui.label(widget::hint(hit.page));
+                        if (down || up) && line == jump.at {
+                            row.scroll_to_me(None);
+                        }
+                        if row.clicked() {
+                            chosen_entry = Some((hit.page, hit.entry));
+                        }
+                    });
+                }
+                if total == 0 {
+                    ui.label(widget::hint("Nothing has this name."));
                 }
             });
         });
-        if let Some(place) = chosen {
+        if let Some((page, entry)) = chosen_entry {
+            if let Some(place) = self.modules.iter().position(|module| module.title() == page) {
+                self.side_bar_focus = false;
+                self.go(ctx, place, Some(entry), Way::New);
+            }
+        } else if let Some(place) = chosen {
             self.side_bar_focus = false;
             self.go_to(ctx, place);
         } else if open && !escape {
@@ -832,6 +896,20 @@ mod test {
             assert_eq!(app.warmed, 3, "the two other pages were drawn, one at each frame, and then no more");
         }
         assert_eq!(app.current, 0);
+    }
+
+    /// The list "Go to..." also finds the Pokémon, the moves, the items and the abilities, the names that start with the text first.
+    #[test]
+    fn the_list_finds_entries_by_name() {
+        let hits = entry_hits("pikachu");
+        assert!(hits.iter().any(|hit| hit.page == "Species" && hit.entry == sango_species_base::form_key(25, 0) as usize), "Pikachu is a Pokémon");
+        let thunder = entry_hits("thunder");
+        assert!(thunder.iter().any(|hit| hit.page == "Move" && hit.name == "Thunder"), "Thunder is a move");
+        assert!(thunder.iter().any(|hit| hit.page == "Item" && hit.name == "Thunder Stone"), "Thunder Stone is an item");
+        let first = thunder.first().unwrap();
+        assert!(sango_ui::picker::simple(&first.name).starts_with("thunder"), "the names that start with the text come first");
+        assert!(entry_hits("p").is_empty(), "one letter finds nothing");
+        assert!(entry_hits("an").len() <= MAX_ENTRY_HITS);
     }
 
     /// A page with a change that is not saved; "Don't save" forgets it. Its save can fail.
@@ -1601,7 +1679,7 @@ mod side_bar_test {
         let first: Vec<&str> = SECTIONS.iter().map(|(place, _)| pages[*place].title()).collect();
         assert_eq!(first, ["Save", "Species", "Trainer", "World", "Layout"]);
         assert_eq!(pages[0].title(), "Home");
-        assert_eq!(pages.len(), 38);
+        assert_eq!(pages.len(), 39);
         let section = |title: &str| section_of(pages.iter().position(|page| page.title() == title).expect(title));
         assert_eq!((section("Formula"), section("World"), section("Map Properties")), ("Pokémon", "Overworld", "Overworld"));
         assert_eq!((section("Battle Weather"), section("Overworld Weather")), ("Battle", "Overworld"));

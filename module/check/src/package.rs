@@ -64,7 +64,10 @@ pub fn write(files: &[(PathBuf, String)], notes: &str, destination: &Path, progr
     let fail = |e: zip::result::ZipError| format!("The archive failed: {e}");
     progress.set_total(files.len());
     archive.start_file(README, options).map_err(fail)?;
-    archive.write_all(HOW_TO_INSTALL.as_bytes()).and_then(|()| archive.write_all(notes.as_bytes())).map_err(|e| e.to_string())?;
+    let made_with = format!("Made with Sango Studio {}. Use the Sango plugin that goes with this version of the studio.
+
+", env!("CARGO_PKG_VERSION"));
+    archive.write_all(made_with.as_bytes()).and_then(|()| archive.write_all(HOW_TO_INSTALL.as_bytes())).and_then(|()| archive.write_all(notes.as_bytes())).map_err(|e| e.to_string())?;
     let mut size = 0u64;
     for (path, name) in files {
         let mut source = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -107,7 +110,7 @@ mod test {
         let mut archive = zip::ZipArchive::new(std::fs::File::open(&destination).unwrap()).unwrap();
         let mut text = String::new();
         std::io::Read::read_to_string(&mut archive.by_name(README).unwrap(), &mut text).unwrap();
-        assert!(text.contains("How to install") && text.contains("- Cries: 1 file"));
+        assert!(text.contains("Made with Sango Studio") && text.contains("How to install") && text.contains("- Cries: 1 file"));
         assert_eq!(archive.by_name("sango-studio/species/cry/5000.bin").unwrap().size(), 3);
         let _ = std::fs::remove_dir_all(folder);
     }
