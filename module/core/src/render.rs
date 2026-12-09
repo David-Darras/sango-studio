@@ -224,7 +224,8 @@ fn draw(model: &Model, textures: &HashMap<String, Texture>, camera: &Camera, fra
     let (half_x, half_y) = (width as f32 / 2.0, height as f32 / 2.0);
     // The meshes that mix their pictures with several steps (the iris of the eyes, the flames, the gas) are drawn after
     // the others, and are blended with what is behind them.
-    for pass in 0..2 {
+    let draw_pass = |pass: usize, first: usize, pixels: &mut [u8], depth: &mut [f32]| {
+    let last = first + depth.len() / width;
     for mesh in &model.meshes {
         let material = model.materials.get(mesh.material);
         let mixed = material.is_some_and(is_mixed);
@@ -278,7 +279,7 @@ fn draw(model: &Model, textures: &HashMap<String, Texture>, camera: &Camera, fra
             let max_x = (screen.iter().map(|p| p[0]).fold(f32::MIN, f32::max).ceil().min(width as f32 - 1.0)).max(0.0) as usize;
             let min_y = screen.iter().map(|p| p[1]).fold(f32::MAX, f32::min).floor().max(0.0) as usize;
             let max_y = (screen.iter().map(|p| p[1]).fold(f32::MIN, f32::max).ceil().min(height as f32 - 1.0)).max(0.0) as usize;
-            for y in min_y..=max_y {
+            for y in min_y.max(first)..=max_y.min(last - 1) {
                 for x in min_x..=max_x {
                     let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
                     let s0 = ((screen[1][0] - px) * (screen[2][1] - py) - (screen[2][0] - px) * (screen[1][1] - py)) / area;
@@ -299,7 +300,7 @@ fn draw(model: &Model, textures: &HashMap<String, Texture>, camera: &Camera, fra
                     let w0 = piece_weights[0] * weights[0][0] + piece_weights[1] * weights[1][0] + piece_weights[2] * weights[2][0];
                     let w1 = piece_weights[0] * weights[0][1] + piece_weights[1] * weights[1][1] + piece_weights[2] * weights[2][1];
                     let w2 = piece_weights[0] * weights[0][2] + piece_weights[1] * weights[1][2] + piece_weights[2] * weights[2][2];
-                    let place = y * width + x;
+                    let place = (y - first) * width + x;
                     if !depth_passes(state.depth_test, z, depth[place]) {
                         continue;
                     }
@@ -372,10 +373,27 @@ fn draw(model: &Model, textures: &HashMap<String, Texture>, camera: &Camera, fra
             }
         }
     }
-    // The line around the model: after the opaque meshes, before the flames and the gas.
-    if pass == 0 && camera.outline {
-        outline(&mut pixels, &depth, width, height, radius, outline_width);
-    }
+    };
+    // The rows are shared between the cores: each one draws all the meshes over its own rows.
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    let band_rows = height.div_ceil(cores * 2).max(1);
+    for pass in 0..2usize {
+        {
+            let bands = std::sync::Mutex::new(pixels.chunks_mut(band_rows * width * 4).zip(depth.chunks_mut(band_rows * width)).enumerate());
+            std::thread::scope(|scope| {
+                for _ in 0..cores {
+                    scope.spawn(|| loop {
+                        let next = bands.lock().ok().and_then(|mut bands| bands.next());
+                        let Some((number, (band_pixels, band_depth))) = next else { break };
+                        draw_pass(pass, number * band_rows, band_pixels, band_depth);
+                    });
+                }
+            });
+        }
+        // The line around the model: after the opaque meshes, before the flames and the gas.
+        if pass == 0 && camera.outline {
+            outline(&mut pixels, &depth, width, height, radius, outline_width);
+        }
     }
     pixels
 }

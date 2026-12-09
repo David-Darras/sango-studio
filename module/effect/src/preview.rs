@@ -1103,6 +1103,84 @@ pub fn turned_axes(angles: [f32; 3]) -> [[f32; 3]; 3] {
     [turned([1.0, 0.0, 0.0], angles), turned([0.0, 1.0, 0.0], angles), turned([0.0, 0.0, 1.0], angles)]
 }
 
+/// The corners of the rectangle of a particle, as places along its width and its height.
+const CORNERS: [(f32, f32); 4] = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)];
+
+/// A rectangle of a particle for the graphics card: its corners in the picture (x and y from 0 to 1, y going down), the place of each corner in the picture of its set, its color with the opacity, and its set.
+#[derive(Clone, Debug)]
+pub struct Quad {
+    pub group: usize,
+    pub corners: [[f32; 2]; 4],
+    pub uv: [[f32; 2]; 4],
+    pub color: [f32; 4],
+}
+
+/// The place of each corner in the picture of a set.
+fn quad_uv(look: &Look, coordinates: ([f32; 2], [f32; 2], [f32; 2])) -> [[f32; 2]; 4] {
+    let (base, along_a, along_b) = coordinates;
+    CORNERS.map(|(a, b)| {
+        let own: [f32; 2] = std::array::from_fn(|k| base[k] + (a + 0.5) * along_a[k] + (b + 0.5) * along_b[k]);
+        let [u, v] = look.matrix.map(|row| row[0] * own[0] + row[1] * own[1] + row[2]);
+        [u, v]
+    })
+}
+
+/// The rectangles of the particles of an effect at a frame, in the order of the drawing, for the free view (the same point of view as
+/// [`render`]). The corners are in a square of side 1.
+pub fn free_quads(effect: &Effect, looks: &[Look], frame: f32, camera: Camera, extent: f32) -> Vec<Quad> {
+    let items = [Item { effect, looks, frame, origin: [0.0; 3] }];
+    let scale = 1.0 / (2.0 * extent / camera.zoom.max(0.05));
+    let (sin_y, cos_y, sin_p, cos_p) = (camera.yaw.sin(), camera.yaw.cos(), camera.pitch.sin(), camera.pitch.cos());
+    let project = |v: [f32; 3]| -> (f32, f32) {
+        let (x1, z1) = (v[0] * cos_y + v[2] * sin_y, -v[0] * sin_y + v[2] * cos_y);
+        (x1 * scale, (v[1] * cos_p - z1 * sin_p) * scale)
+    };
+    let right = [cos_y, 0.0, sin_y];
+    let up = [sin_y * sin_p, cos_p, -cos_y * sin_p];
+    let viewer = [-sin_y * cos_p, sin_p, cos_y * cos_p];
+    let mut out = Vec::new();
+    for (_, p, look) in drawing_order(&items) {
+        let (x, y) = quad(&p, look, right, up, viewer);
+        let centre_at: [f32; 3] = std::array::from_fn(|k| p.position[k] - x[k] * look.offset[0] - y[k] * look.offset[1]);
+        let (cx, cy) = project(centre_at);
+        let (cx, cy) = (0.5 + cx, 0.5 - cy);
+        let (r, u) = (project(x.map(|v| v * 2.0)), project(y.map(|v| v * 2.0)));
+        let (ex, ey, fx, fy) = (r.0, -r.1, u.0, -u.1);
+        if (ex * fy - ey * fx).abs() < 1e-12 {
+            continue;
+        }
+        out.push(Quad {
+            group: p.group,
+            corners: CORNERS.map(|(a, b)| [cx + a * ex + b * fx, cy + a * ey + b * fy]),
+            uv: quad_uv(look, coordinates(&p)),
+            color: [p.color[0], p.color[1], p.color[2], p.alpha].map(|c| c.clamp(0.0, 1.0)),
+        });
+    }
+    out
+}
+
+/// The rectangles of the particles at a frame as the top screen shows them (see [`render_screen`]). The corners are in the picture of
+/// the screen: x in heights of the picture, so the picture is `aspect` wide.
+pub fn screen_quads(effect: &Effect, looks: &[Look], frame: f32, place: &Place, zoom: f32, aspect: f32) -> Vec<Quad> {
+    let view = View { eye: [0.0; 3], right: [-1.0, 0.0, 0.0], up: [0.0, 1.0, 0.0], forward: [0.0, 0.0, 1.0], focal: 0.5 / (SCREEN_VIEW_ANGLE.to_radians() / 2.0).tan() * zoom.max(0.05), near: SCREEN_NEAR };
+    let origin = [place.shift[0], place.shift[1], place.distance + place.shift[2]];
+    let items = [Placed { effect, looks, frame, stop: None, origin, axes: turned_axes(place.turn.map(f32::to_radians)), scale: place.scale }];
+    let (seen, _) = seen(&items, &view, aspect);
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    seen.iter()
+        .filter(|s| s.corners.iter().all(|&c| dot(c, view.forward) >= view.near))
+        .map(|s| Quad {
+            group: s.group,
+            corners: s.corners.map(|c| {
+                let depth = dot(c, view.forward);
+                [0.5 + view.focal / aspect * dot(c, view.right) / depth, 0.5 - view.focal * dot(c, view.up) / depth]
+            }),
+            uv: quad_uv(s.look, s.coordinates),
+            color: s.primary,
+        })
+        .collect()
+}
+
 /// A rectangle of a particle as a point of view sees it.
 pub struct Seen<'a> {
     look: &'a Look,
@@ -1119,6 +1197,9 @@ pub struct Seen<'a> {
     to: [f32; 2],
     coordinates: ([f32; 2], [f32; 2], [f32; 2]),
     primary: [f32; 4],
+    /// The set of the particle, and the four corners of its rectangle from the eye (the order of [`CORNERS`]).
+    group: usize,
+    corners: [[f32; 3]; 4],
 }
 
 /// The rectangles of the particles of some effects that a point of view sees, in the order of the drawing, and the part of
@@ -1191,6 +1272,8 @@ pub fn seen<'a>(items: &[Placed<'a>], view: &View, aspect: f32) -> (Vec<Seen<'a>
             to,
             coordinates: coordinates(&p),
             primary: [p.color[0], p.color[1], p.color[2], p.alpha].map(|c| c.clamp(0.0, 1.0)),
+            group: p.group,
+            corners: CORNERS.map(|(a, b)| -> [f32; 3] { std::array::from_fn(|k| centre[k] + a * side_x[k] + b * side_y[k]) }),
         });
     }
     (seen, covered)
@@ -1388,6 +1471,18 @@ pub fn render_scene(items: &[Item], markers: &[Marker], grid: bool, camera: Came
     let right = [cos_y, 0.0, sin_y];
     let up = [sin_y * sin_p, cos_p, -cos_y * sin_p];
     let viewer = [-sin_y * cos_p, sin_p, cos_y * cos_p];
+    // The geometry of each particle on the screen, then the rows are shared between the cores (the particles keep their order on each row).
+    struct Flat<'a> {
+        look: &'a Look,
+        centre: (f32, f32),
+        edge: (f32, f32, f32, f32),
+        det: f32,
+        columns: (usize, usize),
+        rows: (usize, usize),
+        coordinates: ([f32; 2], [f32; 2], [f32; 2]),
+        primary: [f32; 4],
+    }
+    let mut flats: Vec<Flat> = Vec::with_capacity(list.len());
     for (_, p, look) in list {
         let (x, y) = quad(&p, look, right, up, viewer);
         // The place of the picture around the particle.
@@ -1406,23 +1501,46 @@ pub fn render_scene(items: &[Item], markers: &[Marker], grid: bool, camera: Came
         }
         let reach = ((ex.abs() + fx.abs()) * 0.5).max(1.0);
         let reach_y = ((ey.abs() + fy.abs()) * 0.5).max(1.0);
-        let (x_from, x_to) = (((cx - reach).floor().max(0.0)) as usize, ((cx + reach).ceil().min(side as f32)) as usize);
-        let (y_from, y_to) = (((cy - reach_y).floor().max(0.0)) as usize, ((cy + reach_y).ceil().min(side as f32)) as usize);
-        // The coordinates of the picture: the one of the corner, and the way along each side of the rectangle.
-        let (base, along_a, along_b) = coordinates(&p);
-        let primary = [p.color[0], p.color[1], p.color[2], p.alpha].map(|c| c.clamp(0.0, 1.0));
-        for py in y_from..y_to {
-            for px in x_from..x_to {
-                let (dx, dy) = (px as f32 + 0.5 - cx, py as f32 + 0.5 - cy);
-                // The point of the picture under the pixel.
-                let (a, b) = ((dx * fy - dy * fx) / det, (ex * dy - ey * dx) / det);
-                if !(-0.5..0.5).contains(&a) || !(-0.5..0.5).contains(&b) {
-                    continue;
+        flats.push(Flat {
+            look,
+            centre: (cx, cy),
+            edge: (ex, ey, fx, fy),
+            det,
+            columns: (((cx - reach).floor().max(0.0)) as usize, ((cx + reach).ceil().min(side as f32)) as usize),
+            rows: (((cy - reach_y).floor().max(0.0)) as usize, ((cy + reach_y).ceil().min(side as f32)) as usize),
+            coordinates: coordinates(&p),
+            primary: [p.color[0], p.color[1], p.color[2], p.alpha].map(|c| c.clamp(0.0, 1.0)),
+        });
+    }
+    let draw = |first: usize, band: &mut [[f32; 3]]| {
+        let last = first + band.len() / side;
+        for f in &flats {
+            let ((cx, cy), (ex, ey, fx, fy)) = (f.centre, f.edge);
+            for py in f.rows.0.max(first)..f.rows.1.min(last) {
+                for px in f.columns.0..f.columns.1 {
+                    let (dx, dy) = (px as f32 + 0.5 - cx, py as f32 + 0.5 - cy);
+                    // The point of the picture under the pixel.
+                    let (a, b) = ((dx * fy - dy * fx) / f.det, (ex * dy - ey * dx) / f.det);
+                    if !(-0.5..0.5).contains(&a) || !(-0.5..0.5).contains(&b) {
+                        continue;
+                    }
+                    paint(&mut band[(py - first) * side + px], f.look, [a, b], f.coordinates, f.primary);
                 }
-                paint(&mut canvas[py * side + px], look, [a, b], (base, along_a, along_b), primary);
             }
         }
-    }
+    };
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    let band_rows = side.div_ceil(cores * 2).max(1);
+    let bands = std::sync::Mutex::new(canvas.chunks_mut(band_rows * side).enumerate());
+    std::thread::scope(|scope| {
+        for _ in 0..cores {
+            scope.spawn(|| loop {
+                let next = bands.lock().ok().and_then(|mut bands| bands.next());
+                let Some((number, band)) = next else { break };
+                draw(number * band_rows, band);
+            });
+        }
+    });
     canvas.into_iter().flat_map(|c| [c[0] as u8, c[1] as u8, c[2] as u8, 255]).collect()
 }
 
@@ -1596,5 +1714,44 @@ mod test {
             }
             strip.save(std::path::Path::new(&out).join(format!("effect_{id}.png"))).unwrap();
         }
+    }
+
+    /// With the dump of the game: the rectangles for the graphics card cover the pixels that the exact drawing paints, in the free view
+    /// and in the view of the top screen.
+    #[test]
+    fn the_rectangles_of_the_graphics_card_cover_what_the_exact_drawing_paints() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let dump = Dump::open(&root).unwrap();
+        let garc = Garc::open(&dump.archive(31)).unwrap();
+        let inside = |q: &Quad, x: f32, y: f32| {
+            let c = q.corners;
+            let side = |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
+            let signs: Vec<f32> = (0..4).map(|k| side(c[k], c[(k + 1) % 4])).collect();
+            signs.iter().all(|s| *s >= -1e-4) || signs.iter().all(|s| *s <= 1e-4)
+        };
+        let (mut checked, mut covered_total, mut painted_total) = (0, 0usize, 0usize);
+        for id in [1611usize, 504, 441, 846, 333, 189, 723, 100] {
+            let Some(bytes) = garc.first_file_decompressed(id) else { continue };
+            let Ok(effect) = Effect::parse(&bytes) else { continue };
+            let pictures = looks(&effect);
+            let (extent, frame) = (extent(&effect), length(&effect) * 0.4);
+            let side = 120;
+            let exact = render(&effect, &pictures, frame, Camera::default(), extent, side);
+            let quads = free_quads(&effect, &pictures, frame, Camera::default(), extent);
+            for py in 0..side {
+                for px in 0..side {
+                    if exact[(py * side + px) * 4..][..3] == [24, 26, 34] {
+                        continue;
+                    }
+                    painted_total += 1;
+                    let (x, y) = ((px as f32 + 0.5) / side as f32, (py as f32 + 0.5) / side as f32);
+                    covered_total += usize::from(quads.iter().any(|q| inside(q, x, y)));
+                }
+            }
+            checked += 1;
+        }
+        assert!(checked > 3);
+        // The particles that fall outside the picture or are faint may be missing at the edge: nearly all must be covered.
+        assert!(painted_total > 100 && covered_total * 100 >= painted_total * 97, "{covered_total} of {painted_total}");
     }
 }

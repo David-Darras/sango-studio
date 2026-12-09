@@ -177,8 +177,18 @@ struct PreviewState {
     /// What the picture shows: the file, the frame, the point of view, the place on the top screen and the bytes of the
     /// effect (a change of one of them draws it again).
     shown: Option<Shown>,
-    pictures: Vec<preview::Look>,
+    pictures: std::sync::Arc<Vec<preview::Look>>,
     extent: f32,
+    /// The effect that the pictures are drawn from: its file and bytes, and a copy that the drawing thread uses.
+    source: Option<(usize, Vec<u8>, std::sync::Arc<Effect>)>,
+    /// The number of the effect that is shown: it grows each time the effect changes.
+    version: u64,
+    /// The thread that draws the pictures: the page never waits for a drawing.
+    worker: Option<Worker>,
+    /// True to draw the exact picture on the processor (slower); else the graphics card draws the particles.
+    exact: bool,
+    /// The pictures of the sets of the effect for the graphics card, with the number of the effect that they are made from.
+    gpu: Option<(u64, Vec<egui::TextureHandle>)>,
     /// The view that the user chose: `SCREEN` or `FREE`.
     mode: usize,
     /// The place on the top screen that the user chose, among the ones of the effect.
@@ -198,12 +208,60 @@ struct Shown {
     frame: f32,
     camera: preview::Camera,
     place: Option<preview::Place>,
-    bytes: Vec<u8>,
+    version: u64,
+}
+
+/// What the drawing thread is asked, and what it answers.
+struct Request {
+    effect: std::sync::Arc<Effect>,
+    looks: std::sync::Arc<Vec<preview::Look>>,
+    extent: f32,
+    shown: Shown,
+}
+
+struct Answer {
+    pixels: Vec<u8>,
+    width: usize,
+    height: usize,
+    shown: Shown,
+    seconds: f32,
+}
+
+/// The drawing thread of the preview. It draws the last picture that was asked and gives it back; the pictures that were asked
+/// and not started when a newer one came are skipped.
+struct Worker {
+    send: std::sync::mpsc::Sender<Request>,
+    receive: std::sync::mpsc::Receiver<Answer>,
+    busy: bool,
+}
+
+impl Worker {
+    fn start() -> Worker {
+        let (send, requests) = std::sync::mpsc::channel::<Request>();
+        let (answers, receive) = std::sync::mpsc::channel::<Answer>();
+        std::thread::spawn(move || {
+            while let Ok(mut request) = requests.recv() {
+                while let Ok(newer) = requests.try_recv() {
+                    request = newer;
+                }
+                let started = std::time::Instant::now();
+                let Request { effect, looks, extent, shown } = request;
+                let (pixels, width, height) = match &shown.place {
+                    Some(place) => preview::render_screen(&effect, &looks, shown.frame, place, shown.camera.zoom, SCREEN_SIZE.0, SCREEN_SIZE.1),
+                    None => (preview::render(&effect, &looks, shown.frame, shown.camera, extent, shown.side), shown.side, shown.side),
+                };
+                if answers.send(Answer { pixels, width, height, shown, seconds: started.elapsed().as_secs_f32() }).is_err() {
+                    break;
+                }
+            }
+        });
+        Worker { send, receive, busy: false }
+    }
 }
 
 impl Default for PreviewState {
     fn default() -> Self {
-        PreviewState { frame: 0.0, playing: true, repeat: true, camera: preview::Camera::default(), last_tick: None, texture: None, shown: None, pictures: Vec::new(), extent: 10.0, mode: FREE, place: 0, viewed: None, side: PREVIEW_SIDE }
+        PreviewState { frame: 0.0, playing: true, repeat: true, camera: preview::Camera::default(), last_tick: None, texture: None, shown: None, pictures: Default::default(), extent: 10.0, source: None, version: 0, worker: None, exact: false, gpu: None, mode: FREE, place: 0, viewed: None, side: PREVIEW_SIDE }
     }
 }
 
@@ -550,6 +608,7 @@ impl EffectPage {
                     view.frame = 0.0;
                 }
                 ui.checkbox(&mut view.repeat, "Repeat");
+                ui.checkbox(&mut view.exact, "Exact").on_hover_text("Draws the picture on the processor, as the game mixes the colors. It is slower. Without it the graphics card draws the particles: smooth, with colors that can differ a little.");
                 ui.add(egui::Slider::new(&mut view.frame, 0.0..=length).text("frame").integer());
             });
             // The time goes on.
@@ -599,35 +658,70 @@ impl EffectPage {
             }
             // Draw again when the file, the frame, the point of view or the effect changed.
             let bytes = effect.bytes();
-            let new_effect = !view.shown.as_ref().is_some_and(|s| s.file == file && s.bytes.as_slice() == bytes);
+            let new_effect = !view.source.as_ref().is_some_and(|(f, b, _)| *f == file && b.as_slice() == bytes);
             if new_effect {
-                view.pictures = preview::looks(effect);
+                view.pictures = std::sync::Arc::new(preview::looks(effect));
                 view.extent = preview::extent(effect);
+                view.version += 1;
+                view.source = Some((file, bytes.to_vec(), std::sync::Arc::new(effect.clone())));
             }
             // The place on the top screen: the one of a choreography, else one that holds the whole effect.
             let place = on_screen.then(|| places.get(view.place).map_or_else(|| preview::Place::holding(view.extent), |p| preview::Place { distance: p.distance, scale: p.scale, shift: p.shift, turn: p.turn }));
             // While the effect plays, the picture is as small as it must be to stay smooth; when it stops, it is drawn again whole.
-            let side = if view.playing { view.side.clamp(MIN_SIDE, PREVIEW_SIDE) } else { PREVIEW_SIDE };
-            let same = view.shown.as_ref().is_some_and(|s| !new_effect && s.frame == view.frame && s.camera == view.camera && s.place == place && (s.side == side || place.is_some()));
-            if !same || view.texture.is_none() {
-                let started = std::time::Instant::now();
-                let (pixels, width, height) = match &place {
-                    Some(place) => preview::render_screen(effect, &view.pictures, view.frame, place, view.camera.zoom, SCREEN_SIZE.0, SCREEN_SIZE.1),
-                    None => (preview::render(effect, &view.pictures, view.frame, view.camera, view.extent, side), side, side),
-                };
-                if view.playing && place.is_none() {
-                    // A picture should take 20 milliseconds at most: a heavier effect gets a smaller picture.
-                    let seconds = started.elapsed().as_secs_f32();
-                    if seconds > 0.022 {
-                        view.side = ((side as f32) * (0.020 / seconds).sqrt()).max(MIN_SIDE as f32) as usize;
-                    } else if seconds < 0.010 {
-                        view.side = ((side as f32) * 1.15) as usize + 1;
+            let side = if view.playing || response.dragged() { view.side.clamp(MIN_SIDE, PREVIEW_SIDE) } else { PREVIEW_SIDE };
+            let wanted = Shown { side, file, frame: view.frame, camera: view.camera, place, version: view.version };
+            if view.exact {
+                // The drawing thread gives its pictures back: the last one is shown.
+                let worker = view.worker.get_or_insert_with(Worker::start);
+                let mut answered = Vec::new();
+                while let Ok(answer) = worker.receive.try_recv() {
+                    worker.busy = false;
+                    answered.push(answer);
+                }
+                for answer in answered {
+                    if (view.playing || response.dragged()) && answer.shown.place.is_none() {
+                        // A picture should take 20 milliseconds at most: a heavier effect gets a smaller picture. The side changes only
+                        // by steps, so the size of the picture does not flicker.
+                        let (side, seconds) = (answer.shown.side as f32, answer.seconds.max(0.001));
+                        let target = (side * (0.020 / seconds).sqrt()).clamp(MIN_SIDE as f32, PREVIEW_SIDE as f32);
+                        if (target - view.side as f32).abs() > view.side as f32 * 0.12 {
+                            view.side = (target / 8.0).round() as usize * 8;
+                        }
+                    }
+                    let image = egui::ColorImage::from_rgba_unmultiplied([answer.width, answer.height], &answer.pixels);
+                    // A picture of the same size goes into the texture that exists: no new texture for each picture.
+                    match &mut view.texture {
+                        Some(texture) if texture.size() == [answer.width, answer.height] => texture.set(image, egui::TextureOptions::LINEAR),
+                        _ => view.texture = Some(sango_ui::textures::load(ui.ctx(), "effect_preview", image, egui::TextureOptions::LINEAR)),
+                    }
+                    view.shown = Some(answer.shown);
+                }
+                let same = view.shown.as_ref().is_some_and(|s| s.version == wanted.version && s.file == file && s.frame == wanted.frame && s.camera == wanted.camera && s.place == wanted.place && (s.side == side || wanted.place.is_some()));
+                let worker = view.worker.as_mut().expect("the worker was started");
+                if !same && !worker.busy {
+                    if let Some((_, _, effect)) = &view.source {
+                        let request = Request { effect: effect.clone(), looks: view.pictures.clone(), extent: view.extent, shown: wanted };
+                        worker.busy = worker.send.send(request).is_ok();
                     }
                 }
-                view.texture = Some(sango_ui::textures::load(ui.ctx(), "effect_preview", egui::ColorImage::from_rgba_unmultiplied([width, height], &pixels), egui::TextureOptions::LINEAR));
-                view.shown = Some(Shown { side, file, frame: view.frame, camera: view.camera, place, bytes: bytes.to_vec() });
+                if !same || worker.busy {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(15));
+                }
+            } else {
+                // The graphics card draws the particles as rectangles with their pictures.
+                if view.gpu.as_ref().map(|g| g.0) != Some(view.version) {
+                    let textures = view.pictures.iter().enumerate().map(|(place, look)| gpu_texture(ui.ctx(), place, look)).collect();
+                    view.gpu = Some((view.version, textures));
+                }
+                let quads = match &place {
+                    Some(place) => preview::screen_quads(effect, &view.pictures, view.frame, place, view.camera.zoom, SCREEN_SIZE.0 as f32 / SCREEN_SIZE.1 as f32),
+                    None => preview::free_quads(effect, &view.pictures, view.frame, view.camera, view.extent),
+                };
+                if let Some((_, textures)) = &view.gpu {
+                    paint_quads(ui, rect, &quads, &view.pictures, textures);
+                }
             }
-            if let Some(texture) = &view.texture {
+            if let (true, Some(texture)) = (view.exact, &view.texture) {
                 let full = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
                 ui.painter().image(texture.id(), rect, full, egui::Color32::WHITE);
             }
@@ -1197,6 +1291,59 @@ fn color_row(ui: &mut egui::Ui, label: &str, value: &mut [f32; 3]) {
     }
 }
 
+/// The picture of a set for the graphics card. A picture that holds only an opacity is white; a set without picture is a soft round
+/// spot.
+fn gpu_texture(ctx: &egui::Context, place: usize, look: &preview::Look) -> egui::TextureHandle {
+    let (width, height, mut rgba) = match &look.picture {
+        Some(picture) => (picture.width.max(1), picture.height.max(1), picture.rgba.clone()),
+        None => {
+            let mut rgba = Vec::with_capacity(64 * 64 * 4);
+            for y in 0..64 {
+                for x in 0..64 {
+                    let (dx, dy) = ((x as f32 + 0.5) / 32.0 - 1.0, (y as f32 + 0.5) / 32.0 - 1.0);
+                    let soft = (1.0 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
+                    rgba.extend_from_slice(&[255, 255, 255, (soft * 255.0) as u8]);
+                }
+            }
+            (64, 64, rgba)
+        }
+    };
+    if rgba.chunks_exact(4).all(|pixel| pixel[..3] == [0, 0, 0]) {
+        rgba.chunks_exact_mut(4).for_each(|pixel| pixel[..3].fill(255));
+    }
+    let wrap = if look.wrap.contains(&2) { egui::TextureWrapMode::Repeat } else if look.wrap.contains(&3) { egui::TextureWrapMode::MirroredRepeat } else { egui::TextureWrapMode::ClampToEdge };
+    let options = egui::TextureOptions { wrap_mode: wrap, ..egui::TextureOptions::LINEAR };
+    sango_ui::textures::load(ctx, format!("effect_set_{place}"), egui::ColorImage::from_rgba_unmultiplied([width, height], &rgba), options)
+}
+
+/// Draws the rectangles of the particles in `rect`, in their order, on a dark background. A set that adds its light (the destination
+/// factor is one) is added to what is behind it; the others are mixed with their opacity.
+fn paint_quads(ui: &mut egui::Ui, rect: egui::Rect, quads: &[preview::Quad], looks: &[preview::Look], textures: &[egui::TextureHandle]) {
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.rect_filled(rect, egui::Rounding::ZERO, egui::Color32::from_rgb(24, 26, 34));
+    let mut mesh: Option<egui::Mesh> = None;
+    for quad in quads {
+        let (Some(look), Some(texture)) = (looks.get(quad.group), textures.get(quad.group)) else { continue };
+        if mesh.as_ref().is_some_and(|m| m.texture_id != texture.id()) {
+            painter.add(egui::Shape::mesh(mesh.take().unwrap_or_default()));
+        }
+        let mesh = mesh.get_or_insert_with(|| egui::Mesh::with_texture(texture.id()));
+        let [r, g, b, a] = quad.color;
+        let additive = look.state.blend && look.state.color_destination == 1;
+        let to_byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let color = egui::Color32::from_rgba_premultiplied(to_byte(r * a), to_byte(g * a), to_byte(b * a), if additive { 0 } else { to_byte(a) });
+        let first = mesh.vertices.len() as u32;
+        for (corner, uv) in quad.corners.iter().zip(&quad.uv) {
+            let pos = egui::pos2(rect.min.x + corner[0] * rect.width(), rect.min.y + corner[1] * rect.height());
+            mesh.vertices.push(egui::epaint::Vertex { pos, uv: egui::pos2(uv[0], uv[1]), color });
+        }
+        mesh.indices.extend_from_slice(&[first, first + 1, first + 2, first, first + 2, first + 3]);
+    }
+    if let Some(mesh) = mesh {
+        painter.add(egui::Shape::mesh(mesh));
+    }
+}
+
 fn particles_card(ui: &mut egui::Ui, effect: &mut Effect, group: usize, title: &str) {
     let mut color_curve = effect.color(group);
     let mut alpha_curve = effect.alpha(group);
@@ -1647,10 +1794,16 @@ mod test {
             page.file = file;
             page.effect = None;
             page.load(None);
-            frame(&mut page, &[]);
-            frame(&mut page, &[]);
+            // The picture is drawn by a thread: the frames go on until it is there.
+            for _ in 0..400 {
+                frame(&mut page, &[]);
+                if page.view.texture.is_some() || page.view.gpu.is_some() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
             assert_eq!(page.view.mode, mode, "the effect {file}");
-            assert!(page.view.texture.is_some() && !page.dirty());
+            assert!((page.view.texture.is_some() || page.view.gpu.is_some()) && !page.dirty());
         }
         // The arrows go down to the tabs of the view, and left to the view of the top screen.
         let mut changed = false;
