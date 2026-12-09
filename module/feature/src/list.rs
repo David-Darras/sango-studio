@@ -158,7 +158,7 @@ pub const TITLE_PAGE: usize = usize::MAX;
 pub const TITLE_KEYS: &str = "title.";
 
 /// Every setting, in the order of the page.
-pub const SETTINGS: [Setting; 161] = [
+pub const SETTINGS: [Setting; 162] = [
     setting(TITLE_PAGE, "Title screen", "title.top_video", "Video of the top screen", "Title Alpha Sapphire is the one of the game. The page Title Screen changes the videos of both title screens.", Kind::Choice { default: 3, names: &VIDEOS }),
     setting(TITLE_PAGE, "Title screen", "title.bottom_video", "Video of the bottom screen", "Primo Kyogre is the one of the game; Primo Groudon is the one of Omega Ruby.", Kind::Choice { default: 86, names: &VIDEOS }),
     setting(TITLE_PAGE, "Title screen", "title.cry_species", "Cry when the player presses a button", "Kyogre in the game.", Kind::Species(382)),
@@ -246,6 +246,7 @@ pub const SETTINGS: [Setting; 161] = [
     setting(3, "Ride a Pokémon", "ride.spread", "Legs to the sides", "How far the legs of the player go to the sides.", Kind::Decimal { default: 2.0, min: 0.0, max: 10.0, step: 0.1 }),
     setting(3, "Ride a Pokémon", "ride.back", "Seat to the back", "A bigger number puts the seat nearer to the tail.", Kind::Decimal { default: 46.0, min: -100.0, max: 200.0, step: 2.0 }),
     setting(3, "Weather", "weather.keep_indoors", "Weather inside the buildings", "The weather goes on inside the buildings.", Kind::Switch(false)),
+    setting(3, "Weather", "weather.states", "Changing weather", "The weather changes by itself: after some time, it goes to a next weather that fits (sun, then clouds, then rain, then a storm...). Each weather has its own time. The weather of the maps does not apply while it works.", Kind::Switch(false)),
     setting(3, "Weather", "weather.ignore_zone", "Maps do not change the weather", "The weather stays the same when you go to another map.", Kind::Switch(false)),
     setting(3, "Time", "time.enabled", "Choose the time of the day", "", Kind::Switch(false)),
     setting(3, "Time", "time.hour", "Hour", "", Kind::Whole { default: 12, min: 0, max: 23 }),
