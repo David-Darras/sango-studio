@@ -1,0 +1,229 @@
+// Copyright (C) 2026  David Darras
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! The card of the settings of a model: the colors of the shiny Pokémon (the flames and the gas change by them) and the numbers of the
+//! model (height, collisions, camera, waiting motions). See `sango_core::model_settings` for the file.
+
+use sango_core::model_settings::{ColorChange, ModelNumbers};
+use sango_pack::library::ModelEdit;
+use sango_ui::{egui, widget};
+
+/// What the user did in the card.
+pub enum Action {
+    Nothing,
+    /// The colors changed: the picture of the shiny model must be made again.
+    Preview,
+    /// Write the changes on the SD card (`None`: the file of the game is back).
+    Apply(Option<ModelEdit>),
+}
+
+/// The state of the card for one model.
+pub struct SettingsCard {
+    /// The species and the slot of the model.
+    pub key: (u16, u8),
+    /// What the game has.
+    original: (ModelNumbers, Vec<ColorChange>),
+    numbers: ModelNumbers,
+    changes: Vec<ColorChange>,
+    /// True when the SD card has changes for this model.
+    on_card: bool,
+    tab: usize,
+    /// The place of the material in the list of the model that the next color change gets, and its constant color.
+    new_material: usize,
+    new_constant: u8,
+    /// The hex code that the user is typing, with the place of its color change.
+    hex: Option<(usize, String)>,
+}
+
+const SIZES: [&str; 3] = ["Small", "Medium", "Large"];
+
+impl SettingsCard {
+    pub fn new(key: (u16, u8), original: (ModelNumbers, Vec<ColorChange>), edit: Option<&ModelEdit>) -> SettingsCard {
+        let numbers = edit.and_then(|e| e.numbers).unwrap_or(original.0);
+        let changes = edit.and_then(|e| e.colors.clone()).unwrap_or_else(|| original.1.clone());
+        SettingsCard { key, original, numbers, changes, on_card: edit.is_some(), tab: 0, new_material: 0, new_constant: 3, hex: None }
+    }
+
+    /// The numbers that the card shows (the box of the collisions is drawn from them).
+    pub fn numbers(&self) -> &ModelNumbers {
+        &self.numbers
+    }
+
+    /// The colors that the shiny model shows.
+    pub fn changes(&self) -> &[ColorChange] {
+        &self.changes
+    }
+
+    /// What differs from the game, as the registry keeps it.
+    fn edit(&self) -> Option<ModelEdit> {
+        let numbers = (self.numbers != self.original.0).then_some(self.numbers);
+        let colors = (self.changes != self.original.1).then(|| self.changes.clone());
+        (numbers.is_some() || colors.is_some()).then(|| ModelEdit { species: self.key.0, slot: self.key.1, numbers, colors })
+    }
+
+    /// Draws the card. `materials` are the names of the materials of the model.
+    pub fn show(&mut self, ui: &mut egui::Ui, materials: &[String], bases: &std::collections::HashMap<(String, u8), [u8; 3]>) -> Action {
+        let mut action = Action::Nothing;
+        widget::card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(widget::title("Colors and numbers"));
+                widget::help(ui, "Colors of the shiny Pokémon: the game adds these numbers to a constant color of a material. The flames of Ponyta and the gas of Gastly are made this way. The numbers of the model are the height, the size, the collisions, the camera of the Pokédex and of the Pokémon-Amie and the chances of the waiting motions. Studio writes the file on the SD card. Restart the game to see it.");
+            });
+            widget::tabs(ui, "model_settings_tab", &["Shiny colors", "Numbers"], &mut self.tab);
+            ui.add_space(4.0);
+            if self.tab == 0 {
+                if self.colors(ui, materials, bases) {
+                    action = Action::Preview;
+                }
+            } else {
+                if self.numbers_page(ui) {
+                    action = Action::Preview;
+                }
+            }
+            ui.add_space(4.0);
+            let changed = self.edit().is_some();
+            ui.horizontal(|ui| {
+                if changed && widget::button(ui, "Apply") {
+                    action = Action::Apply(self.edit());
+                    self.on_card = true;
+                }
+                if (changed || self.on_card) && widget::confirm_button(ui, "Reset to the game", "Confirm") {
+                    self.numbers = self.original.0;
+                    self.changes = self.original.1.clone();
+                    self.on_card = false;
+                    action = Action::Apply(None);
+                }
+            });
+            if !changed && !self.on_card {
+                ui.label(widget::hint("The model has the settings of the game."));
+            }
+        });
+        action
+    }
+
+    /// The list of the color changes. Gives true when one changed.
+    fn colors(&mut self, ui: &mut egui::Ui, materials: &[String], bases: &std::collections::HashMap<(String, u8), [u8; 3]>) -> bool {
+        let mut changed = false;
+        let mut remove = None;
+        if self.changes.is_empty() {
+            ui.label(widget::hint("The colors of this model do not change when it is shiny."));
+        }
+        for (place, change) in self.changes.iter_mut().enumerate() {
+            let base = bases.get(&(change.material.clone(), change.constant)).copied().unwrap_or([0; 3]);
+            let mut target: [u8; 3] = std::array::from_fn(|k| (f32::from(base[k]) + change.offset[k] * 255.0).round().clamp(0.0, 255.0) as u8);
+            let before = target;
+            ui.horizontal(|ui| {
+                ui.label(format!("{} · color {}", change.material, change.constant));
+                // The normal color, then the color of the shiny Pokémon: a picker and a hex code.
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+                ui.painter().rect_filled(rect, 3.0, egui::Color32::from_rgb(base[0], base[1], base[2]));
+                ui.label(widget::hint("→"));
+                ui.color_edit_button_srgb(&mut target);
+                let mut text = match &self.hex {
+                    Some((at, text)) if *at == place => text.clone(),
+                    _ => format!("#{:02X}{:02X}{:02X}", target[0], target[1], target[2]),
+                };
+                let response = ui.add(egui::TextEdit::singleline(&mut text).desired_width(64.0));
+                if response.changed() {
+                    let digits = text.trim().trim_start_matches('#');
+                    if digits.len() == 6 {
+                        if let Ok(value) = u32::from_str_radix(digits, 16) {
+                            target = [(value >> 16) as u8, (value >> 8) as u8, value as u8];
+                        }
+                    }
+                    self.hex = Some((place, text));
+                } else if !response.has_focus() && matches!(&self.hex, Some((at, _)) if *at == place) {
+                    self.hex = None;
+                }
+                if widget::button(ui, "Remove") {
+                    remove = Some(place);
+                }
+            });
+            if target != before {
+                for k in 0..3 {
+                    change.offset[k] = (f32::from(target[k]) - f32::from(base[k])) / 255.0;
+                }
+                changed = true;
+            }
+        }
+        if let Some(place) = remove {
+            self.changes.remove(place);
+            changed = true;
+        }
+        if !materials.is_empty() {
+            ui.horizontal(|ui| {
+                ui.label("Material");
+                widget::spin(ui, &mut self.new_material, 0.0, (materials.len() - 1) as f64);
+                ui.label(widget::hint(materials.get(self.new_material).map_or("", String::as_str)));
+                ui.label("Color");
+                widget::spin(ui, &mut self.new_constant, 0.0, 5.0);
+                if widget::button(ui, "Add") {
+                    if let Some(material) = materials.get(self.new_material) {
+                        if !self.changes.iter().any(|c| &c.material == material && c.constant == self.new_constant) {
+                            self.changes.push(ColorChange { material: material.clone(), constant: self.new_constant, offset: [0.0; 4] });
+                            changed = true;
+                        }
+                    }
+                }
+            });
+        }
+        ui.label(widget::hint("Choose the color of the shiny Pokémon. The picture on the left is the normal color. Tick Shiny to see it on the model."));
+        changed
+    }
+
+    fn numbers_page(&mut self, ui: &mut egui::Ui) -> bool {
+        let before = self.numbers;
+        let n = &mut self.numbers;
+        ui.horizontal(|ui| {
+            ui.label("Height (cm)");
+            widget::spin(ui, &mut n.height, 1.0, 2000.0);
+            ui.label("Displayed height (cm)");
+            widget::spin(ui, &mut n.display_height, 1.0, 2000.0);
+        });
+        ui.horizontal(|ui| {
+            ui.label("Size");
+            let mut size = n.size.min(2);
+            let combo = egui::ComboBox::from_id_salt("model_size").width(120.0).selected_text(SIZES[size as usize]).show_ui(ui, |ui| {
+                for (value, name) in SIZES.iter().enumerate() {
+                    widget::menu_value(ui, &mut size, value as u32, *name);
+                }
+            });
+            sango_ui::focus::combo_arrows(ui, &combo.response, &mut size, &[0, 1, 2]);
+            n.size = size;
+        });
+        for (label, values) in [("Collision box, lowest corner", &mut n.box_min), ("Collision box, highest corner", &mut n.box_max)] {
+            ui.horizontal(|ui| {
+                ui.label(label);
+                for value in values.iter_mut() {
+                    widget::decimal(ui, value, 0.5, -1000.0..=1000.0);
+                }
+            });
+        }
+        for (label, place) in [("Frame size (1 = whole frame)", 0), ("Frame height offset", 1), ("Turn of the model (degrees)", 2), ("Extra turn on the right (degrees)", 3), ("Camera tilt (degrees)", 4)] {
+            ui.horizontal(|ui| {
+                ui.label(label);
+                widget::decimal(ui, &mut n.camera[place], 0.1, -1000.0..=1000.0);
+            });
+        }
+        ui.label(widget::hint("The frame and the turns place the Pokémon in the pictures of the Pokédex, the Pokémon-Amie and the cutscenes."));
+        ui.horizontal(|ui| {
+            ui.label("Waiting motion B (%)");
+            widget::spin(ui, &mut n.wait_chance[0], 0.0, 100.0);
+            ui.label("C (%)");
+            widget::spin(ui, &mut n.wait_chance[1], 0.0, 100.0);
+        });
+        self.numbers != before
+    }
+}

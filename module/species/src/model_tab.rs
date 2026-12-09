@@ -192,7 +192,7 @@ pub(crate) fn glb_of_game_model(archive: &Garc, species: usize) -> Result<Vec<u8
     let by_name = textures.iter().map(|t| (t.name.clone(), t.clone())).collect();
     let (battle, amie) = (read_motion_file(archive, variant.file + BATTLE_MOTION_OFFSET), read_motion_file(archive, variant.file + AMIE_MOTION_OFFSET));
     let endless = read_endless(archive, variant.file);
-    glb_of(&Loaded { species, form: 0, shiny: false, model, textures, by_name, battle, amie, endless })
+    glb_of(&Loaded { species, form: 0, shiny: false, model, textures, by_name, battle, amie, endless, base_steps: Vec::new() })
 }
 
 /// The battle motions of the first model of a species of the archive, and the same read from other files (for the tests).
@@ -216,6 +216,8 @@ struct Loaded {
     amie: Option<MotionFile>,
     /// The animation that goes round and round over every motion.
     endless: Look,
+    /// The steps of the materials before the colors of the shiny Pokémon, to change these colors again.
+    base_steps: Vec<Vec<sango_core::model::Stage>>,
 }
 
 /// The motion that plays: which file, which one, and the motion itself.
@@ -237,6 +239,8 @@ pub struct ModelTab {
     /// The form of the model that the user chose.
     form: u8,
     shiny: bool,
+    /// True to draw the box of the collisions in red over the model.
+    show_box: bool,
     camera: Camera,
     loaded: Option<Loaded>,
     /// What went wrong when the model was read.
@@ -294,6 +298,8 @@ pub struct ModelTab {
     glow: Option<(usize, u8, Option<usize>, bool)>,
     /// The glow of the model that is shown, to draw it on the waiting motions when it stays on.
     glow_plan: Option<sango_core::glow::Plan>,
+    /// The card of the settings of the model that is shown.
+    settings: Option<crate::model_settings_card::SettingsCard>,
     /// The species that the tab shows.
     shown_species: usize,
 }
@@ -301,7 +307,13 @@ pub struct ModelTab {
 /// Reads a model with its motions, and the motion that the tab starts with (the first motion of the battle file, else of the Pokémon-Amie
 /// file).
 fn read_loaded(archive: &dyn Files, file: usize, shiny: bool, species: usize, form: u8) -> Result<(Loaded, Option<Playing>), String> {
-    let (model, textures) = read_model(archive, file, shiny)?;
+    let (mut model, textures) = read_model(archive, file, shiny)?;
+    let base_steps = sango_core::model_settings::steps_of(&model);
+    if shiny {
+        // The color changes of the file of settings: the shiny flames of Ponyta are blue by them.
+        let changes = parts(archive, file + sango_core::model_settings::FILE_OFFSET).ok().and_then(|p| p.get(1).map(|bytes| sango_core::model_settings::parse_changes(bytes))).and_then(Result::ok).unwrap_or_default();
+        sango_core::model_settings::shade(&mut model, &base_steps, &changes);
+    }
     let by_name = textures.iter().map(|texture| (texture.name.clone(), texture.clone())).collect();
     let (battle, amie) = (read_motion_file(archive, file + BATTLE_MOTION_OFFSET), read_motion_file(archive, file + AMIE_MOTION_OFFSET));
     let idle = [(true, &battle), (false, &amie)].into_iter().find_map(|(is_battle, motions)| {
@@ -310,7 +322,7 @@ fn read_loaded(archive: &dyn Files, file: usize, shiny: bool, species: usize, fo
         pack.motion(index).ok().map(|motion| Playing { battle: is_battle, index, motion })
     });
     let endless = read_endless(archive, file);
-    Ok((Loaded { species, form, shiny, model, textures, by_name, battle, amie, endless }, idle))
+    Ok((Loaded { species, form, shiny, model, textures, by_name, battle, amie, endless, base_steps }, idle))
 }
 
 /// The place of the model of a form among the models of a species. A species with a female model has it after the normal model, so the
@@ -331,7 +343,7 @@ fn pick_model_file() -> Option<PathBuf> {
 
 impl Default for ModelTab {
     fn default() -> Self {
-        ModelTab { archive: None, sd_folder: None, sd_models: None, form: 0, shiny: false, camera: Camera::default(), loaded: None, error: None, picture: None, dirty: true, thumbnails: HashMap::new(), retired: Default::default(), status: None, playing: None, running: false, frame: 0.0, clock: 0.0, last_tick: None, focus: None, slow: false, female: false, shows_own_model: true, top_form: 0, variants: Vec::new(), variants_of: None, job: None, sd_root: None, dump_root: None, import_scale: 1.0, import_for: None, imported: None, pick_model_file, idle_list: None, idle_played: None, idle_time: 0.0, idle_tick: None, idle_status: None, egg_list: None, egg_status: None, glow: None, glow_plan: None, shown_species: 0 }
+        ModelTab { archive: None, sd_folder: None, sd_models: None, form: 0, shiny: false, show_box: false, camera: Camera::default(), loaded: None, error: None, picture: None, dirty: true, thumbnails: HashMap::new(), retired: Default::default(), status: None, playing: None, running: false, frame: 0.0, clock: 0.0, last_tick: None, focus: None, slow: false, female: false, shows_own_model: true, top_form: 0, variants: Vec::new(), variants_of: None, job: None, sd_root: None, dump_root: None, import_scale: 1.0, import_for: None, imported: None, pick_model_file, idle_list: None, idle_played: None, idle_time: 0.0, idle_tick: None, idle_status: None, egg_list: None, egg_status: None, glow: None, glow_plan: None, settings: None, shown_species: 0 }
     }
 }
 
@@ -436,7 +448,7 @@ fn glb_of_files(files: &dyn Files, species: usize, slot: u8, first: usize) -> Re
     let by_name = textures.iter().map(|texture| (texture.name.clone(), texture.clone())).collect();
     let (battle, amie) = (read_motion_file(files, first + BATTLE_MOTION_OFFSET), read_motion_file(files, first + AMIE_MOTION_OFFSET));
     let endless = read_endless(files, first);
-    glb_of(&Loaded { species, form: slot, shiny: false, model, textures, by_name, battle, amie, endless })
+    glb_of(&Loaded { species, form: slot, shiny: false, model, textures, by_name, battle, amie, endless, base_steps: Vec::new() })
 }
 
 /// The species and the slot of the name of a model file of an export, as in `pm0025_0.glb`.
@@ -846,6 +858,11 @@ impl ModelTab {
                     }
                     _ => pixels,
                 };
+                let mut pixels = pixels;
+                if let (true, Some(card)) = (self.show_box, &self.settings) {
+                    let numbers = card.numbers();
+                    sango_core::render::draw_box(&mut pixels, VIEW_SIZE, &self.camera, frame, numbers.box_min, numbers.box_max, [230, 30, 30]);
+                }
                 let image = egui::ColorImage::from_rgba_unmultiplied([VIEW_SIZE, VIEW_SIZE], &pixels);
                 if let Some(old) = self.picture.take() {
                     self.retired.keep(old);
@@ -884,6 +901,9 @@ impl ModelTab {
                 if widget::checkbox(ui, &mut self.camera.outline, "Outline").changed() {
                     self.dirty = true;
                 }
+                if widget::checkbox(ui, &mut self.show_box, "Collision box").on_hover_text("Draws the box of the collisions in red (set in Colors and numbers).").changed() {
+                    self.dirty = true;
+                }
             });
             self.actions_row(ui, species);
         });
@@ -900,6 +920,7 @@ impl ModelTab {
         }
         ui.add_space(8.0);
         self.glow_card(ui, species);
+        self.settings_card(ui, species);
         self.motions(ui);
         ui.add_space(8.0);
         self.pictures(ui);
@@ -954,6 +975,72 @@ impl ModelTab {
             self.status = None;
         }
         ui.add_space(8.0);
+    }
+
+    /// The card of the settings of a model of the game: the colors of the shiny Pokémon and the numbers of the model.
+    fn settings_card(&mut self, ui: &mut egui::Ui, species: usize) {
+        use crate::model_settings_card::{Action, SettingsCard};
+        let Ok(number) = u16::try_from(species) else { return };
+        let slot = self.form;
+        if species > crate::SPECIES.len() || self.job.is_some() || self.sd_root.is_none() || self.dump_root.is_none() || !self.variants.iter().any(|v| v.slot == slot && !v.sd) {
+            return;
+        }
+        if self.settings.as_ref().map(|c| c.key) != Some((number, slot)) {
+            self.settings = None;
+            let original = self.archive.as_ref().and_then(|archive| {
+                let file = variants(archive, species).into_iter().find(|v| v.slot == slot)?.file + sango_core::model_settings::FILE_OFFSET;
+                let parts = parts(archive, file).ok()?;
+                Some((sango_core::model_settings::ModelNumbers::parse(parts.first()?).ok()?, sango_core::model_settings::parse_changes(parts.get(1)?).ok()?))
+            });
+            let Some(original) = original else { return };
+            let edit = self.sd_root.as_deref().and_then(|root| SdCard::open(root).ok()).and_then(|sd| sango_pack::Library::open(&sd).ok()).and_then(|library| library.model_edit(number, slot).cloned());
+            let card = SettingsCard::new((number, slot), original, edit.as_ref());
+            if let Some(loaded) = &mut self.loaded {
+                if loaded.shiny {
+                    sango_core::model_settings::shade(&mut loaded.model, &loaded.base_steps, card.changes());
+                    self.dirty = true;
+                }
+            }
+            self.settings = Some(card);
+        }
+        let materials: Vec<String> = self.loaded.as_ref().map(|l| l.model.materials.iter().map(|m| m.name.clone()).collect()).unwrap_or_default();
+        // The normal colors of the constant colors of the materials: the color of a shiny Pokémon is chosen from them.
+        let mut bases: HashMap<(String, u8), [u8; 3]> = HashMap::new();
+        if let Some(loaded) = &self.loaded {
+            for (material, steps) in loaded.model.materials.iter().zip(&loaded.base_steps) {
+                for (place, stage) in steps.iter().enumerate() {
+                    if let Some(&constant) = material.colour_slots.get(place) {
+                        bases.entry((material.name.clone(), constant)).or_insert([stage.constant[0], stage.constant[1], stage.constant[2]]);
+                    }
+                }
+            }
+        }
+        let Some(card) = &mut self.settings else { return };
+        let action = card.show(ui, &materials, &bases);
+        ui.add_space(8.0);
+        match action {
+            Action::Nothing => {}
+            Action::Preview => {
+                self.dirty = true;
+                if let Some(loaded) = &mut self.loaded {
+                    if loaded.shiny {
+                        sango_core::model_settings::shade(&mut loaded.model, &loaded.base_steps, card.changes());
+                        self.dirty = true;
+                    }
+                }
+            }
+            Action::Apply(edit) => {
+                let (Some(sd_root), Some(dump_root)) = (self.sd_root.clone(), self.dump_root.clone()) else { return };
+                let request = crate::model_import::Request::Settings { species: number, slot, edit };
+                let (sender, receiver) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = sender.send(crate::model_import::run(&sd_root, &dump_root, &request));
+                });
+                self.job = Some(receiver);
+                self.status = None;
+                self.settings = None;
+            }
+        }
     }
 
     /// Reads the list of the egg designs from the SD card, one time.
@@ -1921,5 +2008,23 @@ mod test {
             }
         }
         std::fs::write(out, text).unwrap();
+    }
+
+    #[test]
+    fn the_shiny_flames_of_ponyta_are_blue_and_the_normal_ones_are_not() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let dump = Dump::open(&root).unwrap();
+        let archive = Garc::open(&dump.archive(8)).unwrap();
+        let file = variants(&archive, 77).into_iter().next().unwrap().file;
+        let hue = |shiny: bool| {
+            let (loaded, _) = read_loaded(&archive, file, shiny, 77, 0).unwrap();
+            let material = loaded.model.materials.iter().find(|m| m.name == "FireStenA").unwrap();
+            let slot = |n: u8| material.stages.iter().enumerate().filter(|(k, _)| material.colour_slots[*k] == n).map(|(_, st)| st.constant).collect::<Vec<_>>();
+            [slot(3), slot(4)].concat()
+        };
+        let (normal, shiny) = (hue(false), hue(true));
+        assert!(!normal.is_empty());
+        assert!(normal.iter().any(|c| c[0] > c[2]), "orange: {normal:?}");
+        assert!(shiny.iter().any(|c| c[2] > c[0]), "blue: {shiny:?}");
     }
 }

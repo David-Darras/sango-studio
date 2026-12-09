@@ -470,6 +470,33 @@ mod test {
         assert!(!folder.exists(), "nothing is left to write");
     }
 
+    /// With the dump of the game: the colors of the shiny flames of Ponyta are written in the settings file of the model.
+    #[test]
+    fn a_change_of_the_shiny_colors_is_written_in_the_settings_file() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let dump = sango_core::Dump::open(&root).unwrap();
+        let folder = std::env::temp_dir().join(format!("sango_pack_settings_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let archive = sango_core::Garc::open(&dump.archive(8)).unwrap();
+        let list = archive.first_file(0).unwrap();
+        let first = usize::from(u16::from_le_bytes([list[76 * 4], list[76 * 4 + 1]]));
+        let id = first * 8 + 3 + sango_core::model_settings::FILE_OFFSET;
+        let original = archive.first_file_decompressed(id).unwrap();
+        let (mut numbers, mut colors) = sango_core::model_settings::read(&original).unwrap();
+        numbers.height += 10;
+        colors[0].offset = [0.5, 0.0, 0.0, 0.0];
+        let mut library = Library::default();
+        library.set_model_edit(77, 0, Some(library::ModelEdit { species: 77, slot: 0, numbers: Some(numbers), colors: Some(colors.clone()) }));
+        library.write_models(&folder, &dump).unwrap();
+        let written = std::fs::read(folder.join(format!("{id}.pc"))).unwrap();
+        let (back_numbers, back_colors) = sango_core::model_settings::read(&written[4..]).unwrap();
+        assert_eq!(back_numbers, numbers);
+        assert_eq!(back_colors, colors);
+        library.set_model_edit(77, 0, None);
+        library.write_models(&folder, &dump).unwrap();
+        assert!(!folder.exists(), "nothing is left to write");
+    }
+
     #[test]
     fn a_species_of_its_own_gets_the_next_free_number() {
         let folder = std::env::temp_dir().join(format!("sango_pack_new_species_{}", std::process::id()));

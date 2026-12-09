@@ -40,6 +40,8 @@ pub enum Request {
     ResetGame { species: u16, slot: u8 },
     /// Keeps the glow of the attacks on (or off) while a model of a species of the game waits.
     Glow { species: u16, slot: u8, on: bool },
+    /// Changes the settings file of a model of a species of the game (`None` puts the file of the game back).
+    Settings { species: u16, slot: u8, edit: Option<sango_pack::library::ModelEdit> },
 }
 
 /// A file of the model archive, decompressed.
@@ -245,6 +247,11 @@ pub fn run(sd_root: &str, dump_root: &str, request: &Request) -> Result<String, 
         Request::Glow { species, slot, on } => {
             library.set_glow(*species, i16::from(*slot), *on);
             if *on { "The glow stays on while the Pokémon waits. Restart the game to see it.".to_string() } else { "The glow is only in the attacks again. Restart the game to see it.".to_string() }
+        }
+        Request::Settings { species, slot, edit } => {
+            let message = if edit.is_some() { "The settings are written. Restart the game to see them." } else { "The settings of the game are back. Restart the game to see them." };
+            library.set_model_edit(*species, *slot, edit.clone());
+            message.to_string()
         }
     };
     library.apply(&sd, &dump)?;

@@ -143,6 +143,46 @@ pub fn render_framed_at(model: &Model, textures: &HashMap<String, Texture>, came
     pixels
 }
 
+/// Where a point of the model is in a square picture of `size` pixels (a point of view outside the model). `frame` is the one that the
+/// picture was drawn with.
+pub fn project(camera: &Camera, frame: ([f32; 3], f32), size: usize, point: [f32; 3]) -> [f32; 2] {
+    let (centre, radius) = frame;
+    let scale = size as f32 * 0.46 / radius * camera.zoom;
+    let (sin_yaw, cos_yaw) = camera.yaw.sin_cos();
+    let (sin_pitch, cos_pitch) = camera.pitch.sin_cos();
+    let (x, y, z) = (point[0] - centre[0], point[1] - centre[1], point[2] - centre[2]);
+    let (x, z) = (x * cos_yaw + z * sin_yaw, -x * sin_yaw + z * cos_yaw);
+    let y = y * cos_pitch - z * sin_pitch;
+    [size as f32 / 2.0 - x * scale, size as f32 / 2.0 - y * scale]
+}
+
+/// Draws the edges of a box (the lowest and the highest corner) over a picture of `size` pixels, in `color`.
+pub fn draw_box(pixels: &mut [u8], size: usize, camera: &Camera, frame: ([f32; 3], f32), low: [f32; 3], high: [f32; 3], color: [u8; 3]) {
+    let corner = |k: usize| [if k & 1 == 0 { low[0] } else { high[0] }, if k & 2 == 0 { low[1] } else { high[1] }, if k & 4 == 0 { low[2] } else { high[2] }];
+    for a in 0..8usize {
+        for bit in [1usize, 2, 4] {
+            let b = a | bit;
+            if b == a {
+                continue;
+            }
+            let (from, to) = (project(camera, frame, size, corner(a)), project(camera, frame, size, corner(b)));
+            let steps = ((to[0] - from[0]).abs().max((to[1] - from[1]).abs()).ceil() as usize).max(1);
+            for step in 0..=steps {
+                let t = step as f32 / steps as f32;
+                let (x, y) = (from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t);
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let (px, py) = (x as i32 + dx, y as i32 + dy);
+                    if px >= 0 && py >= 0 && (px as usize) < size && (py as usize) < size {
+                        let at = (py as usize * size + px as usize) * 4;
+                        pixels[at..at + 3].copy_from_slice(&color);
+                        pixels[at + 3] = 255;
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The drawing itself, one ray of light, no smoothing.
 /// The width of the outline in the final picture, in pixels. The picture that is drawn bigger has a wider outline, so the
 /// width does not change with the smoothing.

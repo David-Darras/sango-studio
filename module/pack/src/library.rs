@@ -231,7 +231,18 @@ pub struct GlowChoice {
     pub slot: i16,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The changes of the settings file of a model of a species of the game: its numbers (height, camera...) and the color changes of
+/// the shiny Pokémon (see `sango_core::model_settings`). A `None` keeps what the game has.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelEdit {
+    pub species: u16,
+    /// The model of the species (0 is the normal one).
+    pub slot: u8,
+    pub numbers: Option<sango_core::model_settings::ModelNumbers>,
+    pub colors: Option<Vec<sango_core::model_settings::ColorChange>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Registry {
     pub packs: Vec<InstalledPack>,
     pub species: Vec<RegisteredSpecies>,
@@ -240,6 +251,8 @@ pub struct Registry {
     pub models: Vec<RegisteredModel>,
     #[serde(default)]
     pub idle_glow: Vec<GlowChoice>,
+    #[serde(default)]
+    pub model_edits: Vec<ModelEdit>,
 }
 
 /// The registry and the packs that it names.
@@ -839,7 +852,7 @@ impl Library {
     pub fn write_models(&self, folder: &Path, dump: &Dump) -> Result<usize, String> {
         let folder = folder.to_path_buf();
         let replacements: Vec<(&Pack, &ModelReplacement)> = self.packs.iter().filter(|p| self.is_active(&p.id)).flat_map(|p| p.replacements.iter().map(move |r| (p, r))).collect();
-        if self.registry.models.is_empty() && self.registry.forms.iter().all(|f| f.slots == 0) && replacements.is_empty() && self.registry.idle_glow.is_empty() {
+        if self.registry.models.is_empty() && self.registry.forms.iter().all(|f| f.slots == 0) && replacements.is_empty() && self.registry.idle_glow.is_empty() && self.registry.model_edits.is_empty() {
             // Nothing is left to write: the files of an earlier write must not stay (the plugin would still load the old models).
             if folder.exists() {
                 std::fs::remove_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
@@ -1006,6 +1019,18 @@ impl Library {
                     write(id, &changed)?;
                 }
             }
+        }
+
+        // The settings files that the user changed: the file of the game with the new numbers and colors.
+        for edit in &self.registry.model_edits {
+            let Some((first, count, _)) = entry(&list, edit.species as usize) else { continue };
+            if usize::from(edit.slot) >= count {
+                continue;
+            }
+            let id = (first + usize::from(edit.slot)) * 8 + 3 + sango_core::model_settings::FILE_OFFSET;
+            let Some(original) = game_file(&archive, id) else { continue };
+            let changed = sango_core::model_settings::rewrite(&original, edit.numbers.as_ref(), edit.colors.as_deref()).map_err(|e| format!("The settings of the species {}: {e}", edit.species))?;
+            write(id, &changed)?;
         }
 
         index.sort_unstable();
@@ -1232,6 +1257,17 @@ impl Library {
         if on {
             self.registry.idle_glow.push(GlowChoice { species, slot });
         }
+    }
+
+    /// The changes of the settings file of a model (see [`ModelEdit`]).
+    pub fn model_edit(&self, species: u16, slot: u8) -> Option<&ModelEdit> {
+        self.registry.model_edits.iter().find(|e| e.species == species && e.slot == slot)
+    }
+
+    /// Sets the changes of the settings file of a model. `None` puts the file of the game back. Call [`Library::apply_models`] to write it.
+    pub fn set_model_edit(&mut self, species: u16, slot: u8, edit: Option<ModelEdit>) {
+        self.registry.model_edits.retain(|e| !(e.species == species && e.slot == slot));
+        self.registry.model_edits.extend(edit.filter(|e| e.numbers.is_some() || e.colors.is_some()));
     }
 
     /// Writes the registry and the models, and tells the plugin: what a change of the glow needs.
