@@ -127,6 +127,51 @@ pub fn load_set(data: &mut GameData, pokemon: &mut Pokemon, set: &Set) {
     data.calculate(pokemon);
 }
 
+/// Gives a Pokémon a legal set when no set exists for its species: the last four moves that it learns by level (a species of a pack
+/// uses the moves of its pack), an ability that it can have, 252 effort values in its best attacking statistic and in its next best
+/// statistic, the best individual values, 3 PP Ups on each move, a nature that raises one of them and a Life Orb when it holds no item. The level, the
+/// gender and the name stay.
+pub fn auto_set(data: &mut GameData, pokemon: &mut Pokemon) {
+    let Some(found) = data.species(pokemon.species(), pokemon.form()) else { return };
+    let physical = found.base_attack >= found.base_special_attack;
+    let moves = data.moves_at(pokemon.species(), pokemon.form(), 100);
+    for slot in 0..4 {
+        let id = moves.get(slot).copied().unwrap_or(0);
+        pokemon.set_move_id(slot, id);
+        let ups = if id == 0 { 0 } else { 3 };
+        pokemon.set_pp_ups(slot, ups);
+        let points = data.full_points(id, ups);
+        pokemon.set_pp(slot, points);
+    }
+    let abilities = [found.ability_1, found.ability_2, found.ability_hidden];
+    if !abilities.contains(&pokemon.ability()) {
+        give_ability(data, pokemon, found.ability_1);
+    }
+    // The two best base statistics get 252 effort values: the best attacking one, then the best of the others.
+    let base = [found.base_hp, found.base_attack, found.base_defense, found.base_special_attack, found.base_special_defense, found.base_speed];
+    let attack = if physical { 1 } else { 3 };
+    let second = [5usize, 0, 2, 4].into_iter().max_by_key(|&stat| (base[stat], stat == 5)).unwrap_or(5);
+    let third = [0usize, 2, 4, 5].into_iter().filter(|&stat| stat != second).max_by_key(|&stat| base[stat]).unwrap_or(0);
+    for stat in 0..6 {
+        pokemon.set_ev(stat, if stat == attack || stat == second { 252 } else if stat == third { 4 } else { 0 });
+        pokemon.set_iv(stat, 31);
+    }
+    // The nature raises the second statistic when that is Speed, else the attacking one; it lowers the unused attack.
+    // Natures: Adamant 3, Modest 15, Jolly 13 (+Spe -Sp. Atk), Timid 10 (+Spe -Atk), Impish 8, Calm 20, Bold 5, Careful 23.
+    let nature = match (second, physical) {
+        (5, true) => 13,
+        (5, false) => 10,
+        (_, true) => 3,
+        (_, false) => 15,
+    };
+    pokemon.set_nature(nature);
+    // An attacker without an item holds a Life Orb.
+    if pokemon.item() == 0 {
+        pokemon.set_item(270);
+    }
+    data.calculate(pokemon);
+}
+
 /// What a set gives to a Pokémon. `whole` is true for a text, which also gives the level, the gender, the name and the shiny state.
 fn apply(data: &mut GameData, pokemon: &mut Pokemon, one: &TrainerPokemon, more: &PokemonExtras, whole: bool) {
     if whole {

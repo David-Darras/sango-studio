@@ -155,11 +155,16 @@ impl GameData {
     pub fn moves_at(&self, species: u16, form: u8, level: u8) -> Vec<u16> {
         let file = sango_species_base::file_index(&self.species, usize::from(species), usize::from(form));
         let bytes = self.card(&learnset::level_up_sd_path(file)).or_else(|| self.learnsets.first_file(file).map(<[u8]>::to_vec));
-        let Some(table) = bytes.and_then(|b| LevelUp::from_bytes(&b).ok()) else { return Vec::new() };
+        // A species of a pack has no file of the game: its moves are in the pack.
+        let learned: Vec<(u16, u16)> = match bytes.and_then(|b| LevelUp::from_bytes(&b).ok()) {
+            Some(table) => table.moves.iter().map(|m| (m.id, m.level)).collect(),
+            None if form == 0 => sango_species_base::extras::pack_species(usize::from(species)).map_or(Vec::new(), |s| s.moves.iter().map(|&(id, level)| (id, u16::from(level))).collect()),
+            None => Vec::new(),
+        };
         let mut known: Vec<u16> = Vec::new();
-        for learned in table.moves.iter().filter(|m| m.level <= u16::from(level)) {
-            known.retain(|&id| id != learned.id);
-            known.push(learned.id);
+        for &(id, at) in learned.iter().filter(|&&(_, at)| at <= u16::from(level)) {
+            known.retain(|&other| other != id);
+            known.push(id);
         }
         known.split_off(known.len().saturating_sub(4))
     }

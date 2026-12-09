@@ -204,6 +204,8 @@ impl CryTab {
             ui.add_space(6.0);
             let busy = self.playing.as_ref().is_some_and(|flag| !flag.load(Ordering::Relaxed));
             ui.horizontal_wrapped(|ui| {
+                // A button moves to the next line when the row is full; its text never breaks.
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                 // The big button: Play, or Stop while the sound plays.
                 let seconds = self.shown.as_ref().map_or(0.0, |(_, _, sound)| sound.seconds());
                 let label = if busy { "Stop".to_string() } else { format!("Play {seconds:.2} s") };

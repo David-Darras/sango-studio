@@ -261,6 +261,10 @@ fn tools(ui: &mut egui::Ui, data: &mut GameData, lists: &mut Lists, pokemon: &mu
                     lists.message = Some((true, "The set is loaded. The level, the gender and the name stay.".to_string()));
                 }
             }
+            if sets_of_species.is_empty() && widget::button(ui, "Legal set") {
+                sets::auto_set(data, pokemon);
+                lists.message = Some((true, "A legal set is loaded.".to_string()));
+            }
             let mut kind = sets::hidden_power_type(pokemon) as u16;
             let shown = format!("Hidden Power: {}", HIDDEN_POWER_TYPES[usize::from(kind)]);
             if picker(ui, "save_hidden_power", &shown, 210.0, &mut kind, None, || vec![Group { title: "Type of Hidden Power".to_string(), entries: HIDDEN_POWER_TYPES.iter().enumerate().map(|(at, name)| (at as u16, name.to_string())).collect() }]) {
