@@ -45,8 +45,17 @@ fn of_form(species: usize, form: usize) -> Vec<(u8, usize)> {
     }
 }
 
-/// The file of the picture (with the normal colors) of a species, a form and a sex. None for a species that has no picture.
+/// The file of the picture of the first species of the packs: the file of a species is this number plus its place. The files are after
+/// the files of the archive, and the plugin reads them from the SD card (the same number is in `SpeciesPacks::kFirstPictureFile`).
+pub const FIRST_PACK_PICTURE: usize = 2100;
+
+/// The file of the picture (with the normal colors) of a species, a form and a sex. A species of a pack has one picture for all its
+/// forms and both sexes. None for a species that has no picture.
 pub fn picture_file(species: usize, form: usize, female: bool) -> Option<usize> {
+    let first_pack = usize::from(sango_pack::table::FIRST_SPECIES);
+    if species >= first_pack && species < first_pack + sango_pack::library::MAX_SPECIES {
+        return Some(FIRST_PACK_PICTURE + species - first_pack);
+    }
     let pictures = of_form(species, form);
     let wanted = if female { b'f' } else { b'm' };
     pictures.iter().find(|(sex, _)| *sex == wanted).or_else(|| pictures.first()).map(|(_, file)| *file)
@@ -60,6 +69,36 @@ pub fn has_female_picture(species: usize, form: usize) -> bool {
 /// The place on the SD card of a picture file.
 pub fn sd_path(file: usize) -> String {
     format!("species/picture/{file}.bin")
+}
+
+/// Makes the Pokédex pictures of the species of a pack from their 3D models and puts them in a new pack file: the picture with the
+/// normal colors (`<key>`) and the one with the other colors (`<key>.shiny`), in the format of the files of the game. A species that
+/// shows a model of the game has none. Returns the number of species that got pictures.
+pub fn make_pack_pictures(pack_file: &std::path::Path, dump_root: &str, out_file: &std::path::Path) -> Result<usize, String> {
+    let mut pack = sango_pack::Pack::open(pack_file)?;
+    let dump = Dump::open(dump_root)?;
+    let archive = Garc::open(&dump.archive(ARCHIVE))?;
+    let template = Clim::parse(&lz::decompress(archive.first_file(1).ok_or("The picture 1 of the game is not there.")?)?)?;
+    let mut count = 0;
+    let first = usize::from(sango_pack::table::FIRST_SPECIES);
+    for (place, species) in pack.species.clone().iter().enumerate() {
+        let sango_pack::ModelRef::File { file } = &species.model else { continue };
+        let files = pack.read_model(file)?;
+        for shiny in [false, true] {
+            let rgba = ModelTab::picture_of_files(files.clone(), first + place, shiny).map_err(|e| format!("{}: {e}", species.name))?;
+            let bytes = lz::compress_lz11(&template.with_rgba(&rgba)?.to_bytes());
+            let key = sango_pack::pack::cry_key(&species.name);
+            pack.picture_files.insert(if shiny { format!("{key}.shiny") } else { key }, bytes);
+        }
+        count += 1;
+    }
+    for file in pack.files.clone() {
+        let bytes = pack.read_file(&file.file)?;
+        pack.file_data.insert(file.file.clone(), bytes);
+    }
+    let source = pack.clone();
+    pack.save_with_models(out_file, &mut |name| source.read_model(name))?;
+    Ok(count)
 }
 
 /// The state of the picture card.
@@ -157,7 +196,8 @@ impl PictureTab {
 
     /// Gives a picture its new pixels (`SIZE` × `SIZE` of RGBA), in the format of the file that the game has. Returns the compressed file.
     fn make_file(&self, file: usize, rgba: &[u8]) -> Result<Vec<u8>, String> {
-        let template = self.romfs(file).ok_or("The picture of the game is not there.")?;
+        // A picture of a pack has no file in the game: any picture of the game gives the format.
+        let template = self.romfs(if file >= FIRST_PACK_PICTURE { 1 } else { file }).ok_or("The picture of the game is not there.")?;
         let image = Clim::parse(&lz::decompress(&template)?)?;
         Ok(lz::compress_lz11(&image.with_rgba(rgba)?.to_bytes()))
     }
@@ -343,9 +383,10 @@ mod test {
         assert_eq!(picture_file(3, 0, true), Some(4));
         assert_eq!(picture_file(3, 1, false), Some(5));
         assert!(has_female_picture(3, 0) && !has_female_picture(1, 0));
-        // A form that does not exist shows the first form, as the game does; a species of a pack has no picture.
+        // A form that does not exist shows the first form, as the game does; a species of a pack has one picture file, after the files of the game.
         assert_eq!(picture_file(3, 9, false), Some(3));
-        assert_eq!(picture_file(724, 0, false), None);
+        assert_eq!(picture_file(724, 0, false), Some(2100));
+        assert_eq!(picture_file(725, 3, true), Some(2101));
         assert_eq!(picture_file(0, 0, false), None);
         // Each file of the normal pictures is used once, and the other colors come after them.
         let mut files: Vec<u16> = PICTURES.iter().map(|(_, _, _, file)| *file).collect();

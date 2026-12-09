@@ -44,6 +44,17 @@ pub const MAX_NAME: usize = 23;
 /// The file of the pack that holds everything.
 pub const MANIFEST: &str = "manifest.json";
 
+/// The folder of the pack that holds the cries (see [`Pack::cry_files`]).
+pub const CRY_FOLDER: &str = "cries/";
+
+/// The folder of the pack that holds the pictures of the Pokédex (see [`Pack::picture_files`]).
+pub const PICTURE_FOLDER: &str = "pictures/";
+
+/// The name of the file of the cry of a species: its name with the letters and digits only, in lower case.
+pub fn cry_key(name: &str) -> String {
+    name.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase()
+}
+
 /// The folder of the pack that holds the pictures of the item icons (see [`PackItemIcon`]).
 pub const ITEM_ICON_FOLDER: &str = "item_icons/";
 
@@ -340,6 +351,14 @@ pub struct Pack {
     /// The icons of the items of the game that the pack replaces. The pictures are in `item_icon_files`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub item_icons: Vec<PackItemIcon>,
+    /// The cries of the species of the pack, by [`cry_key`] of the name: the wave archive that the plugin plays (see `sango_cry`),
+    /// read from the pack file. They are in the folder `cries/` of the file.
+    #[serde(skip)]
+    pub cry_files: std::collections::BTreeMap<String, Vec<u8>>,
+    /// The pictures of the Pokédex of the species of the pack, by [`cry_key`] of the name, and `<key>.shiny` for the other colors: the
+    /// files that the game reads (compressed), read from the pack file. They are in the folder `pictures/`.
+    #[serde(skip)]
+    pub picture_files: std::collections::BTreeMap<String, Vec<u8>>,
     /// The pictures of the item icons by name (PNG files of 30 × 30 pixels), read from the pack file.
     #[serde(skip)]
     pub item_icon_files: std::collections::BTreeMap<String, Vec<u8>>,
@@ -590,6 +609,14 @@ impl Pack {
             zip.start_file(format!("icons/{name}.png"), options).map_err(|e| e.to_string())?;
             zip.write_all(bytes).map_err(|e| e.to_string())?;
         }
+        for (name, bytes) in &self.picture_files {
+            zip.start_file(format!("{PICTURE_FOLDER}{name}.bin"), options).map_err(|e| e.to_string())?;
+            zip.write_all(bytes).map_err(|e| e.to_string())?;
+        }
+        for (name, bytes) in &self.cry_files {
+            zip.start_file(format!("{CRY_FOLDER}{name}.bin"), options).map_err(|e| e.to_string())?;
+            zip.write_all(bytes).map_err(|e| e.to_string())?;
+        }
         for (name, bytes) in &self.item_icon_files {
             zip.start_file(format!("{ITEM_ICON_FOLDER}{name}.png"), options).map_err(|e| e.to_string())?;
             zip.write_all(bytes).map_err(|e| e.to_string())?;
@@ -621,6 +648,18 @@ impl Pack {
             let mut bytes = Vec::new();
             zip.by_name(&name).map_err(|e| e.to_string())?.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
             pack.icon_files.insert(name["icons/".len()..name.len() - ".png".len()].to_string(), bytes);
+        }
+        let names: Vec<String> = zip.file_names().filter(|n| n.starts_with(PICTURE_FOLDER) && n.ends_with(".bin")).map(str::to_string).collect();
+        for name in names {
+            let mut bytes = Vec::new();
+            zip.by_name(&name).map_err(|e| e.to_string())?.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            pack.picture_files.insert(name[PICTURE_FOLDER.len()..name.len() - ".bin".len()].to_string(), bytes);
+        }
+        let names: Vec<String> = zip.file_names().filter(|n| n.starts_with(CRY_FOLDER) && n.ends_with(".bin")).map(str::to_string).collect();
+        for name in names {
+            let mut bytes = Vec::new();
+            zip.by_name(&name).map_err(|e| e.to_string())?.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            pack.cry_files.insert(name[CRY_FOLDER.len()..name.len() - ".bin".len()].to_string(), bytes);
         }
         let names: Vec<String> = zip.file_names().filter(|n| n.starts_with(ITEM_ICON_FOLDER) && n.ends_with(".png")).map(str::to_string).collect();
         for name in names {

@@ -16,7 +16,7 @@
 //! Fills the species of a pack from a file of extra data that was read from another game: the machines, the moves by level, the
 //! egg moves, the texts and the notes about what this game cannot have yet.
 //!
-//! Usage: `apply_extras <pack> <file of extras> <new pack> [pack of icons]`
+//! Usage: `apply_extras <pack> <file of extras> <new pack> [pack of icons] [folder of cries]`
 //!
 //! The file of extras is JSON: for each name of a species, `tm` (the 16 bytes of the machine bits, in hexadecimal), `level` (a list
 //! of `[move, level]`), `egg` (a list of moves), `texts` and `notes`. The pack is not changed: the new pack is a new file.
@@ -66,6 +66,17 @@ fn run(args: &[String]) -> Result<String, String> {
             icons += 1;
         }
     }
+    // The cries: the files `<key of the name>.bin` of a folder.
+    let mut cries = 0;
+    if let Some(folder) = args.get(4) {
+        for species in &pack.species {
+            let key = pack::cry_key(&species.name);
+            if let Ok(bytes) = std::fs::read(Path::new(folder).join(format!("{key}.bin"))) {
+                pack.cry_files.insert(key, bytes);
+                cries += 1;
+            }
+        }
+    }
     pack.check()?;
     for file in pack.files.clone() {
         let bytes = pack.read_file(&file.file)?;
@@ -73,13 +84,13 @@ fn run(args: &[String]) -> Result<String, String> {
     }
     let source = pack.clone();
     pack.save_with_models(Path::new(&args[2]), &mut |name| source.read_model(name))?;
-    Ok(format!("{done} species filled, {icons} icons added."))
+    Ok(format!("{done} species filled, {icons} icons and {cries} cries added."))
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() < 3 {
-        eprintln!("Usage: apply_extras <pack> <file of extras> <new pack> [pack of icons]");
+        eprintln!("Usage: apply_extras <pack> <file of extras> <new pack> [pack of icons] [folder of cries]");
         std::process::exit(2);
     }
     match run(&args) {

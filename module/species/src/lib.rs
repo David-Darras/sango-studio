@@ -31,6 +31,7 @@ mod cry_bulk;
 mod icon_tab;
 mod picture_files;
 mod picture_tab;
+pub use picture_tab::make_pack_pictures;
 mod learnset;
 mod learnset_csv;
 mod learners;

@@ -1237,6 +1237,26 @@ impl ModelTab {
         })
     }
 
+    /// The picture of the Pokédex for the 8 files of a model that is not on the SD card (a model of a pack file), as
+    /// [`ModelTab::pokedex_picture`] makes it.
+    pub fn picture_of_files(files: Vec<Vec<u8>>, species: usize, shiny: bool) -> Result<Vec<u8>, String> {
+        struct InMemory(Vec<Vec<u8>>);
+        impl Files for InMemory {
+            fn get(&self, id: usize) -> Option<Cow<'_, [u8]>> {
+                self.0.get(id).map(|bytes| Cow::Borrowed(bytes.as_slice()))
+            }
+        }
+        let memory = InMemory(files);
+        let (loaded, idle) = read_loaded(&memory, 0, shiny, species, 0)?;
+        let moved = idle.and_then(|playing| loaded.at(&playing, 0.0, 0.0));
+        let camera = Camera { outline: false, yaw: std::f32::consts::PI - PICTURE_TURN, ..Camera::default() };
+        let size = crate::picture_tab::SIZE;
+        Ok(match moved {
+            Some(moved) => render_framed_at(&moved, &loaded.by_name, &camera, frame_of(std::slice::from_ref(&moved)), size, size, 2),
+            None => render(&loaded.model, &loaded.by_name, &camera, size, size),
+        })
+    }
+
     /// Takes the result of the import when the thread is done.
     fn poll_job(&mut self, ctx: &egui::Context) {
         let Some(receiver) = &self.job else { return };

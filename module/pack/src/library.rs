@@ -128,6 +128,12 @@ pub const ICON_MAP_PATH: &str = "species/icon_map.bin";
 
 /// The number of the first species of a pack.
 const FIRST_PACK_SPECIES: u16 = FIRST_SPECIES;
+/// The file of the cry of the first species of the packs (the same number as `sango_cry::FIRST_NEW_SPECIES_FILE`).
+const FIRST_CRY_FILE: u32 = 5000;
+/// The file of the Pokédex picture of the first species of the packs, and the distance to the picture with the other colors (the
+/// same numbers as `FIRST_PACK_PICTURE` and `SHINY_OFFSET` of the species module).
+const FIRST_PICTURE_FILE: u32 = 2100;
+const PICTURE_SHINY_OFFSET: u32 = 1008;
 
 /// The list of the icon files that the packs wrote, on the computer.
 const ICON_STATE_PATH: &str = "species/icon_state.json";
@@ -1256,6 +1262,50 @@ impl Library {
         Ok(changed)
     }
 
+    /// Writes the cries of the species of the active packs: `species/cry/<file>.bin`, where the file is `FIRST_NEW_SPECIES_FILE`
+    /// plus the place of the species (the same place as the table). A cry that the user made for a species stays: only the cries that
+    /// a pack gives are written, and the file of a species whose pack has no cry is not touched. Returns the number of files written.
+    pub fn write_cries(&self, sd: &SdCard) -> Result<usize, String> {
+        let mut written = 0;
+        for pack in self.packs.iter().filter(|pack| self.is_active(&pack.id)) {
+            for species in &pack.species {
+                let Some(bytes) = pack.cry_files.get(&crate::pack::cry_key(&species.name)) else { continue };
+                let Some(number) = self.number_of(&species.name) else { continue };
+                let path = format!("species/cry/{}.bin", FIRST_CRY_FILE + u32::from(number - FIRST_PACK_SPECIES));
+                if sd.read(&path).as_deref() != Some(bytes.as_slice()) {
+                    sd.write(&path, bytes)?;
+                    sd.mark_changed(&path)?;
+                    written += 1;
+                }
+            }
+        }
+        Ok(written)
+    }
+
+    /// Writes the Pokédex pictures of the species of the active packs: `species/picture/<file>.bin`, where the file is
+    /// `FIRST_PICTURE_FILE` plus the place of the species, and the other colors `PICTURE_SHINY_OFFSET` files after. Returns the number
+    /// of files written.
+    pub fn write_pictures(&self, sd: &SdCard) -> Result<usize, String> {
+        let mut written = 0;
+        for pack in self.packs.iter().filter(|pack| self.is_active(&pack.id)) {
+            for species in &pack.species {
+                let key = crate::pack::cry_key(&species.name);
+                let Some(number) = self.number_of(&species.name) else { continue };
+                let first = FIRST_PICTURE_FILE + u32::from(number - FIRST_PACK_SPECIES);
+                for (name, file) in [(key.clone(), first), (format!("{key}.shiny"), first + PICTURE_SHINY_OFFSET)] {
+                    let Some(bytes) = pack.picture_files.get(&name) else { continue };
+                    let path = format!("species/picture/{file}.bin");
+                    if sd.read(&path).as_deref() != Some(bytes.as_slice()) {
+                        sd.write(&path, bytes)?;
+                        sd.mark_changed(&path)?;
+                        written += 1;
+                    }
+                }
+            }
+        }
+        Ok(written)
+    }
+
     /// Writes everything: the registry, the packs and the table (see [`Library::save`]), the models (see
     /// [`Library::write_models`]) and the icons (see [`Library::write_icons`]).
     pub fn apply(&mut self, sd: &SdCard, dump: &Dump) -> Result<usize, String> {
@@ -1265,6 +1315,8 @@ impl Library {
         sd.bump_reload("species")?;
         self.write_icons(sd)?;
         self.write_texts(sd, dump)?;
+        self.write_cries(sd)?;
+        self.write_pictures(sd)?;
         Ok(models)
     }
 }
@@ -1347,6 +1399,44 @@ It hoots."));
         assert_eq!(read(2, 7).text(number).as_deref(), Some("A bird.
 It hoots."));
         assert_eq!(library.write_texts_from(&sd, &game).unwrap(), 0, "nothing changes the second time");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The cry of a species of a pack goes to the file of its place, and a second call changes nothing.
+    #[test]
+    fn the_cry_of_a_species_is_written_at_its_place() {
+        let folder = std::env::temp_dir().join(format!("sango_pack_cries_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("sd")).unwrap();
+        let sd = SdCard::open(folder.join("sd").to_str().unwrap()).unwrap();
+        let mut pack = crate::Pack { id: "c".into(), name: "c".into(), version: "1".into(), ..crate::Pack::default() };
+        pack.species.push(crate::pack::PackSpecies { name: "Type: Null".into(), model: ModelRef::Native { native: 25 }, data: crate::pack::to_hex(&[0; 0x50]), moves: vec![], evolutions: vec![] });
+        pack.cry_files.insert(crate::pack::cry_key("Type: Null"), vec![1, 2, 3]);
+        let mut library = Library::default();
+        library.install(pack).unwrap();
+        assert_eq!(library.write_cries(&sd).unwrap(), 1);
+        assert_eq!(sd.read("species/cry/5000.bin").unwrap(), vec![1, 2, 3]);
+        assert_eq!(library.write_cries(&sd).unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The two pictures of a species of a pack go to the files of its place: the normal colors and the other colors.
+    #[test]
+    fn the_pictures_of_a_species_are_written_at_its_place() {
+        let folder = std::env::temp_dir().join(format!("sango_pack_pictures_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("sd")).unwrap();
+        let sd = SdCard::open(folder.join("sd").to_str().unwrap()).unwrap();
+        let mut pack = crate::Pack { id: "p".into(), name: "p".into(), version: "1".into(), ..crate::Pack::default() };
+        pack.species.push(crate::pack::PackSpecies { name: "Rowlet".into(), model: ModelRef::Native { native: 25 }, data: crate::pack::to_hex(&[0; 0x50]), moves: vec![], evolutions: vec![] });
+        pack.picture_files.insert("rowlet".into(), vec![1]);
+        pack.picture_files.insert("rowlet.shiny".into(), vec![2]);
+        let mut library = Library::default();
+        library.install(pack).unwrap();
+        assert_eq!(library.write_pictures(&sd).unwrap(), 2);
+        assert_eq!(sd.read("species/picture/2100.bin").unwrap(), vec![1]);
+        assert_eq!(sd.read("species/picture/3108.bin").unwrap(), vec![2]);
+        assert_eq!(library.write_pictures(&sd).unwrap(), 0);
         let _ = std::fs::remove_dir_all(&folder);
     }
 }
