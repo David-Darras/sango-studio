@@ -299,8 +299,6 @@ pub fn game_rules(ability: u8) -> Option<Vec<Rule>> {
         // Poison Point, Flame Body.
         38 => contact_status(status::POISON),
         49 => contact_status(status::BURN),
-        // Static.
-        27 => contact_status(status::PARALYSIS),
         // Poison Touch: a move of the owner that makes contact poisons its target, 30% of the time.
         143 => vec![rule(
             at::HIT,
@@ -318,6 +316,16 @@ pub fn game_rules(ability: u8) -> Option<Vec<Rule>> {
             .into_iter()
             .map(|t| rule(at::POWER, vec![when(C::MoveUserIsOwner), when_arg(C::MoveTypeIs, t), when_arg(C::WeatherIs, weather::SAND)], vec![multiply(130)]))
             .collect(),
+        // Moxie: the Attack goes up when a move of the owner makes a target faint.
+        153 => vec![rule(at::MOVE_DAMAGE_DONE, vec![when(C::MoveUserIsOwner), when(C::TargetFainted)], vec![act(A::ChangeStat, OWNER, stat::ATTACK, 1, true)])],
+        // Weak Armor: a physical hit lowers the Defense and raises the Speed.
+        133 => vec![rule(
+            at::HIT,
+            vec![when(C::DefenderIsOwner), when(C::NoSubstitute), when_arg(C::MoveCategoryIs, 1)],
+            vec![act(A::ChangeStat, OWNER, stat::DEFENSE, -1, true), act(A::ChangeStat, OWNER, stat::SPEED, 1, true)],
+        )],
+        // Normalize: every move becomes Normal.
+        96 => vec![rule(at::MOVE_DATA, vec![when(C::PokemonIsOwner)], vec![act(A::ChangeMoveType, OWNER, ty::NORMAL, 0, false)])],
         // Strong Jaw, Mega Launcher.
         173 => vec![rule(at::POWER, vec![when(C::MoveUserIsOwner), when_arg(C::MoveInGroup, 1)], vec![multiply(150)])],
         178 => vec![rule(at::POWER, vec![when(C::MoveUserIsOwner), when_arg(C::MoveInGroup, 2)], vec![multiply(150)])],
@@ -534,6 +542,18 @@ fn type_boost(move_type: i16) -> Vec<Rule> {
     vec![rule(at::POWER, vec![when(C::MoveUserIsOwner), when_arg(C::MoveTypeIs, move_type)], vec![multiply(120)])]
 }
 
+/// The gems: the first move of a type that does damage has x1.3 power, then the item is used up.
+fn gem(move_type: i16) -> Vec<Rule> {
+    vec![
+        rule(at::POWER, vec![when(C::MoveUserIsOwner), when_arg(C::MoveTypeIs, move_type), when_arg(C::PowerAtMost, 255)], vec![multiply(130)]),
+        rule(
+            at::MOVE_DAMAGE_DONE,
+            vec![when(C::MoveUserIsOwner), when_arg(C::MoveTypeIs, move_type), when_arg(C::PowerAtMost, 255), when(C::Not), when(C::OwnerHoldsNoItem)],
+            vec![act(A::ConsumeItem, OWNER, 0, 0, false)],
+        ),
+    ]
+}
+
 /// A stat +1 when a move of a type hits the holder, then the item is used up (Absorb Bulb, Cell Battery...).
 fn boost_and_use(move_type: i16, stat_value: i16) -> Vec<Rule> {
     vec![rule(
@@ -601,6 +621,25 @@ pub fn game_item_rules(id: u16) -> Option<Vec<Rule>> {
             rule(at::DAMAGE, vec![when(C::MoveUserIsOwner)], vec![multiply(130)]),
             rule(at::MOVE_DAMAGE_DONE, vec![when(C::MoveUserIsOwner)], vec![act(A::DamageHp, OWNER, 10, 0, false)]),
         ],
+        // The gems, from the Fire Gem to the Normal Gem, and the Fairy Gem.
+        548 => gem(ty::FIRE),
+        549 => gem(ty::WATER),
+        550 => gem(ty::ELECTRIC),
+        551 => gem(ty::GRASS),
+        552 => gem(ty::ICE),
+        553 => gem(ty::FIGHTING),
+        554 => gem(ty::POISON),
+        555 => gem(ty::GROUND),
+        556 => gem(ty::FLYING),
+        557 => gem(ty::PSYCHIC),
+        558 => gem(ty::BUG),
+        559 => gem(ty::ROCK),
+        560 => gem(ty::GHOST),
+        561 => gem(ty::DRAGON),
+        562 => gem(ty::DARK),
+        563 => gem(ty::STEEL),
+        564 => gem(ty::NORMAL),
+        715 => gem(ty::FAIRY),
         // Black Sludge: a Poison type heals 1/16 of its HP, the other types lose 1/8.
         281 => vec![
             rule(at::TURN_BEGIN, vec![when(C::PokemonIsOwner), when_arg(C::OwnerHasType, ty::POISON), when(C::HpNotFull)], vec![act(A::Heal, OWNER, 6, 0, false)]),
@@ -626,7 +665,7 @@ mod test {
     #[test]
     fn the_list_has_every_ability_with_rules() {
         let list = game_abilities();
-        assert_eq!(list.len(), 87, "{list:?}");
+        assert_eq!(list.len(), 89, "{list:?}");
         assert!(list.contains(&22) && list.contains(&184) && !list.contains(&5));
     }
 
@@ -665,7 +704,7 @@ mod test {
     #[test]
     fn every_game_item_reaction_is_a_valid_file() {
         let list = game_items();
-        assert_eq!(list.len(), 71, "{list:?}");
+        assert_eq!(list.len(), 89, "{list:?}");
         assert!(game_item_rules(245).is_none(), "Poison Barb also poisons when it is flung: no rules");
         for id in list {
             let rules = game_item_rules(id).unwrap();
