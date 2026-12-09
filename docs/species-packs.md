@@ -5,7 +5,7 @@ Status:
 - Done in Studio: the crate `module/pack` (format, checks, registry, `table.bin`), and the three first packs made
   from the data files of the plugin (`gen7`, `gen8`, `forms`: 81 + 216 species, 138 forms). A test builds the table
   from the packs and compares it, byte for byte, with the data files of the plugin.
-- Done in the plugin: `species_packs.cc` reads `table.bin`; `species_table.cc`, `alolan_forms.cc`, the box filler and the checks use it. Compiles for ORAS and XY; not tested in game. The `.inc` files of the species are no longer used.
+- Done in the plugin: `species_packs.cc` reads `table.bin`; `species_table.cc`, `pack_forms.cc`, the box filler and the checks use it. Compiles for ORAS and XY; not tested in game. The `.inc` files of the species are no longer used.
 - Done: the page Packs (install, remove, install again, activate the models folder).
 - Done: the models are inside the packs (8 files per model), and Studio writes the model files of the plugin.
 - To do: the buttons in the Species page, the import of a `.glb` model.
@@ -99,7 +99,7 @@ game builds its species table at start.
 
 1. `SpeciesTable` reads `species/table.bin` instead of the `.inc` files (done, in `species_packs.cc`). The
    size of the table is fixed to the capacity above and filled at run time.
-2. `AlolanForms`, `MegaEvolution`, the names of the forms and the evolutions read the same file.
+2. `PackForms`, `MegaEvolution`, the names of the forms and the evolutions read the same file.
 3. The `.inc` files and the generator that writes them are removed from the plugin repository.
 4. The `NewSpecies()` API of the products stays; it adds species after the species of the packs.
 
