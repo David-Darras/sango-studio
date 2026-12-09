@@ -115,6 +115,7 @@ mod at {
 /// The targets.
 const OWNER: u8 = 0;
 const MOVE_USER: u8 = 2;
+const FIRST_TARGET: u8 = 3;
 
 fn when(kind: C) -> Condition {
     Condition { kind, arg: 0 }
@@ -298,6 +299,64 @@ pub fn game_rules(ability: u8) -> Option<Vec<Rule>> {
         // Poison Point, Flame Body.
         38 => contact_status(status::POISON),
         49 => contact_status(status::BURN),
+        // Static.
+        27 => contact_status(status::PARALYSIS),
+        // Poison Touch: a move of the owner that makes contact poisons its target, 30% of the time.
+        143 => vec![rule(
+            at::HIT,
+            vec![when(C::MoveUserIsOwner), when(C::MoveMakesContact), when(C::NoSubstitute), when_arg(C::Chance, 30)],
+            vec![act(A::GiveStatus, FIRST_TARGET, status::POISON, 0, true)],
+        )],
+        // Gooey: the Speed of an attacker that makes contact goes down.
+        183 => vec![rule(
+            at::HIT,
+            vec![when(C::DefenderIsOwner), when(C::CausedByOther), when(C::MoveMakesContact), when(C::NoSubstitute)],
+            vec![act(A::ChangeStat, MOVE_USER, stat::SPEED, -1, true)],
+        )],
+        // Sand Force: the Rock, Ground and Steel moves x1.3 in a sandstorm.
+        159 => [ty::ROCK, ty::GROUND, ty::STEEL]
+            .into_iter()
+            .map(|t| rule(at::POWER, vec![when(C::MoveUserIsOwner), when_arg(C::MoveTypeIs, t), when_arg(C::WeatherIs, weather::SAND)], vec![multiply(130)]))
+            .collect(),
+        // Strong Jaw, Mega Launcher.
+        173 => vec![rule(at::POWER, vec![when(C::MoveUserIsOwner), when_arg(C::MoveInGroup, 1)], vec![multiply(150)])],
+        178 => vec![rule(at::POWER, vec![when(C::MoveUserIsOwner), when_arg(C::MoveInGroup, 2)], vec![multiply(150)])],
+        // Reckless: the moves with recoil x1.2.
+        120 => vec![rule(at::POWER, vec![when(C::MoveUserIsOwner), when_arg(C::MoveInGroup, 6)], vec![multiply(120)])],
+        // Tangled Feet: the moves against a confused owner hit half as often.
+        77 => vec![rule(at::ACCURACY, vec![when(C::DefenderIsOwner), when_arg(C::OwnerHasStatus, status::CONFUSION)], vec![multiply(50)])],
+        // Hydration: a status condition goes away at the end of the turn in rain.
+        93 => [weather::RAIN, weather::HEAVY_RAIN]
+            .into_iter()
+            .map(|w| rule(at::TURN_END, vec![when(C::PokemonIsOwner), when_arg(C::OwnerHasStatus, status::ANY), when_arg(C::WeatherIs, w)], vec![act(A::CureStatus, OWNER, status::ANY, 0, true)]))
+            .collect(),
+        // Shed Skin: a status condition goes away at the end of the turn, 33% of the time.
+        61 => vec![rule(at::TURN_END, vec![when(C::PokemonIsOwner), when_arg(C::OwnerHasStatus, status::ANY), when_arg(C::Chance, 33)], vec![act(A::CureStatus, OWNER, status::ANY, 0, true)])],
+        // Friend Guard: the moves that hit an ally do 25% less damage.
+        132 => vec![rule(at::DAMAGE, vec![when(C::DefenderIsAlly)], vec![multiply(75)])],
+        // Victory Star: the moves of the owner and of its allies hit 10% more often.
+        162 => vec![
+            rule(at::ACCURACY, vec![when(C::MoveUserIsOwner)], vec![multiply(110)]),
+            rule(at::ACCURACY, vec![when(C::OtherIsAlly)], vec![multiply(110)]),
+        ],
+        // Sweet Veil: neither the owner nor its allies fall asleep.
+        175 => [C::DefenderIsOwner, C::DefenderIsAlly]
+            .into_iter()
+            .map(|who| rule(at::STATUS, vec![when(who)], vec![act(A::BlockStatus, OWNER, status::SLEEP, 0, false), act(A::BlockStatus, OWNER, status::YAWN, 0, false)]))
+            .collect(),
+        // Shield Dust: the secondary effects of the moves that hit the owner never happen.
+        19 => [at::STATUS_EFFECT_CHANCE, at::STAT_EFFECT_CHANCE, at::SPECIAL_EFFECT_CHANCE]
+            .into_iter()
+            .map(|moment| rule(moment, vec![when(C::DefenderIsOwner), when(C::CausedByOther)], vec![act(A::BlockEffectChance, OWNER, 0, 0, false)]))
+            .chain(std::iter::once(rule(at::FLINCH, vec![when(C::DefenderIsOwner)], vec![act(A::BlockFlinch, OWNER, 0, 0, false)])))
+            .collect(),
+        // Leaf Guard: no main status condition in the sun.
+        102 => [weather::SUN, weather::HARSH_SUN]
+            .into_iter()
+            .map(|w| rule(at::STATUS, vec![when(C::DefenderIsOwner), when_arg(C::WeatherIs, w)], vec![act(A::BlockStatus, OWNER, status::ANY, 0, false)]))
+            .collect(),
+        // Adaptability: the same-type bonus is x2 instead of x1.5 (1.5 x 1.33 is 2, rounded).
+        91 => vec![rule(at::DAMAGE, vec![when(C::MoveUserIsOwner), when(C::MoveIsStab)], vec![multiply(133)])],
         // Inner Focus.
         39 => vec![rule(at::FLINCH, vec![when(C::DefenderIsOwner)], vec![act(A::BlockFlinch, OWNER, 0, 0, false)])],
         // Soundproof, Bulletproof.
@@ -396,6 +455,14 @@ fn double_power(condition: Condition) -> Vec<Rule> {
     vec![rule(at::POWER, vec![when(C::MoveUserIsOwner), condition], vec![multiply(200)])]
 }
 
+/// A move with x2 power against a status condition, which it then cures (Smelling Salts, Wake-Up Slap).
+fn cure_for_power(value: i16) -> Vec<Rule> {
+    vec![
+        rule(at::POWER, vec![when(C::MoveUserIsOwner), when_arg(C::OtherHasStatus, value)], vec![multiply(200)]),
+        rule(at::MOVE_DAMAGE_DONE, vec![when(C::MoveUserIsOwner), when_arg(C::OtherHasStatus, value)], vec![act(A::CureStatus, FIRST_TARGET, value, 0, false)]),
+    ]
+}
+
 /// A fixed damage (Sonic Boom, Seismic Toss, Super Fang).
 fn fixed_damage(value: i16) -> Vec<Rule> {
     vec![rule(at::FIXED_DAMAGE, vec![when(C::MoveUserIsOwner)], vec![act(A::FixedDamage, OWNER, value, 0, false)])]
@@ -432,6 +499,19 @@ pub fn game_move_rules(id: u16) -> Option<Vec<Rule>> {
             rules.push(rule(at::POWER, vec![when(C::MoveUserIsOwner), when(C::MoveTypeWasChanged)], vec![multiply(200)]));
             rules
         }
+        // Thunder Wave fails against a Ground type.
+        86 => vec![rule(at::MOVE_CHECK, vec![when(C::MoveUserIsOwner), when_arg(C::OtherHasType, ty::GROUND)], vec![act(A::BlockMove, OWNER, 0, 0, false)])],
+        // Toxic never misses when a Poison type uses it.
+        92 => vec![rule(at::SKIP_ACCURACY, vec![when(C::MoveUserIsOwner), when_arg(C::OwnerHasType, ty::POISON)], vec![act(A::NeverMiss, OWNER, 0, 0, false)])],
+        // Dream Eater fails when the target does not sleep.
+        138 => vec![rule(at::MOVE_CHECK, vec![when(C::MoveUserIsOwner), when(C::Not), when_arg(C::OtherHasStatus, status::SLEEP)], vec![act(A::BlockMove, OWNER, 0, 0, false)])],
+        // Smelling Salts, Wake-Up Slap: x2 power against the status condition, which then goes away.
+        265 => cure_for_power(status::PARALYSIS),
+        358 => cure_for_power(status::SLEEP),
+        // Scald, Steam Eruption: a frozen target thaws.
+        503 | 592 => vec![rule(at::MOVE_DAMAGE_DONE, vec![when(C::MoveUserIsOwner), when_arg(C::OtherHasStatus, status::FREEZE)], vec![act(A::CureStatus, FIRST_TARGET, status::FREEZE, 0, false)])],
+        // Synchronoise fails when the target has no type of the user.
+        485 => vec![rule(at::MOVE_CHECK, vec![when(C::MoveUserIsOwner), when(C::Not), when(C::OtherSharesType)], vec![act(A::BlockMove, OWNER, 0, 0, false)])],
         // Brine, Venoshock, Hex, Acrobatics.
         362 => double_power(when_arg(C::OtherHpBelow, 51)),
         474 => double_power(when_arg(C::OtherHasStatus, status::POISON)),
@@ -521,6 +601,11 @@ pub fn game_item_rules(id: u16) -> Option<Vec<Rule>> {
             rule(at::DAMAGE, vec![when(C::MoveUserIsOwner)], vec![multiply(130)]),
             rule(at::MOVE_DAMAGE_DONE, vec![when(C::MoveUserIsOwner)], vec![act(A::DamageHp, OWNER, 10, 0, false)]),
         ],
+        // Black Sludge: a Poison type heals 1/16 of its HP, the other types lose 1/8.
+        281 => vec![
+            rule(at::TURN_BEGIN, vec![when(C::PokemonIsOwner), when_arg(C::OwnerHasType, ty::POISON), when(C::HpNotFull)], vec![act(A::Heal, OWNER, 6, 0, false)]),
+            rule(at::TURN_BEGIN, vec![when(C::PokemonIsOwner), when(C::Not), when_arg(C::OwnerHasType, ty::POISON)], vec![act(A::DamageHp, OWNER, 12, 0, false)]),
+        ],
         // Rocky Helmet: 1/6 of the HP of the attacker that makes contact.
         540 => vec![rule(at::HIT, vec![when(C::DefenderIsOwner), when(C::NoSubstitute), when(C::MoveMakesContact)], vec![act(A::DamageHp, MOVE_USER, 16, 0, false)])],
         // Absorb Bulb, Cell Battery, Luminous Moss, Snowball.
@@ -541,7 +626,7 @@ mod test {
     #[test]
     fn the_list_has_every_ability_with_rules() {
         let list = game_abilities();
-        assert_eq!(list.len(), 71, "{list:?}");
+        assert_eq!(list.len(), 87, "{list:?}");
         assert!(list.contains(&22) && list.contains(&184) && !list.contains(&5));
     }
 
@@ -564,7 +649,7 @@ mod test {
     #[test]
     fn every_game_move_reaction_is_a_valid_file() {
         let list = game_moves();
-        assert_eq!(list, vec![26, 49, 59, 69, 82, 101, 136, 162, 206, 311, 362, 474, 506, 512, 565, 610]);
+        assert_eq!(list, vec![26, 49, 59, 69, 82, 86, 92, 101, 136, 138, 162, 206, 265, 311, 358, 362, 474, 485, 503, 506, 512, 565, 592, 610]);
         for id in list {
             let rules = game_move_rules(id).unwrap();
             assert!(rules.len() <= MAX_RULES, "move {id}");
@@ -580,7 +665,7 @@ mod test {
     #[test]
     fn every_game_item_reaction_is_a_valid_file() {
         let list = game_items();
-        assert_eq!(list.len(), 70, "{list:?}");
+        assert_eq!(list.len(), 71, "{list:?}");
         assert!(game_item_rules(245).is_none(), "Poison Barb also poisons when it is flung: no rules");
         for id in list {
             let rules = game_item_rules(id).unwrap();

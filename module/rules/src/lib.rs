@@ -153,10 +153,14 @@ pub enum ConditionKind {
     OppositeGender = 35,
     /// The next condition must be false.
     Not = 36,
+    /// The Pokémon that receives the move or the change is an ally of the owner (on its side, and not the owner).
+    DefenderIsAlly = 37,
+    /// The owner and the other Pokémon of the move have at least one type in common.
+    OtherSharesType = 38,
 }
 
 impl ConditionKind {
-    pub const ALL: [ConditionKind; 36] = [
+    pub const ALL: [ConditionKind; 38] = [
         ConditionKind::PokemonIsOwner,
         ConditionKind::PokemonIsFoe,
         ConditionKind::MoveUserIsOwner,
@@ -193,6 +197,8 @@ impl ConditionKind {
         ConditionKind::SameGender,
         ConditionKind::OppositeGender,
         ConditionKind::Not,
+        ConditionKind::DefenderIsAlly,
+        ConditionKind::OtherSharesType,
     ];
 
     pub fn from_byte(byte: u8) -> Option<ConditionKind> {
@@ -237,6 +243,8 @@ impl ConditionKind {
             ConditionKind::SameGender => "Both Pokémon have the same gender",
             ConditionKind::OppositeGender => "The Pokémon have opposite genders",
             ConditionKind::Not => "The next condition is false",
+            ConditionKind::DefenderIsAlly => "The target is an ally",
+            ConditionKind::OtherSharesType => "The Pokémon share a type",
         }
     }
 
@@ -278,6 +286,8 @@ impl ConditionKind {
             ConditionKind::SameGender => "This Pokémon and the other Pokémon of the move are both male or both female. A Pokémon without gender never matches (Rivalry).",
             ConditionKind::OppositeGender => "This Pokémon and the other Pokémon of the move are one male and one female (Cute Charm).",
             ConditionKind::Not => "Put it before another condition: the rule then needs that condition to be false. For example \"Not\" then \"The other Pokémon has the status Sleep\" is a target that does not sleep.",
+            ConditionKind::DefenderIsAlly => "The Pokémon that receives the move, or the status condition, is on the same side as this Pokémon, and is not this Pokémon (Friend Guard, Sweet Veil).",
+            ConditionKind::OtherSharesType => "This Pokémon and the other Pokémon of the move have a type in common (Synchronoise).",
         }
     }
 
@@ -339,6 +349,8 @@ impl ConditionKind {
                 | ConditionKind::MoveTypeWasChanged
                 | ConditionKind::OtherHpBelow
                 | ConditionKind::OtherIsAlly
+                | ConditionKind::DefenderIsAlly
+                | ConditionKind::OtherSharesType
                 | ConditionKind::OtherHasType
                 | ConditionKind::SameGender
                 | ConditionKind::OppositeGender
@@ -399,6 +411,8 @@ pub enum ActionKind {
     LeaveOneHp = 23,
     /// Cures a status condition (a: the status condition).
     CureStatus = 24,
+    /// Takes the secondary effect away from the move that hits the owner (the chance becomes 0).
+    BlockEffectChance = 25,
 }
 
 /// The groups of the menu of the conditions, each with its title. Every kind is in one group.
@@ -406,7 +420,7 @@ pub const CONDITION_GROUPS: &[(&str, &[ConditionKind])] = &[
     ("Who", &[ConditionKind::PokemonIsOwner, ConditionKind::MoveUserIsOwner, ConditionKind::DefenderIsOwner, ConditionKind::PokemonIsFoe, ConditionKind::CausedByOther]),
     ("The move", &[ConditionKind::MoveTypeIs, ConditionKind::MoveCategoryIs, ConditionKind::MoveIsStab, ConditionKind::PowerAtMost, ConditionKind::MoveMakesContact, ConditionKind::MoveHasFlag, ConditionKind::MoveInGroup, ConditionKind::MoveTypeWasChanged, ConditionKind::SuperEffective, ConditionKind::NotVeryEffective, ConditionKind::CriticalHit, ConditionKind::NoSubstitute, ConditionKind::TargetFainted]),
     ("The owner", &[ConditionKind::HpBelow, ConditionKind::HpNotFull, ConditionKind::HpFull, ConditionKind::OwnerHasStatus, ConditionKind::OwnerHasType, ConditionKind::OwnerHoldsNoItem, ConditionKind::OwnerIsSpecies]),
-    ("The other Pok\u{e9}mon", &[ConditionKind::OtherHpBelow, ConditionKind::OtherHasStatus, ConditionKind::OtherHasAbility, ConditionKind::OtherHasType, ConditionKind::OtherIsAlly, ConditionKind::SameGender, ConditionKind::OppositeGender]),
+    ("The other Pok\u{e9}mon", &[ConditionKind::OtherHpBelow, ConditionKind::OtherHasStatus, ConditionKind::OtherHasAbility, ConditionKind::OtherHasType, ConditionKind::OtherIsAlly, ConditionKind::DefenderIsAlly, ConditionKind::OtherSharesType, ConditionKind::SameGender, ConditionKind::OppositeGender]),
     ("The battle", &[ConditionKind::WeatherIs, ConditionKind::Chance, ConditionKind::OnlyOnce, ConditionKind::Not]),
 ];
 
@@ -417,11 +431,11 @@ pub const ACTION_GROUPS: &[(&str, &[ActionKind])] = &[
     ("Status, weather and terrain", &[ActionKind::GiveStatus, ActionKind::CureStatus, ActionKind::SetWeather, ActionKind::SetTerrain]),
     ("The move", &[ActionKind::UseMove, ActionKind::ChangeMoveType, ActionKind::RaisePriority, ActionKind::NeverMiss]),
     ("Type and item", &[ActionKind::ChangeType, ActionKind::ConsumeItem]),
-    ("Block", &[ActionKind::BlockMove, ActionKind::BlockStatDrop, ActionKind::BlockStatus, ActionKind::BlockFlinch, ActionKind::BlockCritical]),
+    ("Block", &[ActionKind::BlockEffectChance, ActionKind::BlockMove, ActionKind::BlockStatDrop, ActionKind::BlockStatus, ActionKind::BlockFlinch, ActionKind::BlockCritical]),
 ];
 
 impl ActionKind {
-    pub const ALL: [ActionKind; 24] = [
+    pub const ALL: [ActionKind; 25] = [
         ActionKind::MultiplyValue,
         ActionKind::RaiseCritical,
         ActionKind::ForceCritical,
@@ -441,6 +455,7 @@ impl ActionKind {
         ActionKind::ChangeStat,
         ActionKind::GiveStatus,
         ActionKind::CureStatus,
+        ActionKind::BlockEffectChance,
         ActionKind::ConsumeItem,
         ActionKind::SetWeather,
         ActionKind::SetTerrain,
@@ -478,6 +493,7 @@ impl ActionKind {
             ActionKind::FixedDamage => "Do a fixed damage",
             ActionKind::LeaveOneHp => "Leave the target with 1 HP",
             ActionKind::CureStatus => "Cure a status condition",
+            ActionKind::BlockEffectChance => "Block the secondary effect",
         }
     }
 
@@ -506,7 +522,8 @@ impl ActionKind {
             ActionKind::NeverMiss => "The move hits without an accuracy check (Blizzard in hail). Choose the moment \"The accuracy check can be skipped\".",
             ActionKind::FixedDamage => "The move does this damage, whatever the stats (Sonic Boom: 20). 0 is the level of the user (Seismic Toss); a negative number is that percent of the HP that the target has now (Super Fang: -50). Choose the moment \"The fixed damage is set\".",
             ActionKind::LeaveOneHp => "A hit of this move that would make the target faint leaves it with 1 HP (False Swipe). Choose the moment \"A Pokémon is about to faint from a move\".",
-            ActionKind::CureStatus => "Takes a status condition away from the Pokémon, if it has it. The message of the game does not show.",
+            ActionKind::CureStatus => "Takes a status condition away from the Pokémon, if it has it. \"Any main status\" cures each of paralysis, sleep, freeze, burn and poison. The message of the game does not show.",
+            ActionKind::BlockEffectChance => "The secondary effect of the move that hits this Pokémon never happens (Shield Dust). Choose one of the moments \"The chance of ... effect is calculated\" and the condition \"This Pokémon is the target of the move\".",
         }
     }
 
@@ -516,7 +533,8 @@ impl ActionKind {
             ActionKind::ChangeStat => Argument::Stat,
             ActionKind::SetWeather => Argument::Weather,
             ActionKind::SetTerrain => Argument::Terrain,
-            ActionKind::GiveStatus | ActionKind::CureStatus => Argument::Status,
+            ActionKind::GiveStatus => Argument::Status,
+            ActionKind::CureStatus => Argument::StatusOrAny,
             ActionKind::Heal => Argument::Percent,
             ActionKind::ChangeType => Argument::Type,
             ActionKind::UseMove => Argument::Move,
@@ -534,7 +552,8 @@ impl ActionKind {
             | ActionKind::BlockFlinch
             | ActionKind::BlockCritical
             | ActionKind::MultiplyEffectChance
-            | ActionKind::ForceCritical => Argument::None,
+            | ActionKind::ForceCritical
+            | ActionKind::BlockEffectChance => Argument::None,
         }
     }
 
@@ -560,6 +579,7 @@ impl ActionKind {
             ActionKind::ChangeMoveType => &[40],
             ActionKind::RaisePriority => &[17],
             ActionKind::MultiplyEffectChance => &[109, 90, 181, 117],
+            ActionKind::BlockEffectChance => &[109, 90, 181],
             ActionKind::NeverMiss => &[55],
             ActionKind::FixedDamage => &[78],
             ActionKind::LeaveOneHp => &[125],
@@ -621,7 +641,7 @@ pub const DAMAGE_KINDS: [(i16, &str); 3] = [(1, "physical"), (2, "special"), (0,
 pub const MOVE_FLAGS: [(i16, &str); 5] = [(0, "contact"), (7, "punching"), (8, "sound"), (3, "blocked by Protect"), (4, "reflected by Magic Coat")];
 
 /// The groups of moves that the game keeps in its code. The plugin has the same lists.
-pub const MOVE_GROUPS: [(i16, &str); 5] = [(1, "biting move"), (2, "aura or pulse move"), (3, "ball or bomb move"), (4, "powder move"), (5, "healing move")];
+pub const MOVE_GROUPS: [(i16, &str); 6] = [(1, "biting move"), (2, "aura or pulse move"), (3, "ball or bomb move"), (4, "powder move"), (5, "healing move"), (6, "move with recoil")];
 
 /// The moments where the engine calculates a value that a rule can multiply: the power, the attack, the defense, the damage, the speed and the
 /// accuracy.
@@ -702,7 +722,8 @@ impl Action {
             ActionKind::ChangeStat => (5, 1),
             ActionKind::SetWeather => (2, 0),
             ActionKind::SetTerrain => (3, 0),
-            ActionKind::GiveStatus | ActionKind::CureStatus => (4, 0),
+            ActionKind::GiveStatus => (4, 0),
+            ActionKind::CureStatus => (0, 0),
             ActionKind::Heal => (25, 0),
             ActionKind::ChangeType => (0, 0),
             ActionKind::UseMove => (1, 0),
@@ -712,7 +733,7 @@ impl Action {
             ActionKind::RaiseCritical => (1, 0),
             ActionKind::BlockStatDrop => (0, 0),
             ActionKind::BlockStatus => (1, 0),
-            ActionKind::BlockMove | ActionKind::BlockFlinch | ActionKind::BlockCritical | ActionKind::ForceCritical => (0, 0),
+            ActionKind::BlockMove | ActionKind::BlockFlinch | ActionKind::BlockCritical | ActionKind::ForceCritical | ActionKind::BlockEffectChance => (0, 0),
             ActionKind::ChangeMoveType => (14, 0),
             ActionKind::RaisePriority => (1, 0),
             ActionKind::MultiplyEffectChance => (0, 200),
@@ -847,8 +868,9 @@ pub enum Context {
 }
 
 /// The moments of a move, as the engine numbers them.
-pub const MOVE_MOMENTS: [Moment; 17] = [
+pub const MOVE_MOMENTS: [Moment; 18] = [
     Moment { value: 36, label: "The move starts", help: "Before the move does anything." },
+    Moment { value: 49, label: "The move is checked against its target", help: "Before the move hits a target. Use \"Block the move\" for a target that the move cannot touch (Dream Eater needs a sleeping target)." },
     Moment { value: 85, label: "The move hit all its targets", help: "After the damage to all the targets, one time." },
     Moment { value: 140, label: "The move did damage", help: "At the end of a damaging move, once a Pokémon took damage." },
     Moment { value: 146, label: "A move without damage ended", help: "At the end of a move that deals no damage." },
@@ -1002,6 +1024,8 @@ pub fn condition_sentence(condition: &Condition) -> String {
         ConditionKind::OtherHpBelow => format!("the HP of the other Pokémon are under {}% of the maximum", condition.arg),
         ConditionKind::OwnerHasType => format!("this Pokémon has the type {}", type_name(condition.arg)),
         ConditionKind::OtherIsAlly => "the other Pokémon is an ally".into(),
+        ConditionKind::DefenderIsAlly => "the target is an ally".into(),
+        ConditionKind::OtherSharesType => "the Pokémon share a type".into(),
         ConditionKind::OtherHasType => format!("the other Pokémon has the type {}", type_name(condition.arg)),
         ConditionKind::OwnerIsSpecies => format!("this Pokémon is {}", sango_species_base::species_name(condition.arg.max(0) as usize)),
         ConditionKind::SameGender => "both Pokémon have the same gender".into(),
@@ -1034,7 +1058,8 @@ pub fn action_sentence(action: &Action) -> String {
         ActionKind::SetWeather => format!("set the weather to {}{}", find(&WEATHERS, action.a).to_lowercase(), if action.b != 0 { ", for ever" } else { " for 5 turns" }),
         ActionKind::SetTerrain => format!("set {}", find(&TERRAINS, action.a)),
         ActionKind::GiveStatus => format!("give {} to {who}", find(&STATUSES, action.a).to_lowercase()),
-        ActionKind::CureStatus => format!("cure {} of {who}", find(&STATUSES, action.a).to_lowercase()),
+        ActionKind::CureStatus => format!("cure {} of {who}", status_or_any_name(action.a)),
+        ActionKind::BlockEffectChance => "block the secondary effect of the move".into(),
         ActionKind::Heal => format!("heal {who} by {}% of its maximum HP", action.a),
         ActionKind::ChangeType => format!("change the type of {who} to {}", type_name(action.a)),
         ActionKind::UseMove => format!("this Pokémon uses {}", sango_species_base::live::move_name(action.a.max(0) as usize)),
