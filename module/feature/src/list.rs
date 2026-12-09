@@ -158,7 +158,7 @@ pub const TITLE_PAGE: usize = usize::MAX;
 pub const TITLE_KEYS: &str = "title.";
 
 /// Every setting, in the order of the page.
-pub const SETTINGS: [Setting; 150] = [
+pub const SETTINGS: [Setting; 159] = [
     setting(TITLE_PAGE, "Title screen", "title.top_video", "Video of the top screen", "Title Alpha Sapphire is the one of the game. The page Title Screen changes the videos of both title screens.", Kind::Choice { default: 3, names: &VIDEOS }),
     setting(TITLE_PAGE, "Title screen", "title.bottom_video", "Video of the bottom screen", "Primo Kyogre is the one of the game; Primo Groudon is the one of Omega Ruby.", Kind::Choice { default: 86, names: &VIDEOS }),
     setting(TITLE_PAGE, "Title screen", "title.cry_species", "Cry when the player presses a button", "Kyogre in the game.", Kind::Species(382)),
@@ -309,6 +309,15 @@ pub const SETTINGS: [Setting; 150] = [
     setting(6, "Gifts and trades", "pokemon.random_trades", "Random trades", "The Pokémon of the trades with the characters are random.", Kind::Switch(false)),
     setting(6, "Gifts and trades", "pokemon.random_encounters", "Random special encounters", "The legendary Pokémon and the other fixed encounters are random.", Kind::Switch(false)),
     setting(6, "Weather", "random.weather", "Weather of a zone", "Each zone gets a new weather, but a building keeps no weather. With new values, the weather changes each time the player enters a zone. Omega Ruby and Alpha Sapphire only.", Kind::Choice { default: 0, names: &RANDOM_MODES }),
+    setting(6, "Machines", "random.machines", "Moves of the TMs", "The move of each of the 100 TMs. A move is in one TM only. Omega Ruby and Alpha Sapphire only. The values with a fixed seed are the same every time; with new values, they change at each start of the game.", Kind::Choice { default: 0, names: &RANDOM_MODES }),
+    setting(6, "Machines", "random.machine_hms", "Moves of the HMs too", "With Moves of the TMs. The story can need the HMs (for example to cut a tree): a new move can block the game.", Kind::Switch(false)),
+    setting(6, "Trainers", "random.trainers", "Pokémon of the trainers", "The species of each Pokémon of a trainer, in each battle against a trainer. The level stays the same. A legendary Pokémon stays a legendary Pokémon. The values with a fixed seed are the same every time; with new values, they change at each start of the game.", Kind::Choice { default: 0, names: &RANDOM_MODES }),
+    setting(6, "Trainers", "random.trainer_strength", "Similar strength", "With Pokémon of the trainers. The new species has a total of stats near to the total of the species of the game.", Kind::Switch(true)),
+    setting(6, "Trainers", "random.trainer_moves", "New moves for the trainers", "With Pokémon of the trainers. Each Pokémon gets four new moves.", Kind::Switch(false)),
+    setting(6, "Trainers", "random.trainer_items", "New held items for the trainers", "With Pokémon of the trainers. A Pokémon that holds an item gets a new item with an effect in battle.", Kind::Switch(false)),
+    setting(6, "Evolutions", "random.evolutions", "Evolutions", "The species that a Pokémon evolves into. The way it evolves (level, stone, trade) stays the same. The values with a fixed seed are the same every time; with new values, they change at each start of the game.", Kind::Choice { default: 0, names: &RANDOM_MODES }),
+    setting(6, "Shops", "random.shops", "Items of the Poké Marts", "The items that the Poké Marts sell. The prices of the places stay the same, and there is no key item. A shop that you made in the Shop page is not changed.", Kind::Choice { default: 0, names: &RANDOM_MODES }),
+    setting(6, "Type chart", "random.type_chart", "Type chart", "The effect of each type against each type: no effect, not very effective, normal or super effective.", Kind::Choice { default: 0, names: &RANDOM_MODES }),
 ];
 
 /// The file on the SD card.
