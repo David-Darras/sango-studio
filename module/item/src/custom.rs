@@ -71,10 +71,24 @@ pub enum BagKind {
     SetLevel = 4,
     /// Adds EVs (a: the stat, 0 HP, 1 Attack, 2 Defense, 3 Speed, 4 Sp. Atk, 5 Sp. Def; b: the number).
     AddEv = 5,
+    /// Adds levels (a: the number of levels; the level stays at 100 at most).
+    AddLevels = 6,
+    /// Sets the nature (a: the number of the nature, see [`NATURES`]).
+    SetNature = 7,
+    /// Sets an IV (a: the stat as for the EVs; b: the value, 0 to 31).
+    SetIv = 8,
+    /// Restores all the PP of the four moves.
+    RestorePp = 9,
 }
 
+/// The natures in the order of the game.
+pub const NATURES: [&str; 25] = [
+    "Hardy", "Lonely", "Brave", "Adamant", "Naughty", "Bold", "Docile", "Relaxed", "Impish", "Lax", "Timid", "Hasty", "Serious", "Jolly", "Naive", "Modest", "Mild", "Quiet", "Bashful", "Rash",
+    "Calm", "Gentle", "Sassy", "Careful", "Quirky",
+];
+
 impl BagKind {
-    pub const ALL: [BagKind; 5] = [BagKind::ChangeHp, BagKind::SetShiny, BagKind::NextAbility, BagKind::SetLevel, BagKind::AddEv];
+    pub const ALL: [BagKind; 9] = [BagKind::ChangeHp, BagKind::SetShiny, BagKind::NextAbility, BagKind::SetLevel, BagKind::AddLevels, BagKind::AddEv, BagKind::SetIv, BagKind::SetNature, BagKind::RestorePp];
 
     pub fn from_byte(byte: u8) -> Option<BagKind> {
         BagKind::ALL.into_iter().find(|kind| *kind as u8 == byte)
@@ -87,6 +101,10 @@ impl BagKind {
             BagKind::NextAbility => "Go to the next ability",
             BagKind::SetLevel => "Set the level",
             BagKind::AddEv => "Add EVs",
+            BagKind::AddLevels => "Add levels",
+            BagKind::SetNature => "Set the nature",
+            BagKind::SetIv => "Set an IV",
+            BagKind::RestorePp => "Restore all the PP",
         }
     }
 }
@@ -110,8 +128,12 @@ impl BagAction {
             BagKind::NextAbility => 0,
             BagKind::SetLevel => 100,
             BagKind::AddEv => 0,
+            BagKind::AddLevels => 1,
+            BagKind::SetNature => 3,
+            BagKind::SetIv => 0,
+            BagKind::RestorePp => 0,
         };
-        BagAction { kind, a, b: if kind == BagKind::AddEv { 10 } else { 0 } }
+        BagAction { kind, a, b: match kind { BagKind::AddEv => 10, BagKind::SetIv => 31, _ => 0 } }
     }
 
 }
@@ -417,6 +439,33 @@ pub fn reactions_ui(ui: &mut egui::Ui, item: &mut CustomItem) {
                             ui.add(egui::DragValue::new(&mut value).range(1..=100).prefix("level "));
                             action.a = value as i16;
                         }
+                        BagKind::AddLevels => {
+                            let mut value = action.a as i32;
+                            ui.add(egui::DragValue::new(&mut value).range(1..=99).suffix(" levels"));
+                            action.a = value as i16;
+                        }
+                        BagKind::SetNature => {
+                            let combo = egui::ComboBox::from_id_salt((&salt, "bag_nature", i)).selected_text(NATURES[action.a.clamp(0, 24) as usize]).show_ui(ui, |ui| {
+                                for (value, name) in NATURES.iter().enumerate() {
+                                    sango_ui::widget::menu_value(ui, &mut action.a, value as i16, *name);
+                                }
+                            });
+                            let values: Vec<i16> = (0..25).collect();
+                            sango_ui::focus::combo_arrows(ui, &combo.response, &mut action.a, &values);
+                        }
+                        BagKind::SetIv => {
+                            let combo = egui::ComboBox::from_id_salt((&salt, "bag_iv", i)).selected_text(EV_STATS.iter().find(|(v, _)| *v == action.a).map(|(_, n)| *n).unwrap_or("?")).show_ui(ui, |ui| {
+                                for (value, name) in EV_STATS {
+                                    sango_ui::widget::menu_value(ui, &mut action.a, value, name);
+                                }
+                            });
+                            let values: Vec<i16> = EV_STATS.iter().map(|(v, _)| *v).collect();
+                            sango_ui::focus::combo_arrows(ui, &combo.response, &mut action.a, &values);
+                            let mut value = action.b as i32;
+                            ui.add(egui::DragValue::new(&mut value).range(0..=31).prefix("IV "));
+                            action.b = value as i16;
+                        }
+                        BagKind::RestorePp => {}
                         BagKind::AddEv => {
                             let combo = egui::ComboBox::from_id_salt((&salt, "bag_ev", i)).selected_text(EV_STATS.iter().find(|(v, _)| *v == action.a).map(|(_, n)| *n).unwrap_or("?")).show_ui(ui, |ui| {
                                 for (value, name) in EV_STATS {
