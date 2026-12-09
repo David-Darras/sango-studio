@@ -1,0 +1,10 @@
+[package]
+name = "sango-menu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The Menu page of Sango Studio: the credits of the ROM and the entries of the plugin menu that the player does not see."
+
+[dependencies]
+sango-core.workspace = true
+sango-ui.workspace = true

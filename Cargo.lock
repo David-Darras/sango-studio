@@ -2949,6 +2949,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sango-menu"
+version = "0.1.0"
+dependencies = [
+ "sango-core",
+ "sango-ui",
+]
+
+[[package]]
 name = "sango-modelport"
 version = "0.1.0"
 dependencies = [
@@ -3189,6 +3197,7 @@ dependencies = [
  "sango-layout",
  "sango-leveling-rate",
  "sango-machine",
+ "sango-menu",
  "sango-move",
  "sango-music",
  "sango-nature",

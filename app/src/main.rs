@@ -23,7 +23,7 @@ use sango_ui::{widget, Module, Session};
 const SIDE_BAR_WIDTH: f32 = 184.0;
 
 /// The sections of the side bar: the place of their first page in [`App::pages`], and their title.
-const SECTIONS: [(usize, &str); 5] = [(1, "Tools"), (7, "Pokémon"), (17, "Battle"), (23, "Overworld"), (33, "Look and sound")];
+const SECTIONS: [(usize, &str); 5] = [(1, "Tools"), (8, "Pokémon"), (18, "Battle"), (24, "Overworld"), (34, "Look and sound")];
 
 struct App {
     modules: Vec<Box<dyn Module>>,
@@ -137,6 +137,7 @@ impl App {
             // Tools. The save of the player is used all the time: it comes first.
             Box::new(sango_save::SavePage::default()),
             Box::new(sango_feature::FeaturePage::default()),
+            Box::new(sango_menu::MenuPage::default()),
             Box::new(sango_check::ChangesPage::default()),
             Box::new(sango_check::CheckPage::default()),
             Box::new(sango_packs::Packs::default()),
