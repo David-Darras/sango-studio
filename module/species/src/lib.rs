@@ -29,6 +29,7 @@ mod cry_tab;
 mod bulk;
 mod cry_bulk;
 mod icon_tab;
+mod gender;
 mod picture_files;
 mod picture_tab;
 pub use picture_tab::make_pack_pictures;
@@ -283,7 +284,7 @@ pub(crate) fn form_icon<'a>(
     form_icon_of(textures, icon_garc, sd, ctx, species, form, false)
 }
 
-/// [`form_icon`] for the females too: `textures` keeps the icons of one sex.
+/// [`form_icon`] for the females too: `textures` keeps the icons of one gender.
 fn form_icon_of<'a>(
     textures: &'a mut HashMap<(usize, usize), Option<egui::TextureHandle>>,
     icon_garc: Option<&Garc>,
@@ -293,6 +294,8 @@ fn form_icon_of<'a>(
     form: usize,
     female: bool,
 ) -> Option<&'a egui::TextureHandle> {
+    // A form for the females shows the icon of the females of its species.
+    let female = female || extras::form_gender(species, form) == Some(sango_pack::pack::Gender::Female);
     // The key with the species `usize::MAX` marks the state of the SD card that the textures of this list come from.
     let marker = (usize::MAX, sango_species_base::icon_generation(sd) as usize);
     if !textures.contains_key(&marker) {
@@ -315,7 +318,7 @@ fn form_icon_of<'a>(
         .as_ref()
 }
 
-/// The icons of the species with their form and their sex, for the pages that show Pokémon.
+/// The icons of the species with their form and their gender, for the pages that show Pokémon.
 #[derive(Default)]
 pub struct FormIcons {
     garc: Option<Garc>,
@@ -348,6 +351,9 @@ struct NewPokemon {
     name: String,
     /// True: a copy of the open Pokémon. False: a template.
     copy: bool,
+    /// The gender that the new form belongs to: the form is then the stats, the icon, the picture and the model of the Pokémon of that gender.
+    /// None is a form of its own, like Rotom-Ice.
+    gender: Option<sango_pack::pack::Gender>,
 }
 
 /// The data of a new species-form made from a template: the data of the open Pokémon with stats of 50, the Normal type, no EV yield and
@@ -472,7 +478,7 @@ fn borrowed_model(open: usize) -> usize {
 
 /// The name of a species and a form in the list ("Rotom-Heat").
 fn entry_name(species: usize, form: usize) -> String {
-    sango_species_base::species_form_name(species, form)
+    gender::entry_name(species, form)
 }
 
 /// The number of forms of a species (at least one): the forms of the game and the forms of the packs.
@@ -818,6 +824,29 @@ impl Species {
         read_list_entries(self.garc.as_ref(), session)
     }
 
+    /// Adds a form for one gender to the pack of the user and opens it.
+    fn add_gender_form(&mut self, session: &Session, species: usize, form: usize, gender: sango_pack::pack::Gender, data: &SpeciesData) {
+        let Some(sd) = session.sd.as_ref() else { return };
+        let reference = if species <= SPECIES_COUNT { sango_pack::Ref::Game(species as u16) } else { sango_pack::Ref::key(&species_name(species)) };
+        let result = u16::try_from(form).map_err(|_| "The species has too many forms.".to_string()).and_then(|number| {
+            let mut library = sango_pack::Library::open(sd)?;
+            library.add_gender_form(sd, reference, number, gender, &data.to_bytes())?;
+            library.save(sd)
+        });
+        match result {
+            Ok(()) => {
+                extras::invalidate();
+                extras::refresh(Some(sd));
+                self.species = species;
+                self.form = form;
+                self.loaded = None;
+                self.list_rows = None;
+                self.status = Some((true, format!("{} is made, with its own stats. It shows the {} icon, picture and model. A running game takes it in a few seconds; the game does not pick it by itself yet.", entry_name(species, form), gender.label().to_lowercase())));
+            }
+            Err(message) => self.status = Some((false, message)),
+        }
+    }
+
     /// The number of forms of the chosen species (at least one).
     fn total_form_count(&self) -> usize {
         form_count_of(self.garc.as_ref(), self.species)
@@ -1097,7 +1126,7 @@ impl Species {
             }
         }
         if add_form {
-            self.new_pokemon = Some(NewPokemon { own: false, species: self.species, name: String::new(), copy: true });
+            self.new_pokemon = Some(NewPokemon { own: false, species: self.species, name: String::new(), copy: true, gender: None });
         }
         if reset_more {
             self.tools.reset_open = true;
@@ -1140,9 +1169,18 @@ impl Species {
                         state.species = chosen.0;
                     }
                     ui.end_row();
-                    ui.label("Name of the form");
-                    ui.add(egui::TextEdit::singleline(&mut state.name).hint_text("Ice").desired_width(260.0));
+                    ui.label("The form is for");
+                    ui.vertical(|ui| {
+                        ui.radio_value(&mut state.gender, None, "No gender: a form of its own (Rotom-Ice, a regional form...)");
+                        ui.radio_value(&mut state.gender, Some(sango_pack::pack::Gender::Female), "The females: own stats, the female icon, picture and model (the list then shows Name-Male and Name-Female)");
+                        ui.radio_value(&mut state.gender, Some(sango_pack::pack::Gender::Male), "The males: own stats, the male icon, picture and model");
+                    });
                     ui.end_row();
+                    if state.gender.is_none() {
+                        ui.label("Name of the form");
+                        ui.add(egui::TextEdit::singleline(&mut state.name).hint_text("Ice").desired_width(260.0));
+                        ui.end_row();
+                    }
                 }
                 ui.label("Starts with");
                 ui.vertical(|ui| {
@@ -1198,6 +1236,11 @@ impl Species {
             return;
         }
         let species = state.species;
+        if let Some(gender) = state.gender {
+            let form = form_count_of(self.garc.as_ref(), species);
+            self.add_gender_form(session, species, form, gender, &data);
+            return;
+        }
         let reference = if species <= SPECIES_COUNT { sango_pack::Ref::Game(species as u16) } else { sango_pack::Ref::key(&species_name(species)) };
         let form = form_count_of(self.garc.as_ref(), species);
         let result = u16::try_from(form).map_err(|_| "The species has too many forms.".to_string()).and_then(|number| {
@@ -1300,7 +1343,7 @@ impl Species {
         species: usize,
         form: usize,
     ) -> Option<&'a egui::TextureHandle> {
-        form_icon(&mut self.form_icon_textures, self.icon_garc.as_ref(), session.sd.as_ref(), ctx, species, form)
+        form_icon_of(&mut self.form_icon_textures, self.icon_garc.as_ref(), session.sd.as_ref(), ctx, species, form, false)
     }
 
     /// Writes the file on the SD card and tells the plugin.
@@ -2640,12 +2683,19 @@ impl Module for Species {
                     };
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(MODIFIED_ID), modified));
                     let mut shape = self.shape;
+                    // A form that belongs to a gender shows the icon and the picture of that gender of the normal form.
+                    let (asset_form, asset_gender) = gender::assets(self.species, self.form);
+                    // A form that belongs to a gender shows the assets of that gender.
+                    if let Some(female) = asset_gender {
+                        self.icon_tab.set_female(female);
+                        self.picture_tab.set_female(female);
+                    }
                     let place = self.pokedex.as_ref().map_or(self.species, |pokedex| pokedex.place(self.species, self.form));
                     general_tab(ui, &mut data, &mut shape, |ui, card| match card {
                         0 => self.text.compact_ui(ui, session, self.species, self.form, place),
-                        1 => self.icon_tab.ui(ui, session, self.species, self.form),
+                        1 => self.icon_tab.ui(ui, session, self.species, asset_form),
                         2 => self.cry_tab.ui(ui, session, self.species, self.form),
-                        _ => self.picture_tab.ui(ui, session, &self.model_tab, self.species, self.form),
+                        _ => self.picture_tab.ui(ui, session, &self.model_tab, self.species, asset_form),
                     });
                     if let (Some(key), Some(game)) = (ui.ctx().data_mut(|d| d.remove_temp::<String>(egui::Id::new(REVERT_ID))), &self.game) {
                         if let Some(value) = field_value(&key, game) {
@@ -2666,7 +2716,13 @@ impl Module for Species {
                 }
             }
             (2, Some(data)) => self.learnset.ui(ui, data),
-            (1, Some(_)) => self.model_tab.ui(ui, self.species, self.form),
+            (1, Some(_)) => {
+                let (asset_form, asset_gender) = gender::assets(self.species, self.form);
+                if let Some(female) = asset_gender {
+                    self.model_tab.set_female(female);
+                }
+                self.model_tab.ui(ui, self.species, asset_form)
+            }
             // The evolutions, then the Mega Evolutions: both change what the species becomes.
             (3, Some(_)) => {
                 egui::ScrollArea::vertical().id_salt("evolution_tab").auto_shrink([false, false]).show(ui, |ui| {
@@ -2858,7 +2914,7 @@ mod test {
         mega[0] = 99;
         let _table = extras::set_for_test(sango_pack::Table {
             species: vec![SpeciesRecord { id: 724, model_form: 1, name: "Rowlet".into(), data: rowlet, moves: vec![(33, 1), (45, 4)], evolutions: vec![(4, 17, 725)] }, SpeciesRecord { id: 725, model_form: 2, name: "Dartrix".into(), data: vec![1; 0x50], moves: Vec::new(), evolutions: Vec::new() }],
-            forms: vec![FormRecord { species: 3, form: 2, model_form: 0, data: mega, mega: sango_pack::table::MegaCondition::Never }],
+            forms: vec![FormRecord { species: 3, form: 2, model_form: 0, data: mega, mega: sango_pack::table::MegaCondition::Never, gender: None }],
         });
         let folder = std::env::temp_dir().join(format!("sango_species_packs_{}", std::process::id()));
         std::fs::create_dir_all(folder.join("sdmc").join("sango-studio")).unwrap();

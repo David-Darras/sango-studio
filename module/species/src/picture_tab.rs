@@ -16,7 +16,7 @@
 //! The picture card of the General tab: the picture of a species or a form that the Pokédex shows.
 //!
 //! The pictures are the files of the archive 263: images of 120 × 120 pixels (a picture of the model), compressed with LZ11. A species has
-//! a picture for each form and sex, and the same pictures with the other colors (the shiny Pokémon), `SHINY_OFFSET` files after. The
+//! a picture for each form and gender, and the same pictures with the other colors (the shiny Pokémon), `SHINY_OFFSET` files after. The
 //! user imports a PNG image of 120 × 120 pixels, or makes the picture from the 3D model. The studio writes the compressed file on the
 //! SD card as `species/picture/<file>.bin`, where the plugin reads it in place of the file of the game.
 //!
@@ -36,7 +36,7 @@ pub const SIZE: usize = 120;
 
 /// The pictures of a form of a species: a form that has no picture shows the picture of the first form, as the game does.
 fn of_form(species: usize, form: usize) -> Vec<(u8, usize)> {
-    let list = |form: usize| -> Vec<(u8, usize)> { PICTURES.iter().filter(|(s, f, _, _)| usize::from(*s) == species && usize::from(*f) == form).map(|(_, _, sex, file)| (*sex, usize::from(*file))).collect() };
+    let list = |form: usize| -> Vec<(u8, usize)> { PICTURES.iter().filter(|(s, f, _, _)| usize::from(*s) == species && usize::from(*f) == form).map(|(_, _, gender, file)| (*gender, usize::from(*file))).collect() };
     let own = list(form);
     if own.is_empty() {
         list(0)
@@ -49,21 +49,30 @@ fn of_form(species: usize, form: usize) -> Vec<(u8, usize)> {
 /// the files of the archive, and the plugin reads them from the SD card (the same number is in `SpeciesPacks::kFirstPictureFile`).
 pub const FIRST_PACK_PICTURE: usize = 2100;
 
-/// The file of the picture (with the normal colors) of a species, a form and a sex. A species of a pack has one picture for all its
-/// forms and both sexes. None for a species that has no picture.
+/// The file of the picture of the first form that a pack adds (the same number is in `SpeciesPacks::kFirstFormPictureFile`).
+pub const FIRST_FORM_PICTURE: usize = sango_pack::library::FIRST_FORM_PICTURE as usize;
+
+/// The file of the picture (with the normal colors) of a species, a form and a gender. A species of a pack has one picture for all its
+/// forms and both genders. None for a species that has no picture.
 pub fn picture_file(species: usize, form: usize, female: bool) -> Option<usize> {
     let first_pack = usize::from(sango_pack::table::FIRST_SPECIES);
     if species >= first_pack && species < first_pack + sango_pack::library::MAX_SPECIES {
         return Some(FIRST_PACK_PICTURE + species - first_pack);
     }
+    // A form that a pack adds has its own picture file, after the pictures of the species: its place is the one of its icon in the table.
+    if form > 0 {
+        if let Some(icon) = sango_species_base::mapped_icon(species, form).filter(|icon| *icon >= usize::from(sango_pack::library::FIRST_FORM_ICON)) {
+            return Some(FIRST_FORM_PICTURE + icon - usize::from(sango_pack::library::FIRST_FORM_ICON));
+        }
+    }
     let pictures = of_form(species, form);
     let wanted = if female { b'f' } else { b'm' };
-    pictures.iter().find(|(sex, _)| *sex == wanted).or_else(|| pictures.first()).map(|(_, file)| *file)
+    pictures.iter().find(|(gender, _)| *gender == wanted).or_else(|| pictures.first()).map(|(_, file)| *file)
 }
 
 /// True when the form of the species has a picture of its own for the females.
 pub fn has_female_picture(species: usize, form: usize) -> bool {
-    of_form(species, form).iter().any(|(sex, _)| *sex == b'f')
+    of_form(species, form).iter().any(|(gender, _)| *gender == b'f')
 }
 
 /// The place on the SD card of a picture file.
@@ -158,6 +167,11 @@ pub struct PictureTab {
 }
 
 impl PictureTab {
+    /// Chooses the gender that the card shows: a form that belongs to a gender shows the assets of that gender.
+    pub fn set_female(&mut self, female: bool) {
+        self.female = female;
+    }
+
     /// Opens the archive of a dump.
     pub fn open(&mut self, dump: &Dump) {
         self.garc = Garc::open(&dump.archive(ARCHIVE)).ok();
@@ -245,7 +259,7 @@ impl PictureTab {
         Ok(())
     }
 
-    /// Makes the pictures of a species, a form and a sex from the 3D model: the one with the normal colors and the one with the other
+    /// Makes the pictures of a species, a form and a gender from the 3D model: the one with the normal colors and the one with the other
     /// colors. With a card, the files are written at once; without it, they wait for the save.
     pub fn from_model(&mut self, models: &ModelTab, sd: Option<&SdCard>, species: usize, form: usize, female: bool) -> (bool, String) {
         let Some(normal) = picture_file(species, form, female) else { return (true, "The Pokédex has no picture for this species.".to_string()) };
@@ -408,7 +422,7 @@ mod test {
     use super::*;
 
     #[test]
-    fn each_form_and_sex_has_its_file() {
+    fn each_form_and_gender_has_its_file() {
         // The first species, a species with a female picture, and a form.
         assert_eq!(picture_file(1, 0, false), Some(1));
         assert_eq!(picture_file(3, 0, false), Some(3));
@@ -552,5 +566,23 @@ mod test {
         // A species that has no picture: the card says so and does not fail.
         press(&[], |ui| tab.ui(ui, &session, &models, 724, 0));
         let _ = std::fs::remove_dir_all(test_folder());
+    }
+
+    /// A form that a pack adds has its own picture file, found from its icon in the table.
+    #[test]
+    fn a_form_of_a_pack_has_a_picture_file_of_its_own() {
+        let folder = std::env::temp_dir().join(format!("sango_form_picture_{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("species")).unwrap();
+        let sd = SdCard::open(folder.to_str().unwrap()).unwrap();
+        let mut map = b"SICM".to_vec();
+        map.extend_from_slice(&1u32.to_le_bytes());
+        for value in [6u16, 2, 7003] {
+            map.extend_from_slice(&value.to_le_bytes());
+        }
+        sd.write(sango_pack::library::ICON_MAP_PATH, &map).unwrap();
+        sango_species_base::refresh_icons(Some(&sd));
+        assert_eq!(picture_file(6, 2, false), Some(FIRST_FORM_PICTURE + 3));
+        assert_eq!(picture_file(6, 0, false), picture_file(6, 0, true).or(picture_file(6, 0, false)));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

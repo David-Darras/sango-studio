@@ -143,6 +143,24 @@ pub struct SpeciesExtras {
     pub notes: Vec<String>,
 }
 
+/// The gender of a Pokémon, for a form that is bound to one gender (see [`PackForm::gender`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Gender {
+    Male,
+    Female,
+}
+
+impl Gender {
+    /// The word that the menus and the name of the form use.
+    pub fn label(self) -> &'static str {
+        match self {
+            Gender::Male => "Male",
+            Gender::Female => "Female",
+        }
+    }
+}
+
 /// A form of a species, with its own data.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PackForm {
@@ -169,6 +187,11 @@ pub struct PackForm {
     /// rank among the forms of its species: the Life Orb, the Choice Band, the Choice Specs, the Choice Scarf (the rule of the first packs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mega: Option<crate::table::MegaCondition>,
+    /// The gender that the form belongs to. A form with a gender is the data (stats, types, abilities...), the model, the icon and the
+    /// picture of the Pokémon of that gender, next to the normal form 0 that the other gender keeps. Without a gender, the form is a form of
+    /// its own, like Rotom-Heat. A species has at most one form for each gender.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gender: Option<Gender>,
 }
 
 /// A model that replaces one of the models of a species of the game: the slot `slot` of its list of models (0 is the normal model).
@@ -568,6 +591,9 @@ impl Pack {
             form.data_bytes()?;
             if form.female_model.is_some() && !Pack::extends_game_species(form) {
                 return Err(format!("The form {} of {:?} has a second model: only a form of a species of the game with a model of the pack can have one.", form.form, form.species));
+            }
+            if form.gender.is_some() && self.forms.iter().filter(|other| other.species == form.species && other.gender == form.gender).count() > 1 {
+                return Err(format!("{:?} has two forms for the same gender.", form.species));
             }
             if matches!(form.female_model, Some(ModelRef::Native { .. })) {
                 return Err(format!("The second model of the form {} of {:?} must be a model of the pack.", form.form, form.species));

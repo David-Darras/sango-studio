@@ -113,7 +113,7 @@ impl GameData {
     pub fn species(&self, species: u16, form: u8) -> Option<SpeciesData> {
         let (species, form) = (usize::from(species), usize::from(form));
         let on_card = self.card(&sango_species_base::sd_path(species, form)).and_then(|b| SpeciesData::from_bytes(&b).ok());
-        on_card.or_else(|| sango_species_base::game_data(&self.species, species, form))
+        on_card.or_else(|| sango_species_base::game_data(&self.species, species, form)).or_else(|| extras::data(species, form))
     }
 
     /// The experience table of a species.

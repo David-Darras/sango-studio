@@ -277,7 +277,7 @@ pub struct ModelTab {
     dump_root: Option<String>,
     /// The size factor of an imported model.
     import_scale: f32,
-    /// The species, the form and the sex of the import that runs, and of the last import that ended well (the page takes it).
+    /// The species, the form and the gender of the import that runs, and of the last import that ended well (the page takes it).
     import_for: Option<(usize, usize, bool)>,
     imported: Option<(usize, usize, bool)>,
     /// Asks the user for the file to import: the file window of the system (the tests give a file without it).
@@ -474,6 +474,11 @@ impl IdleNumber for i16 {
 }
 
 impl ModelTab {
+    /// Chooses the gender that the card shows: a form that belongs to a gender shows the assets of that gender.
+    pub fn set_female(&mut self, female: bool) {
+        self.female = female;
+    }
+
     /// Opens the archive of a dump.
     pub fn open(&mut self, dump: &Dump) {
         self.dump_root = Some(dump.root().to_string_lossy().to_string());
@@ -867,7 +872,8 @@ impl ModelTab {
         ui.set_width(if wide { SIDE_TWO_CARDS } else { SIDE_WIDTH });
         widget::card(ui, |ui| {
             ui.label(widget::title("Model"));
-            // The form is the one of the menu at the top of the page. Only the female model of the normal form has a choice of its own.
+            // The form is the one of the menu at the top of the page. Only the female model of the normal form has a choice of its own
+            // (a form that belongs to the females shows it, and has no choice).
             if self.form <= 1 && available.iter().any(|v| v.slot == 1 && v.label == "Female") {
                 widget::checkbox(ui, &mut self.female, "Female model").on_hover_text("Shows the female model of the normal form.");
             }
@@ -1212,7 +1218,7 @@ impl ModelTab {
         Some((Target::Pack(sango_pack::Ref::key(&name), self.top_form as u16), format!("pm{species:04}_{:02}", self.top_form)))
     }
 
-    /// The species, the form and the sex of the model that was imported since the last call: the page makes the picture of the Pokédex from
+    /// The species, the form and the gender of the model that was imported since the last call: the page makes the picture of the Pokédex from
     /// the new model.
     pub fn take_imported(&mut self) -> Option<(usize, usize, bool)> {
         self.imported.take()
@@ -1652,7 +1658,7 @@ mod test {
     fn an_import_on_a_form_of_a_new_species_goes_to_that_form() {
         use sango_pack::table::{FormRecord, MegaCondition, SpeciesRecord};
         let species = SpeciesRecord { id: 724, model_form: 0x8000 | 52, name: "Gecqua".into(), data: vec![1; 0x50], moves: Vec::new(), evolutions: Vec::new() };
-        let form = FormRecord { species: 724, form: 1, model_form: 0, data: vec![2; 0x50], mega: MegaCondition::Never };
+        let form = FormRecord { species: 724, form: 1, model_form: 0, data: vec![2; 0x50], mega: MegaCondition::Never, gender: None };
         let _table = crate::extras::set_for_test(sango_pack::Table { species: vec![species], forms: vec![form] });
         let mut tab = ModelTab { variants: vec![Variant { slot: 0, file: 3, label: "Normal".into(), sd: false }], ..ModelTab::default() };
         for top_form in [0, 1] {

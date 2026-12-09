@@ -80,12 +80,20 @@ pub fn open_species_form(ctx: &egui::Context, species: usize, form: usize) {
 /// "-" and the form ("Rotom-Heat", "Charizard-Mega-X"). A form is a Pokémon of its own in the lists: it has its own types and stats.
 pub fn species_form_name(species: usize, form: usize) -> String {
     if form == 0 {
+        // A species that has a form for the females shows its normal form as the males.
+        if extras::gender_form(species, sango_pack::pack::Gender::Female).is_some() && extras::gender_form(species, sango_pack::pack::Gender::Male).is_none() {
+            return format!("{}-Male", species_name(species));
+        }
         return species_name(species);
     }
     // A form of the game has a name of the list ("Mega X" gives "Mega-X"); another form keeps its label ("Form 3").
     let label = match form_names::game_form_name(species, form) {
         Some(name) => name.replace(' ', "-"),
-        None => form_names::form_label(species, form, extras::pack_forms(species).iter().any(|f| f.form as usize == form && f.mega.is_mega())).replace(' ', "-"),
+        None => match extras::form_gender(species, form).filter(|_| extras::pack_form_name(species, form).is_none()) {
+            // A form made for a gender is named with it.
+            Some(gender) => gender.label().to_string(),
+            None => form_names::form_label(species, form, extras::pack_forms(species).iter().any(|f| f.form as usize == form && f.mega.is_mega())).replace(' ', "-"),
+        },
     };
     format!("{}-{label}", species_name(species))
 }

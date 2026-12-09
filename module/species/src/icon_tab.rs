@@ -35,9 +35,9 @@ use std::collections::{HashMap, HashSet};
 const WIDTH: usize = 40;
 const HEIGHT: usize = 30;
 
-/// The file of the archive of the icons for a species, a form and a sex.
+/// The file of the archive of the icons for a species, a form and a gender.
 ///
-/// A form that has its own icon uses it for both sexes. The other forms use the icon of the species: the
+/// A form that has its own icon uses it for both genders. The other forms use the icon of the species: the
 /// female icon for a female when the species has one, the male icon otherwise.
 pub fn icon_file(species: usize, form: usize, female: bool) -> Option<usize> {
     if let Some((_, files)) = FORMS.iter().find(|(number, _)| *number as usize == species) {
@@ -91,7 +91,7 @@ fn new_species(species: usize) -> Option<(String, usize)> {
     Some((record.name, usize::from(sango_pack::library::FIRST_PACK_ICON) + species - usize::from(sango_pack::table::FIRST_SPECIES)))
 }
 
-/// The icon of a species, a form and a sex: the file that a change goes to, the file that the game shows when this one has no icon
+/// The icon of a species, a form and a gender: the file that a change goes to, the file that the game shows when this one has no icon
 /// of its own, and the owner of the icon when it goes in the pack of the user. None when the table has no icon for the species.
 fn target(species: usize, form: usize, female: bool) -> Option<(usize, usize, Option<Owner>)> {
     let own = new_species(species);
@@ -108,7 +108,7 @@ fn target(species: usize, form: usize, female: bool) -> Option<(usize, usize, Op
     Some((file, species_file, owner))
 }
 
-/// Every icon, each file once: the first species, form and sex that use it.
+/// Every icon, each file once: the first species, form and gender that use it.
 fn all_icons() -> Vec<(usize, usize, bool)> {
     let mut seen = HashSet::new();
     let mut list = Vec::new();
@@ -133,7 +133,7 @@ fn picture_name(species: usize, form: usize, female: bool) -> String {
     format!("icon_{species:04}_{form}{}.png", if female { "_f" } else { "" })
 }
 
-/// The species, the form and the sex of the name of a picture of an export.
+/// The species, the form and the gender of the name of a picture of an export.
 fn named(path: &std::path::Path) -> Option<(usize, usize, bool)> {
     if !path.extension()?.to_str()?.eq_ignore_ascii_case("png") {
         return None;
@@ -171,6 +171,11 @@ pub struct IconTab {
 }
 
 impl IconTab {
+    /// Chooses the gender that the card shows: a form that belongs to a gender shows the assets of that gender.
+    pub fn set_female(&mut self, female: bool) {
+        self.female = female;
+    }
+
     /// Opens the archive of a dump.
     pub fn open(&mut self, dump: &Dump) {
         self.garc = Garc::open(&dump.archive(ICON_ARCHIVE)).ok();
@@ -557,7 +562,7 @@ mod test {
     use super::*;
 
     #[test]
-    fn each_form_and_sex_has_its_file() {
+    fn each_form_and_gender_has_its_file() {
         // The first male icon of the species comes from the table of the plugin.
         assert_eq!(icon_file(1, 0, false), Some(ICON_FILES[1] as usize));
         assert_eq!(icon_file(1, 0, true), Some(ICON_FILES[1] as usize));

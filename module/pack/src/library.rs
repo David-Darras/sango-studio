@@ -569,8 +569,41 @@ impl Library {
         if pack.forms.iter().any(|f| f.species == species && f.form == form) {
             return Err(format!("The form {form} is already one of your forms."));
         }
-        pack.forms.push(PackForm { species, form, name: name.trim().to_string(), model: None, female_model: None, data: crate::pack::to_hex(data), mega: Some(mega) });
+        pack.forms.push(PackForm { species, form, name: name.trim().to_string(), model: None, female_model: None, data: crate::pack::to_hex(data), mega: Some(mega), gender: None });
         self.store_user_pack(sd, old.as_ref(), pack, None)
+    }
+
+    /// Adds the form of a species for one gender (see [`PackForm::gender`]): the data of the Pokémon of that gender. The name of the form is the
+    /// word of the gender. Fails when the species already has a form for this gender.
+    pub fn add_gender_form(&mut self, sd: &SdCard, species: Ref, form: u16, gender: crate::pack::Gender, data: &[u8]) -> Result<(), String> {
+        if self.packs.iter().filter(|p| self.is_active(&p.id)).flat_map(|p| p.forms.iter()).any(|f| f.species == species && f.gender == Some(gender)) {
+            return Err(format!("The species already has a form for the gender {}.", gender.label()));
+        }
+        self.add_form(sd, species.clone(), form, gender.label(), data, crate::table::MegaCondition::Never)?;
+        let old = self.packs.iter().find(|p| p.id == REPLACEMENT_PACK).cloned().ok_or("The pack of the user is missing.")?;
+        let mut pack = old.clone();
+        if let Some(made) = pack.forms.iter_mut().find(|f| f.species == species && f.form == form) {
+            made.gender = Some(gender);
+        }
+        self.store_user_pack(sd, Some(&old), pack, None)
+    }
+
+    /// The gender of the forms of the active packs that are bound to one: `(species, form, gender)`.
+    pub fn form_genders(&self) -> Vec<(u16, u16, crate::pack::Gender)> {
+        let mut genders = Vec::new();
+        for pack in self.packs.iter().filter(|pack| self.is_active(&pack.id)) {
+            for form in pack.forms.iter() {
+                let Some(gender) = form.gender else { continue };
+                let species = match &form.species {
+                    Ref::Game(number) => Some(*number),
+                    Ref::Key(key) => self.number_of(key),
+                };
+                if let Some(species) = species {
+                    genders.push((species, form.form, gender));
+                }
+            }
+        }
+        genders
     }
 
     /// Adds a species of its own (a number from 724 on), with its name, its data (80 bytes) and the model of a species of the game
@@ -754,8 +787,8 @@ impl Library {
             let legacy = crate::table::legacy_mega(rank);
             table.forms.push(match found {
                 // A form of a species of the game has its model in the list of that species, not in a carrier.
-                Some(form) => FormRecord { species, form: form.form, model_form: if registered.slots > 0 { 0 } else { self.model_form(&registered.pack, form.model.as_ref()) }, data: form.data_bytes()?, mega: form.mega.unwrap_or(legacy) },
-                None => FormRecord { species, form: registered.form, model_form: 0, data: vec![0; crate::pack::DATA_SIZE], mega: crate::table::MegaCondition::Never },
+                Some(form) => FormRecord { species, form: form.form, model_form: if registered.slots > 0 { 0 } else { self.model_form(&registered.pack, form.model.as_ref()) }, data: form.data_bytes()?, mega: form.mega.unwrap_or(legacy), gender: form.gender },
+                None => FormRecord { species, form: registered.form, model_form: 0, data: vec![0; crate::pack::DATA_SIZE], mega: crate::table::MegaCondition::Never, gender: None },
             });
         }
         Ok(table)

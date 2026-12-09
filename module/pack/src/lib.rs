@@ -32,7 +32,7 @@ pub mod pack;
 pub mod table;
 
 pub use library::Library;
-pub use pack::{ModelRef, Pack, PackForm, PackSpecies, Ref};
+pub use pack::{ModelRef, Pack, PackForm, PackSpecies, Ref, Gender};
 pub use table::Table;
 
 #[cfg(test)]
@@ -233,7 +233,7 @@ mod test {
     #[test]
     fn packs_that_need_other_packs_wait_for_them() {
         let mut forms = pack("forms", &[]);
-        forms.forms.push(PackForm { species: Ref::key("Beta"), form: 1, name: String::new(), model: None, female_model: None, data: pack::to_hex(&[5u8; pack::DATA_SIZE]), mega: None });
+        forms.forms.push(PackForm { species: Ref::key("Beta"), form: 1, name: String::new(), model: None, female_model: None, data: pack::to_hex(&[5u8; pack::DATA_SIZE]), mega: None, gender: None });
         let mut library = Library::default();
         // The forms come first in the list but need Beta.
         let results = library.install_many(vec![forms, pack("one", &["Alpha", "Beta"]), pack("one", &["Alpha"])]);
@@ -258,8 +258,8 @@ mod test {
         let mut library = Library::default();
         library.install(pack("one", &["Alpha", "Beta"])).unwrap();
         let mut forms = pack("forms", &[]);
-        forms.forms.push(PackForm { species: Ref::key("Beta"), form: 1, name: "Big".into(), model: None, female_model: None, data: pack::to_hex(&[5u8; pack::DATA_SIZE]), mega: None });
-        forms.forms.push(PackForm { species: Ref::Game(25), form: 2, name: String::new(), model: Some(ModelRef::Native { native: 25 }), female_model: None, data: pack::to_hex(&[6u8; pack::DATA_SIZE]), mega: None });
+        forms.forms.push(PackForm { species: Ref::key("Beta"), form: 1, name: "Big".into(), model: None, female_model: None, data: pack::to_hex(&[5u8; pack::DATA_SIZE]), mega: None, gender: None });
+        forms.forms.push(PackForm { species: Ref::Game(25), form: 2, name: String::new(), model: Some(ModelRef::Native { native: 25 }), female_model: None, data: pack::to_hex(&[6u8; pack::DATA_SIZE]), mega: None, gender: None });
         library.install(forms).unwrap();
         library.save(&sd).unwrap();
         let again = Library::open(&sd).unwrap();
@@ -378,9 +378,9 @@ mod test {
         let mut pack = pack("modeled", &["Alpha", "Beta"]);
         pack.species[0].model = ModelRef::File { file: "Alpha".into() };
         pack.species[1].model = ModelRef::File { file: "Beta".into() };
-        pack.forms.push(PackForm { species: Ref::key("Alpha"), form: 1, name: String::new(), model: Some(ModelRef::File { file: "Alpha".into() }), female_model: None, data: pack::to_hex(&[5u8; pack::DATA_SIZE]), mega: None });
+        pack.forms.push(PackForm { species: Ref::key("Alpha"), form: 1, name: String::new(), model: Some(ModelRef::File { file: "Alpha".into() }), female_model: None, data: pack::to_hex(&[5u8; pack::DATA_SIZE]), mega: None, gender: None });
         // A form of a species of the game with a model of its own: Venusaur gets one more slot at the end of its list.
-        pack.forms.push(PackForm { species: Ref::Game(3), form: 2, name: String::new(), model: Some(ModelRef::File { file: "Gigantamax".into() }), female_model: None, data: pack::to_hex(&[4u8; pack::DATA_SIZE]), mega: None });
+        pack.forms.push(PackForm { species: Ref::Game(3), form: 2, name: String::new(), model: Some(ModelRef::File { file: "Gigantamax".into() }), female_model: None, data: pack::to_hex(&[4u8; pack::DATA_SIZE]), mega: None, gender: None });
         let files_of = |name: &str| -> Vec<Vec<u8>> { (0..8u8).map(|n| vec![name.as_bytes()[0], n, 9, 9]).collect() };
         let file = sdmc.join("modeled.sangopack");
         pack.save_with_models(&file, &mut |name| Ok(files_of(name))).unwrap();
@@ -586,7 +586,7 @@ mod test {
         let sd = SdCard::open(folder.to_str().unwrap()).unwrap();
         let files: Vec<Vec<u8>> = (0..8u8).map(|n| vec![b'F', n, 9, 9]).collect();
         let mut pack = pack("borrowed", &["Alpha"]);
-        pack.forms.push(PackForm { species: Ref::key("Alpha"), form: 1, name: String::new(), model: Some(ModelRef::Native { native: 25 }), female_model: None, data: pack::to_hex(&[5u8; pack::DATA_SIZE]), mega: None });
+        pack.forms.push(PackForm { species: Ref::key("Alpha"), form: 1, name: String::new(), model: Some(ModelRef::Native { native: 25 }), female_model: None, data: pack::to_hex(&[5u8; pack::DATA_SIZE]), mega: None, gender: None });
         let file = folder.join("borrowed.sangopack");
         pack.save(&file).unwrap();
         let mut library = Library::default();
@@ -630,6 +630,30 @@ mod test {
         let table = library.table().unwrap();
         assert_eq!(table.forms[1].data, vec![0; pack::DATA_SIZE]);
         assert_eq!(table.forms[1].mega, MegaCondition::Never);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_form_for_the_females_has_its_own_data_and_is_kept_with_its_gender() {
+        let folder = std::env::temp_dir().join(format!("sango_pack_gender_form_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let sd = SdCard::open(folder.to_str().unwrap()).unwrap();
+        let mut library = Library::open(&sd).unwrap();
+        library.add_gender_form(&sd, Ref::Game(668), 1, pack::Gender::Female, &[9u8; pack::DATA_SIZE]).unwrap();
+        assert_eq!(library.form_genders(), vec![(668, 1, pack::Gender::Female)]);
+        assert_eq!(library.form_names(), vec![(668, 1, "Female".to_string())]);
+        assert!(library.add_gender_form(&sd, Ref::Game(668), 2, pack::Gender::Female, &[1u8; pack::DATA_SIZE]).is_err(), "one form for each gender");
+        library.save(&sd).unwrap();
+        let again = Library::open(&sd).unwrap();
+        assert_eq!(again.form_genders(), vec![(668, 1, pack::Gender::Female)], "the gender is kept in the pack");
+        let table = again.table().unwrap();
+        assert_eq!((table.forms[0].species, table.forms[0].form, table.forms[0].data.clone()), (668, 1, vec![9u8; pack::DATA_SIZE]));
+        assert_eq!(table.forms[0].gender, Some(pack::Gender::Female));
+        assert_eq!(Table::from_bytes(&table.to_bytes().unwrap()).unwrap().forms[0].gender, Some(pack::Gender::Female), "the file keeps the gender");
+        let json = again.packs[0].to_json().unwrap();
+        assert!(json.contains("\"gender\": \"female\""));
+        assert_eq!(Pack::from_json(&json).unwrap().forms[0].gender, Some(pack::Gender::Female));
         let _ = std::fs::remove_dir_all(&folder);
     }
 

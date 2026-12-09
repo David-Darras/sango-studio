@@ -97,6 +97,31 @@ pub(crate) fn genders(ratio: u8) -> &'static [u8] {
     }
 }
 
+/// The entry of the species menu that shows a Pokémon: its species and form, and for the normal form of a species that has a form for
+/// its gender, that form.
+fn menu_entry(pokemon: &Pokemon) -> (usize, usize) {
+    let species = usize::from(pokemon.species());
+    let form = usize::from(pokemon.form());
+    if form == 0 {
+        if let Some(entry) = sango_species_base::extras::form_of_gender_number(species, pokemon.gender()) {
+            return (species, entry);
+        }
+    }
+    (species, form)
+}
+
+/// Applies a choice of the species menu: an entry that belongs to a gender gives the normal form and that gender (the game gives the
+/// Pokémon the stats and the model of the entry from its gender).
+fn choose_entry(data: &mut GameData, pokemon: &mut Pokemon, species: u16, form: u8) {
+    match sango_species_base::extras::gender_number_of_form(usize::from(species), usize::from(form)) {
+        Some(gender) => {
+            change_species(data, pokemon, species, 0);
+            pokemon.set_gender(gender);
+        }
+        None => change_species(data, pokemon, species, form),
+    }
+}
+
 /// Gives a Pokémon another species or form: its level stays, and what depends on the species follows.
 pub fn change_species(data: &mut GameData, pokemon: &mut Pokemon, species: u16, form: u8) {
     let level = data.level(pokemon.species(), pokemon.form(), pokemon.experience()).unwrap_or(5);
@@ -308,9 +333,10 @@ fn identity(ui: &mut egui::Ui, data: &mut GameData, lists: &Lists, items: &Arc<M
                 change_species(data, pokemon, species, form);
             }
         }
-        let mut value = (usize::from(pokemon.species()), usize::from(pokemon.form()));
+        // A Pokémon of a species with a Male or Female entry keeps the normal form: its gender picks the entry.
+        let mut value = menu_entry(pokemon);
         if menus::pokemon_menu(ui, "save_species", &mut value, 260.0, None, None) && value.0 != 0 {
-            change_species(data, pokemon, value.0 as u16, value.1 as u8);
+            choose_entry(data, pokemon, value.0 as u16, value.1 as u8);
         }
         ui.end_row();
 

@@ -25,7 +25,7 @@
 //!  228  4 x {u8 method, u8 0, u16 argument, u16 species}   evolutions, the list ends with the species 0
 //!  252  4 bytes of zero
 //! Forms, 88 bytes each, in the order that the plugin adds them:
-//!    0  u16 species   2  u16 form   4  u16 model form   6  80 bytes data   86  2 bytes of zero
+//!    0  u16 species   2  u16 form   4  u16 model form   6  80 bytes data   86  u16 condition or gender (3 high bits: kind, 5 females, 6 males)
 //! ```
 //!
 //! All the numbers are little-endian. A species or a form that was removed keeps its place with an empty name and zero data.
@@ -63,6 +63,9 @@ pub struct FormRecord {
     pub data: Vec<u8>,
     /// What lets a Pokémon of the species change into this form in a battle, like a Mega Evolution.
     pub mega: MegaCondition,
+    /// The gender that the form belongs to (see `PackForm::gender`). The file keeps it in the last 16 bits, with the kind 5 (females) or 6
+    /// (males); a form with a gender has no condition to change in a battle.
+    pub gender: Option<crate::pack::Gender>,
 }
 
 /// What a Pokémon needs to change into a form in a battle, like a Mega Evolution.
@@ -199,7 +202,11 @@ impl Table {
             put_u16(&mut out, form.form);
             put_u16(&mut out, form.model_form);
             out.extend_from_slice(&form.data);
-            put_u16(&mut out, form.mega.to_bits());
+            put_u16(&mut out, match form.gender {
+                Some(crate::pack::Gender::Female) => 5 << 13,
+                Some(crate::pack::Gender::Male) => 6 << 13,
+                None => form.mega.to_bits(),
+            });
         }
         Ok(out)
     }
@@ -235,7 +242,13 @@ impl Table {
         }
         for place in 0..form_count {
             let at = HEADER_SIZE + species_count * SPECIES_SIZE + place * FORM_SIZE;
-            table.forms.push(FormRecord { species: u16_at(at), form: u16_at(at + 2), model_form: u16_at(at + 4), data: bytes[at + 6..at + 6 + DATA_SIZE].to_vec(), mega: MegaCondition::from_bits(u16_at(at + 6 + DATA_SIZE)) });
+            let last = u16_at(at + 6 + DATA_SIZE);
+            let gender = match last >> 13 {
+                5 => Some(crate::pack::Gender::Female),
+                6 => Some(crate::pack::Gender::Male),
+                _ => None,
+            };
+            table.forms.push(FormRecord { species: u16_at(at), form: u16_at(at + 2), model_form: u16_at(at + 4), data: bytes[at + 6..at + 6 + DATA_SIZE].to_vec(), mega: MegaCondition::from_bits(last), gender });
         }
         Ok(table)
     }
