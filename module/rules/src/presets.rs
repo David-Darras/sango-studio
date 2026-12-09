@@ -221,6 +221,30 @@ fn skin(new_type: i16) -> Vec<Rule> {
     ]
 }
 
+/// A stat x2 for one or two species: the item of a species (Thick Club, Metal Powder...). `moment` is the attack or the defense stat.
+fn species_stat(species: &[i16], moment: u16, holder: C, category: i16) -> Vec<Rule> {
+    species
+        .iter()
+        .map(|s| {
+            let mut conditions = vec![when(holder), when_arg(C::OwnerIsSpecies, *s)];
+            if category != 0 {
+                conditions.push(when_arg(C::MoveCategoryIs, category));
+            }
+            rule(moment, conditions, vec![multiply(200)])
+        })
+        .collect()
+}
+
+/// The critical-hit stage +2 for one species (Lucky Punch, Stick).
+fn species_critical(species: i16) -> Vec<Rule> {
+    vec![rule(at::CRITICAL, vec![when(C::MoveUserIsOwner), when_arg(C::OwnerIsSpecies, species)], vec![act(A::RaiseCritical, OWNER, 2, 0, false)])]
+}
+
+/// The power x1.2 of two types for one species (the Adamant, Lustrous and Griseous Orbs).
+fn orb(species: i16, types: [i16; 2]) -> Vec<Rule> {
+    types.into_iter().map(|t| rule(at::POWER, vec![when(C::MoveUserIsOwner), when_arg(C::OwnerIsSpecies, species), when_arg(C::MoveTypeIs, t)], vec![multiply(120)])).collect()
+}
+
 /// The numbers of the abilities of the game that have a reaction as rules, in order.
 pub fn game_abilities() -> Vec<u8> {
     (1..=191).filter(|id| game_rules(*id).is_some()).collect()
@@ -303,6 +327,19 @@ pub fn game_rules(ability: u8) -> Option<Vec<Rule>> {
         83 => vec![rule(at::HIT, vec![when(C::DefenderIsOwner), when(C::NoSubstitute), when(C::CriticalHit)], vec![act(A::ChangeStat, OWNER, stat::ATTACK, 12, true)])],
         // Iron Fist.
         89 => vec![rule(at::POWER, vec![when(C::MoveUserIsOwner), when_arg(C::MoveHasFlag, 7)], vec![multiply(120)])],
+        // Cute Charm: contact infatuates a Pokémon of the other gender, 30% of the time.
+        56 => vec![rule(
+            at::HIT,
+            vec![when(C::DefenderIsOwner), when(C::CausedByOther), when(C::MoveMakesContact), when(C::NoSubstitute), when(C::OppositeGender), when_arg(C::Chance, 30)],
+            vec![act(A::GiveStatus, MOVE_USER, status::INFATUATION, 0, true)],
+        )],
+        // Rivalry: the power x1.25 against the same gender, x0.75 against the other gender.
+        79 => vec![
+            rule(at::POWER, vec![when(C::MoveUserIsOwner), when(C::SameGender)], vec![multiply(125)]),
+            rule(at::POWER, vec![when(C::MoveUserIsOwner), when(C::OppositeGender)], vec![multiply(75)]),
+        ],
+        // Telepathy: the moves of an ally have no effect.
+        140 => vec![rule(at::MOVE_CHECK, vec![when(C::DefenderIsOwner), when(C::OtherIsAlly)], vec![act(A::BlockMove, OWNER, 0, 0, true)])],
         // Solar Power.
         94 => [weather::SUN, weather::HARSH_SUN]
             .into_iter()
@@ -449,6 +486,21 @@ pub fn game_item_rules(id: u16) -> Option<Vec<Rule>> {
         251 => type_boost(ty::NORMAL),
         304 => type_boost(ty::POISON),
         644 => type_boost(ty::FAIRY),
+        // The Adamant, Lustrous and Griseous Orbs: Dialga, Palkia and Giratina.
+        135 => orb(483, [ty::DRAGON, ty::STEEL]),
+        136 => orb(484, [ty::DRAGON, ty::WATER]),
+        112 => orb(487, [ty::DRAGON, ty::GHOST]),
+        // Deep Sea Tooth and Deep Sea Scale (Clamperl).
+        226 => species_stat(&[366], at::ATTACK, C::MoveUserIsOwner, 2),
+        227 => species_stat(&[366], at::DEFENSE, C::DefenderIsOwner, 2),
+        // Lucky Punch (Chansey), Stick (Farfetch'd).
+        256 => species_critical(113),
+        259 => species_critical(83),
+        // Metal Powder and Quick Powder (Ditto).
+        257 => species_stat(&[132], at::DEFENSE, C::DefenderIsOwner, 1),
+        274 => species_stat(&[132], at::SPEED, C::PokemonIsOwner, 0),
+        // Thick Club (Cubone, Marowak).
+        258 => species_stat(&[104, 105], at::ATTACK, C::MoveUserIsOwner, 1),
         // Bright Powder, Lax Incense: the moves against the holder hit 10% less.
         213 | 255 => vec![rule(at::ACCURACY, vec![when(C::DefenderIsOwner)], vec![multiply(90)])],
         // Macho Brace and the Power items: the Speed is halved.
@@ -489,7 +541,7 @@ mod test {
     #[test]
     fn the_list_has_every_ability_with_rules() {
         let list = game_abilities();
-        assert_eq!(list.len(), 68, "{list:?}");
+        assert_eq!(list.len(), 71, "{list:?}");
         assert!(list.contains(&22) && list.contains(&184) && !list.contains(&5));
     }
 
@@ -528,7 +580,7 @@ mod test {
     #[test]
     fn every_game_item_reaction_is_a_valid_file() {
         let list = game_items();
-        assert_eq!(list.len(), 60, "{list:?}");
+        assert_eq!(list.len(), 70, "{list:?}");
         assert!(game_item_rules(245).is_none(), "Poison Barb also poisons when it is flung: no rules");
         for id in list {
             let rules = game_item_rules(id).unwrap();
