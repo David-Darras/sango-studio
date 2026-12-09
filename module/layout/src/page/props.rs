@@ -35,14 +35,18 @@ fn numbers(ui: &mut egui::Ui, label: &str, values: &mut [f32], names: &[&str], s
     });
 }
 
-/// The button of a color with its opacity. The color changes only when the user changes it: the picker works on a color with the
-/// opacity multiplied in, and that would not give the same bytes back.
+/// A color with its opacity: the picker and the code `#RRGGBB`, then the opacity from 0 to 255. A value changes only when the user
+/// changes it.
 fn edit_color(ui: &mut egui::Ui, c: &mut [u8; 4]) {
-    let mut shown = egui::Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]);
-    let response = egui::color_picker::color_edit_button_srgba(ui, &mut shown, egui::color_picker::Alpha::OnlyBlend);
-    widget::register_focusable(ui, response.id, response.rect);
-    if response.changed() {
-        *c = shown.to_srgba_unmultiplied();
+    let id = ui.next_auto_id();
+    let mut rgb = [c[0], c[1], c[2]];
+    if widget::color_edit(ui, id, &mut rgb) {
+        c[..3].copy_from_slice(&rgb);
+    }
+    ui.label(widget::hint("opacity"));
+    let mut opacity = i32::from(c[3]);
+    if widget::value_bar_sized(ui, &mut opacity, 0, 255, 70.0) {
+        c[3] = opacity as u8;
     }
 }
 
@@ -51,7 +55,6 @@ fn color_button(ui: &mut egui::Ui, label: &str, c: &mut [u8; 4]) {
     ui.horizontal(|ui| {
         ui.label(label);
         edit_color(ui, c);
-        ui.label(widget::hint(&format!("{}, {}, {}  ·  opacity {}", c[0], c[1], c[2], c[3])));
     });
 }
 

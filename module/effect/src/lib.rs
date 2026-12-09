@@ -1190,16 +1190,11 @@ fn emission_diagram(ui: &mut egui::Ui, effect: &Effect, layer: usize) {
 
 fn color_row(ui: &mut egui::Ui, label: &str, value: &mut [f32; 3]) {
     ui.label(label);
-    ui.horizontal(|ui| {
-        // The picker rounds the color when it draws: the value changes only when the user changes it.
-        let mut shown = *value;
-        if egui::color_picker::color_edit_button_rgb(ui, &mut shown).changed() {
-            *value = shown;
-        }
-        for part in value.iter_mut() {
-            ui.add(egui::DragValue::new(part).speed(0.01).range(0.0..=8.0).clamp_existing_to_range(false)).on_hover_text("Red, green and blue from 0 to 1 (more than 1 is brighter).");
-        }
-    });
+    // The value changes only when the user changes the color: it can be more than 1 (brighter), which the picker cannot show.
+    let mut bytes = value.map(|part| (part.clamp(0.0, 1.0) * 255.0).round() as u8);
+    if widget::color_edit(ui, label, &mut bytes) {
+        *value = bytes.map(|byte| f32::from(byte) / 255.0);
+    }
 }
 
 fn particles_card(ui: &mut egui::Ui, effect: &mut Effect, group: usize, title: &str) {

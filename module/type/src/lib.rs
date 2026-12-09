@@ -528,12 +528,7 @@ impl Type {
                 ui.end_row();
                 for (name, colour) in [("Color at the left", &mut drawer.left), ("Color at the right", &mut drawer.right)] {
                     ui.label(name);
-                    ui.horizontal(|ui| {
-                        for (letter, channel) in ["R", "G", "B"].into_iter().zip(colour.iter_mut()) {
-                            ui.label(letter);
-                            widget::value_bar_sized(ui, channel, 0, 255, 86.0);
-                        }
-                    });
+                    widget::color_edit_numbers(ui, name, colour);
                     ui.end_row();
                 }
                 ui.label("Stars");

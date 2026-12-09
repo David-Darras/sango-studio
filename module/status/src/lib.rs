@@ -420,12 +420,7 @@ impl StatusPage {
                 sango_ui::game_text::edit_line(ui, "status_draw_name", &mut drawer.text, 180.0);
                 ui.end_row();
                 ui.label("Color");
-                ui.horizontal(|ui| {
-                    for (letter, channel) in ["R", "G", "B"].into_iter().zip(drawer.colour.iter_mut()) {
-                        ui.label(letter);
-                        widget::value_bar_sized(ui, channel, 0, 255, 86.0);
-                    }
-                });
+                widget::color_edit_numbers(ui, "status_draw_color", &mut drawer.colour);
                 ui.end_row();
             });
             ui.add_space(6.0);

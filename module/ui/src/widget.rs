@@ -1939,3 +1939,58 @@ mod tabs_test {
     }
 }
 
+/// A color: the square that opens the color picker, and the code `#RRGGBB` for an exact color. `id_salt` tells this color from the
+/// others of the page. Gives true when the color changed. The text stays as typed while its box has the keys; the keys of the page
+/// reach the box like the other fields (Enter types in it).
+pub fn color_edit(ui: &mut egui::Ui, id_salt: impl std::hash::Hash, rgb: &mut [u8; 3]) -> bool {
+    let mut changed = false;
+    let id = ui.make_persistent_id(("color_edit", id_salt));
+    let text_id = id.with("text");
+    ui.horizontal(|ui| {
+        let picker = egui::color_picker::color_edit_button_srgb(ui, rgb).on_hover_text("Choose the color");
+        register_focusable(ui, picker.id, picker.rect);
+        changed |= picker.changed();
+        let hex = |rgb: &[u8; 3]| format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
+        let mut text: String = ui.data_mut(|d| d.get_temp(text_id)).unwrap_or_else(|| hex(rgb));
+        let response = ui.add(egui::TextEdit::singleline(&mut text).id(id).font(egui::TextStyle::Monospace).char_limit(7).desired_width(70.0));
+        register_focusable(ui, id, response.rect);
+        if response.clicked() || response.has_focus() {
+            set_active_id(ui, id);
+        }
+        if is_active(ui, id) && page_has_focus(ui) && !response.has_focus() && !response.lost_focus() && !ui.ctx().wants_keyboard_input() {
+            glow(ui, response.rect, 6.0);
+            scroll_active_into_view(ui, &response);
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+                response.request_focus();
+            }
+        }
+        if response.changed() {
+            let digits = text.trim().trim_start_matches('#');
+            if digits.len() == 6 {
+                if let Ok(value) = u32::from_str_radix(digits, 16) {
+                    let typed = [(value >> 16) as u8, (value >> 8) as u8, value as u8];
+                    if typed != *rgb {
+                        *rgb = typed;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        // Out of the box, the text shows the color as it is (the picker may have changed it).
+        if !response.has_focus() {
+            text = hex(rgb);
+        }
+        ui.data_mut(|d| d.insert_temp(text_id, text));
+    });
+    changed
+}
+
+/// [`color_edit`] for a color kept as three numbers from 0 to 255.
+pub fn color_edit_numbers(ui: &mut egui::Ui, id_salt: impl std::hash::Hash, rgb: &mut [i32; 3]) -> bool {
+    let mut bytes = rgb.map(|v| v.clamp(0, 255) as u8);
+    let changed = color_edit(ui, id_salt, &mut bytes);
+    if changed {
+        *rgb = bytes.map(i32::from);
+    }
+    changed
+}

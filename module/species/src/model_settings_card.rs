@@ -43,8 +43,6 @@ pub struct SettingsCard {
     /// The place of the material in the list of the model that the next color change gets, and its constant color.
     new_material: usize,
     new_constant: u8,
-    /// The hex code that the user is typing, with the place of its color change.
-    hex: Option<(usize, String)>,
     /// The colors of the model itself that the user set.
     base_changes: Vec<BaseColor>,
 }
@@ -58,7 +56,7 @@ impl SettingsCard {
     pub fn new(key: (u16, u8), original: (ModelNumbers, Vec<ColorChange>), edit: Option<&ModelEdit>) -> SettingsCard {
         let numbers = edit.and_then(|e| e.numbers).unwrap_or(original.0);
         let changes = edit.and_then(|e| e.colors.clone()).unwrap_or_else(|| original.1.clone());
-        SettingsCard { key, original, numbers, changes, applied: edit.cloned(), touched: None, tab: 0, new_material: 0, new_constant: 3, hex: None, base_changes: edit.and_then(|e| e.base_colors.clone()).unwrap_or_default() }
+        SettingsCard { key, original, numbers, changes, applied: edit.cloned(), touched: None, tab: 0, new_material: 0, new_constant: 3, base_changes: edit.and_then(|e| e.base_colors.clone()).unwrap_or_default() }
     }
 
     /// The numbers that the card shows (the box of the collisions is drawn from them).
@@ -163,7 +161,7 @@ impl SettingsCard {
                 // The normal color, then the color of the shiny Pokémon: a picker and a hex code.
                 swatch(ui, base);
                 ui.label(widget::hint("→"));
-                pick(ui, place, &mut target, &mut self.hex);
+                widget::color_edit(ui, ("shiny", place), &mut target);
                 if widget::button(ui, "Remove") {
                     remove = Some(place);
                 }
@@ -214,7 +212,7 @@ impl SettingsCard {
                     ui.label(format!("{material} · color {constant}"));
                     swatch(ui, *original);
                     ui.label(widget::hint("→"));
-                    pick(ui, 1000 + place, &mut target, &mut self.hex);
+                    widget::color_edit(ui, ("base", place), &mut target);
                 });
                 if target != current {
                     // The shiny color keeps its value: its numbers follow the change of the normal color.
@@ -289,25 +287,4 @@ fn base_of(changes: &[BaseColor], bases: &Bases, material: &str, constant: u8) -
 fn swatch(ui: &mut egui::Ui, color: [u8; 3]) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
     ui.painter().rect_filled(rect, 3.0, egui::Color32::from_rgb(color[0], color[1], color[2]));
-}
-
-/// A picker and a hex code (`#RRGGBB`) for a color. `place` tells the row, and `hex` keeps the text that the user is typing.
-fn pick(ui: &mut egui::Ui, place: usize, target: &mut [u8; 3], hex: &mut Option<(usize, String)>) {
-    ui.color_edit_button_srgb(target);
-    let mut text = match hex {
-        Some((at, text)) if *at == place => text.clone(),
-        _ => format!("#{:02X}{:02X}{:02X}", target[0], target[1], target[2]),
-    };
-    let response = ui.add(egui::TextEdit::singleline(&mut text).desired_width(64.0));
-    if response.changed() {
-        let digits = text.trim().trim_start_matches('#');
-        if digits.len() == 6 {
-            if let Ok(value) = u32::from_str_radix(digits, 16) {
-                *target = [(value >> 16) as u8, (value >> 8) as u8, value as u8];
-            }
-        }
-        *hex = Some((place, text));
-    } else if !response.has_focus() && matches!(hex, Some((at, _)) if *at == place) {
-        *hex = None;
-    }
 }

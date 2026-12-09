@@ -373,7 +373,7 @@ fn format_bar(ui: &mut egui::Ui, id: egui::Id, text: &mut String, dialogue: bool
         }
         ui.separator();
         // A color of the plugin.
-        egui::color_picker::color_edit_button_srgb(ui, &mut state.rgb).on_hover_text("The color of the button \"Color\"");
+        crate::widget::color_edit(ui, "game_text_color", &mut state.rgb);
         if ui.small_button("Color").on_hover_text("Any color. Needs the plugin: without it, the text keeps its normal color.").clicked() {
             let [r, g, b] = state.rgb;
             wrap_selection(&ctx, id, text, &format!("[color #{r:02X}{g:02X}{b:02X}]"), "[/color]");

@@ -1013,13 +1013,12 @@ fn animations(ui: &mut egui::Ui, open: &mut Open) {
                             let mut rgb = [to_u8(anim.value(&r.keys[k], 2)), to_u8(anim.value(&g.keys[k], 2)), to_u8(anim.value(&b.keys[k], 2))];
                             ui.horizontal(|ui| {
                                 ui.label(format!("{}  ·  frame {}", bclan::component_name(&kind, slot * 4).trim_end_matches(" R"), frame));
-                                if ui.color_edit_button_srgb(&mut rgb).changed() {
+                                if widget::color_edit(ui, ("layout_key_color", k), &mut rgb) {
                                     anim.set_value(&r.keys[k], 2, rgb[0] as f32);
                                     anim.set_value(&g.keys[k], 2, rgb[1] as f32);
                                     anim.set_value(&b.keys[k], 2, rgb[2] as f32);
                                     changed = true;
                                 }
-                                ui.label(widget::hint(&format!("{}, {}, {}", rgb[0], rgb[1], rgb[2])));
                             });
                         }
                     }
