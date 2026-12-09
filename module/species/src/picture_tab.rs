@@ -92,6 +92,38 @@ pub fn make_pack_pictures(pack_file: &std::path::Path, dump_root: &str, out_file
         }
         count += 1;
     }
+    for form in pack.forms.clone().iter() {
+        let Some(sango_pack::ModelRef::File { file }) = &form.model else { continue };
+        let files = pack.read_model(file)?;
+        let number = match &form.species {
+            sango_pack::Ref::Game(number) => usize::from(*number),
+            sango_pack::Ref::Key(_) => first,
+        };
+        let key = sango_pack::pack::form_picture_key(&form.species, form.form);
+        let mut normal = Vec::new();
+        for shiny in [false, true] {
+            let rgba = ModelTab::picture_of_files(files.clone(), number, shiny).map_err(|e| format!("{} form {}: {e}", key, form.form))?;
+            let bytes = lz::compress_lz11(&template.with_rgba(&rgba)?.to_bytes());
+            pack.picture_files.insert(if shiny { format!("{key}.shiny") } else { key.clone() }, bytes);
+            if !shiny {
+                normal = rgba;
+            }
+        }
+        count += 1;
+        // A form with no icon gets one made from its picture: the picture fits in the 30 pixels of height.
+        if !pack.icons.iter().any(|i| i.species == form.species && i.form == form.form) {
+            let side = SIZE as u32;
+            let image = image::RgbaImage::from_raw(side, side, normal).ok_or("The picture has a wrong size.")?;
+            let small = image::imageops::resize(&image, 30, 30, image::imageops::FilterType::Lanczos3);
+            let mut icon = image::RgbaImage::new(40, 30);
+            image::imageops::overlay(&mut icon, &small, 5, 0);
+            let mut png = Vec::new();
+            icon.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
+            let name = key.clone();
+            pack.icon_files.insert(name.clone(), png);
+            pack.icons.push(sango_pack::pack::PackIcon { species: form.species.clone(), form: form.form, file: name, game_file: None, label: if form.name.is_empty() { format!("Form {}", form.form) } else { form.name.clone() } });
+        }
+    }
     for file in pack.files.clone() {
         let bytes = pack.read_file(&file.file)?;
         pack.file_data.insert(file.file.clone(), bytes);

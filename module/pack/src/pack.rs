@@ -55,6 +55,14 @@ pub fn cry_key(name: &str) -> String {
     name.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase()
 }
 
+/// The name of the Pokédex picture of a form in `pictures/`: `<name>` for the normal colors, `<name>.shiny` for the other colors.
+pub fn form_picture_key(species: &Ref, form: u16) -> String {
+    match species {
+        Ref::Game(number) => format!("form-{number}-{form}"),
+        Ref::Key(name) => format!("form-{}-{form}", cry_key(name)),
+    }
+}
+
 /// The folder of the pack that holds the pictures of the item icons (see [`PackItemIcon`]).
 pub const ITEM_ICON_FOLDER: &str = "item_icons/";
 

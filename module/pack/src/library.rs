@@ -134,6 +134,8 @@ const FIRST_CRY_FILE: u32 = 5000;
 /// same numbers as `FIRST_PACK_PICTURE` and `SHINY_OFFSET` of the species module).
 const FIRST_PICTURE_FILE: u32 = 2100;
 const PICTURE_SHINY_OFFSET: u32 = 1008;
+/// The first file of the Pokédex pictures of the forms that a pack adds: the place of the form in the registry is added to it.
+pub const FIRST_FORM_PICTURE: u32 = 4000;
 
 /// The list of the icon files that the packs wrote, on the computer.
 const ICON_STATE_PATH: &str = "species/icon_state.json";
@@ -1292,6 +1294,20 @@ impl Library {
                 let key = crate::pack::cry_key(&species.name);
                 let Some(number) = self.number_of(&species.name) else { continue };
                 let first = FIRST_PICTURE_FILE + u32::from(number - FIRST_PACK_SPECIES);
+                for (name, file) in [(key.clone(), first), (format!("{key}.shiny"), first + PICTURE_SHINY_OFFSET)] {
+                    let Some(bytes) = pack.picture_files.get(&name) else { continue };
+                    let path = format!("species/picture/{file}.bin");
+                    if sd.read(&path).as_deref() != Some(bytes.as_slice()) {
+                        sd.write(&path, bytes)?;
+                        sd.mark_changed(&path)?;
+                        written += 1;
+                    }
+                }
+            }
+            for form in &pack.forms {
+                let Some(icon_file) = self.form_icon_file(&form.species, form.form) else { continue };
+                let first = FIRST_FORM_PICTURE + u32::from(icon_file - FIRST_FORM_ICON);
+                let key = crate::pack::form_picture_key(&form.species, form.form);
                 for (name, file) in [(key.clone(), first), (format!("{key}.shiny"), first + PICTURE_SHINY_OFFSET)] {
                     let Some(bytes) = pack.picture_files.get(&name) else { continue };
                     let path = format!("species/picture/{file}.bin");
