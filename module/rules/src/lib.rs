@@ -141,10 +141,22 @@ pub enum ConditionKind {
     OtherHpBelow = 29,
     /// The owner has a type (argument: the number of the type).
     OwnerHasType = 30,
+    /// The other Pokémon of the move is an ally of the owner (on its side, and not the owner).
+    OtherIsAlly = 31,
+    /// The other Pokémon of the move has a type (argument: the number of the type).
+    OtherHasType = 32,
+    /// The owner is a species (argument: the number of the species).
+    OwnerIsSpecies = 33,
+    /// The owner and the other Pokémon of the move have the same gender.
+    SameGender = 34,
+    /// The owner and the other Pokémon of the move have the opposite genders.
+    OppositeGender = 35,
+    /// The next condition must be false.
+    Not = 36,
 }
 
 impl ConditionKind {
-    pub const ALL: [ConditionKind; 30] = [
+    pub const ALL: [ConditionKind; 36] = [
         ConditionKind::PokemonIsOwner,
         ConditionKind::PokemonIsFoe,
         ConditionKind::MoveUserIsOwner,
@@ -175,6 +187,12 @@ impl ConditionKind {
         ConditionKind::OtherHpBelow,
         ConditionKind::OwnerHoldsNoItem,
         ConditionKind::OwnerHasType,
+        ConditionKind::OtherIsAlly,
+        ConditionKind::OtherHasType,
+        ConditionKind::OwnerIsSpecies,
+        ConditionKind::SameGender,
+        ConditionKind::OppositeGender,
+        ConditionKind::Not,
     ];
 
     pub fn from_byte(byte: u8) -> Option<ConditionKind> {
@@ -213,6 +231,12 @@ impl ConditionKind {
             ConditionKind::OwnerHoldsNoItem => "This Pokémon holds no item",
             ConditionKind::OtherHpBelow => "The HP of the other Pokémon are under",
             ConditionKind::OwnerHasType => "This Pokémon has the type",
+            ConditionKind::OtherIsAlly => "The other Pokémon is an ally",
+            ConditionKind::OtherHasType => "The other Pokémon has the type",
+            ConditionKind::OwnerIsSpecies => "This Pokémon is the species",
+            ConditionKind::SameGender => "Both Pokémon have the same gender",
+            ConditionKind::OppositeGender => "The Pokémon have opposite genders",
+            ConditionKind::Not => "The next condition is false",
         }
     }
 
@@ -248,13 +272,20 @@ impl ConditionKind {
             ConditionKind::OwnerHoldsNoItem => "The Pokémon that has the ability, uses the move or holds the item has no held item now (Acrobatics).",
             ConditionKind::OwnerHasType => "The Pokémon that has the ability, uses the move or holds the item has this type now (one of its types).",
             ConditionKind::OtherHpBelow => "The HP of the other Pokémon of the move are under a part of its maximum HP: the target when this Pokémon uses the move (Brine: under 51%, that is half or less).",
+            ConditionKind::OtherIsAlly => "The other Pokémon of the move is on the same side as this Pokémon, and is not this Pokémon (Friend Guard, Telepathy).",
+            ConditionKind::OtherHasType => "The other Pokémon of the move has this type now: the target when this Pokémon uses the move, the user when it is hit.",
+            ConditionKind::OwnerIsSpecies => "The Pokémon that has the ability, uses the move or holds the item is this species. For the abilities and items that only one species can use.",
+            ConditionKind::SameGender => "This Pokémon and the other Pokémon of the move are both male or both female. A Pokémon without gender never matches (Rivalry).",
+            ConditionKind::OppositeGender => "This Pokémon and the other Pokémon of the move are one male and one female (Cute Charm).",
+            ConditionKind::Not => "Put it before another condition: the rule then needs that condition to be false. For example \"Not\" then \"The other Pokémon has the status Sleep\" is a target that does not sleep.",
         }
     }
 
     /// What the argument of the condition is.
     pub fn argument(self) -> Argument {
         match self {
-            ConditionKind::MoveTypeIs | ConditionKind::OwnerHasType => Argument::Type,
+            ConditionKind::MoveTypeIs | ConditionKind::OwnerHasType | ConditionKind::OtherHasType => Argument::Type,
+            ConditionKind::OwnerIsSpecies => Argument::Species,
             ConditionKind::WeatherIs => Argument::Weather,
             ConditionKind::HpBelow => Argument::Percent,
             ConditionKind::MoveCategoryIs => Argument::DamageKind,
@@ -279,6 +310,7 @@ impl ConditionKind {
             ConditionKind::PowerAtMost => 60,
             ConditionKind::MoveInGroup => 1,
             ConditionKind::Chance => 30,
+            ConditionKind::OwnerIsSpecies => 1,
             _ => 0,
         }
     }
@@ -306,6 +338,10 @@ impl ConditionKind {
                 | ConditionKind::NotVeryEffective
                 | ConditionKind::MoveTypeWasChanged
                 | ConditionKind::OtherHpBelow
+                | ConditionKind::OtherIsAlly
+                | ConditionKind::OtherHasType
+                | ConditionKind::SameGender
+                | ConditionKind::OppositeGender
         )
     }
 }
@@ -369,9 +405,9 @@ pub enum ActionKind {
 pub const CONDITION_GROUPS: &[(&str, &[ConditionKind])] = &[
     ("Who", &[ConditionKind::PokemonIsOwner, ConditionKind::MoveUserIsOwner, ConditionKind::DefenderIsOwner, ConditionKind::PokemonIsFoe, ConditionKind::CausedByOther]),
     ("The move", &[ConditionKind::MoveTypeIs, ConditionKind::MoveCategoryIs, ConditionKind::MoveIsStab, ConditionKind::PowerAtMost, ConditionKind::MoveMakesContact, ConditionKind::MoveHasFlag, ConditionKind::MoveInGroup, ConditionKind::MoveTypeWasChanged, ConditionKind::SuperEffective, ConditionKind::NotVeryEffective, ConditionKind::CriticalHit, ConditionKind::NoSubstitute, ConditionKind::TargetFainted]),
-    ("The owner", &[ConditionKind::HpBelow, ConditionKind::HpNotFull, ConditionKind::HpFull, ConditionKind::OwnerHasStatus, ConditionKind::OwnerHasType, ConditionKind::OwnerHoldsNoItem]),
-    ("The other Pok\u{e9}mon", &[ConditionKind::OtherHpBelow, ConditionKind::OtherHasStatus, ConditionKind::OtherHasAbility]),
-    ("The battle", &[ConditionKind::WeatherIs, ConditionKind::Chance, ConditionKind::OnlyOnce]),
+    ("The owner", &[ConditionKind::HpBelow, ConditionKind::HpNotFull, ConditionKind::HpFull, ConditionKind::OwnerHasStatus, ConditionKind::OwnerHasType, ConditionKind::OwnerHoldsNoItem, ConditionKind::OwnerIsSpecies]),
+    ("The other Pok\u{e9}mon", &[ConditionKind::OtherHpBelow, ConditionKind::OtherHasStatus, ConditionKind::OtherHasAbility, ConditionKind::OtherHasType, ConditionKind::OtherIsAlly, ConditionKind::SameGender, ConditionKind::OppositeGender]),
+    ("The battle", &[ConditionKind::WeatherIs, ConditionKind::Chance, ConditionKind::OnlyOnce, ConditionKind::Not]),
 ];
 
 /// The groups of the menu of the actions, each with its title. Every kind is in one group.
@@ -562,6 +598,8 @@ pub enum Argument {
     StatusOrAny,
     /// The number of an ability.
     Ability,
+    /// The number of a species.
+    Species,
     /// The power of a move.
     Power,
     /// A property of the data of a move: [`MOVE_FLAGS`].
@@ -963,6 +1001,12 @@ pub fn condition_sentence(condition: &Condition) -> String {
         ConditionKind::OwnerHoldsNoItem => "this Pokémon holds no item".into(),
         ConditionKind::OtherHpBelow => format!("the HP of the other Pokémon are under {}% of the maximum", condition.arg),
         ConditionKind::OwnerHasType => format!("this Pokémon has the type {}", type_name(condition.arg)),
+        ConditionKind::OtherIsAlly => "the other Pokémon is an ally".into(),
+        ConditionKind::OtherHasType => format!("the other Pokémon has the type {}", type_name(condition.arg)),
+        ConditionKind::OwnerIsSpecies => format!("this Pokémon is {}", sango_species_base::species_name(condition.arg.max(0) as usize)),
+        ConditionKind::SameGender => "both Pokémon have the same gender".into(),
+        ConditionKind::OppositeGender => "the Pokémon have opposite genders".into(),
+        ConditionKind::Not => "the next condition is false".into(),
     }
 }
 

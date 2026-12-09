@@ -113,6 +113,10 @@ fn argument_ui(ui: &mut egui::Ui, salt: String, argument: Argument, value: &mut 
             pick(ui, salt, value, &statuses_or_any());
         }
         Argument::Ability => name_menu(ui, &salt, value, sango_species_base::live::abilities()),
+        Argument::Species => {
+            ui.add(egui::DragValue::new(value).range(1..=721).prefix("species "));
+            ui.label(sango_species_base::species_name((*value).max(0) as usize));
+        }
         Argument::Power => {
             ui.add(egui::DragValue::new(value).range(1..=250).prefix("power "));
         }
