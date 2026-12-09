@@ -158,7 +158,7 @@ pub const TITLE_PAGE: usize = usize::MAX;
 pub const TITLE_KEYS: &str = "title.";
 
 /// Every setting, in the order of the page.
-pub const SETTINGS: [Setting; 159] = [
+pub const SETTINGS: [Setting; 161] = [
     setting(TITLE_PAGE, "Title screen", "title.top_video", "Video of the top screen", "Title Alpha Sapphire is the one of the game. The page Title Screen changes the videos of both title screens.", Kind::Choice { default: 3, names: &VIDEOS }),
     setting(TITLE_PAGE, "Title screen", "title.bottom_video", "Video of the bottom screen", "Primo Kyogre is the one of the game; Primo Groudon is the one of Omega Ruby.", Kind::Choice { default: 86, names: &VIDEOS }),
     setting(TITLE_PAGE, "Title screen", "title.cry_species", "Cry when the player presses a button", "Kyogre in the game.", Kind::Species(382)),
@@ -254,6 +254,8 @@ pub const SETTINGS: [Setting; 159] = [
     setting(3, "Tall grass", "grass.types", "Kinds of grass", "", Kind::Choice { default: 0, names: &GRASSES }),
     setting(3, "Tall grass", "grass.radius", "Distance around the player", "The 3D grass shows on the tiles up to this distance. More grass slows the game.", Kind::Whole { default: 5, min: 1, max: 100 }),
     setting(3, "Tall grass", "grass.density", "Density (%)", "How much of each tile has grass.", Kind::Whole { default: 60, min: 0, max: 100 }),
+    setting(3, "Tall grass", "grass.battles", "Wild battles in the grass", "A step on a tile of grass can start a wild battle with a Pokémon of the grass of the zone. A zone without wild Pokémon in the grass has no battle. It works with the automatic grass and with the grass that you place.", Kind::Switch(false)),
+    setting(3, "Tall grass", "grass.battle_chance", "Chance of a battle (%)", "The chance of a battle at each new tile of grass. With Wild battles in the grass.", Kind::Whole { default: 10, min: 1, max: 100 }),
     setting(3, "Your changes", "maps.editor_changes", "Changes of the map editor", "The changes that you made. Without a change, the game stays the same.", Kind::Switch(true)),
     setting(3, "Your changes", "maps.tile_changes", "Changes of single tiles", "The tiles that the menu of the plugin saved.", Kind::Switch(true)),
     setting(3, "Your changes", "maps.joined_maps", "Joined maps", "The maps that you joined, and their warps.", Kind::Switch(true)),
