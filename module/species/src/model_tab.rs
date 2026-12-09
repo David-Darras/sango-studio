@@ -983,7 +983,7 @@ impl ModelTab {
         use crate::model_settings_card::{Action, SettingsCard};
         let Ok(number) = u16::try_from(species) else { return };
         let slot = self.form;
-        if species > crate::SPECIES.len() || self.job.is_some() || self.sd_root.is_none() || self.dump_root.is_none() || !self.variants.iter().any(|v| v.slot == slot && !v.sd) {
+        if species > crate::SPECIES.len() || self.sd_root.is_none() || self.dump_root.is_none() || !self.variants.iter().any(|v| v.slot == slot && !v.sd) {
             return;
         }
         if self.settings.as_ref().map(|c| c.key) != Some((number, slot)) {
@@ -1014,15 +1014,16 @@ impl ModelTab {
             }
         }
         let Some(card) = &mut self.settings else { return };
-        let action = card.show(ui, &materials, &bases);
+        let action = card.show(ui, &materials, &bases, self.shiny);
         ui.add_space(8.0);
-        match action {
-            Action::Nothing => {}
-            Action::Preview => {
-                self.reshade();
-            }
-            Action::Apply(edit) => {
-                let (Some(sd_root), Some(dump_root)) = (self.sd_root.clone(), self.dump_root.clone()) else { return };
+        if let Action::Preview = action {
+            self.reshade();
+        }
+        // The change goes to the SD card when the user has stopped for a moment, and when no other job runs.
+        if self.job.is_none() {
+            let now = ui.input(|i| i.time);
+            let due = self.settings.as_mut().and_then(|card| card.due(now));
+            if let (Some(edit), Some(sd_root), Some(dump_root)) = (due, self.sd_root.clone(), self.dump_root.clone()) {
                 let request = crate::model_import::Request::Settings { species: number, slot, edit };
                 let (sender, receiver) = std::sync::mpsc::channel();
                 std::thread::spawn(move || {
@@ -1030,7 +1031,6 @@ impl ModelTab {
                 });
                 self.job = Some(receiver);
                 self.status = None;
-                self.settings = None;
             }
         }
     }

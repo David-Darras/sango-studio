@@ -251,7 +251,9 @@ pub fn run(sd_root: &str, dump_root: &str, request: &Request) -> Result<String, 
         Request::Settings { species, slot, edit } => {
             let message = if edit.is_some() { "The settings are written. Restart the game to see them." } else { "The settings of the game are back. Restart the game to see them." };
             library.set_model_edit(*species, *slot, edit.clone());
-            message.to_string()
+            // Only the models change: the other files of the packs are not written again.
+            library.apply_models(&sd, &dump)?;
+            return Ok(message.to_string());
         }
     };
     library.apply(&sd, &dump)?;

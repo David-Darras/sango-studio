@@ -23,10 +23,8 @@ use sango_ui::{egui, widget};
 /// What the user did in the card.
 pub enum Action {
     Nothing,
-    /// The colors changed: the picture of the shiny model must be made again.
+    /// A value changed: the picture of the model must be made again.
     Preview,
-    /// Write the changes on the SD card (`None`: the file of the game is back).
-    Apply(Option<ModelEdit>),
 }
 
 /// The state of the card for one model.
@@ -37,8 +35,10 @@ pub struct SettingsCard {
     original: (ModelNumbers, Vec<ColorChange>),
     numbers: ModelNumbers,
     changes: Vec<ColorChange>,
-    /// True when the SD card has changes for this model.
-    on_card: bool,
+    /// What was last sent to the SD card (or was there when the card opened).
+    applied: Option<ModelEdit>,
+    /// The time of the last change that is not on the SD card yet.
+    touched: Option<f64>,
     tab: usize,
     /// The place of the material in the list of the model that the next color change gets, and its constant color.
     new_material: usize,
@@ -58,7 +58,7 @@ impl SettingsCard {
     pub fn new(key: (u16, u8), original: (ModelNumbers, Vec<ColorChange>), edit: Option<&ModelEdit>) -> SettingsCard {
         let numbers = edit.and_then(|e| e.numbers).unwrap_or(original.0);
         let changes = edit.and_then(|e| e.colors.clone()).unwrap_or_else(|| original.1.clone());
-        SettingsCard { key, original, numbers, changes, on_card: edit.is_some(), tab: 0, new_material: 0, new_constant: 3, hex: None, base_changes: edit.and_then(|e| e.base_colors.clone()).unwrap_or_default() }
+        SettingsCard { key, original, numbers, changes, applied: edit.cloned(), touched: None, tab: 0, new_material: 0, new_constant: 3, hex: None, base_changes: edit.and_then(|e| e.base_colors.clone()).unwrap_or_default() }
     }
 
     /// The numbers that the card shows (the box of the collisions is drawn from them).
@@ -85,42 +85,63 @@ impl SettingsCard {
         (numbers.is_some() || colors.is_some() || base_colors.is_some()).then(|| ModelEdit { species: self.key.0, slot: self.key.1, numbers, colors, base_colors })
     }
 
-    /// Draws the card. `materials` are the names of the materials of the model.
-    pub fn show(&mut self, ui: &mut egui::Ui, materials: &[String], bases: &Bases) -> Action {
+    /// The change to write on the SD card, once the user has stopped for a moment: `Some(None)` puts the file of the game back.
+    pub fn due(&mut self, now: f64) -> Option<Option<ModelEdit>> {
+        let touched = self.touched?;
+        if now - touched < 0.8 {
+            return None;
+        }
+        self.touched = None;
+        let edit = self.edit();
+        if edit == self.applied {
+            return None;
+        }
+        self.applied = edit.clone();
+        Some(edit)
+    }
+
+    /// True when a change waits for the SD card.
+    pub fn waits(&self) -> bool {
+        self.touched.is_some()
+    }
+
+    /// Draws the card. `materials` are the names of the materials of the model. `shiny` tells which colors the Colors tab shows: the
+    /// colors of the shiny Pokémon, or the normal ones. The changes are written on the SD card by themselves (see [`SettingsCard::due`]).
+    pub fn show(&mut self, ui: &mut egui::Ui, materials: &[String], bases: &Bases, shiny: bool) -> Action {
         let mut action = Action::Nothing;
         widget::card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(widget::title("Colors and numbers"));
-                widget::help(ui, "Colors of the shiny Pokémon: the game adds these numbers to a constant color of a material. The flames of Ponyta and the gas of Gastly are made this way. The numbers of the model are the height, the size, the collisions, the camera of the Pokédex and of the Pokémon-Amie and the chances of the waiting motions. Studio writes the file on the SD card. Restart the game to see it.");
+                widget::help(ui, "Colors: the colors of the model. When Shiny is ticked, the colors of the shiny Pokémon: the game adds them to the normal colors. The flames of Ponyta and the gas of Gastly are made this way. Numbers: the height, the size, the collisions, the camera of the Pokédex and of the Pokémon-Amie and the chances of the waiting motions. Studio writes the files on the SD card by itself. Restart the game to see them.");
             });
-            widget::tabs(ui, "model_settings_tab", &["Shiny colors", "Normal colors", "Numbers"], &mut self.tab);
+            widget::tabs(ui, "model_settings_tab", &["Colors", "Numbers"], &mut self.tab);
             ui.add_space(4.0);
-            let preview = match self.tab {
-                0 => self.colors(ui, materials, bases),
-                1 => self.base_page(ui, bases),
+            let preview = match (self.tab, shiny) {
+                (0, true) => self.colors(ui, materials, bases),
+                (0, false) => self.base_page(ui, bases),
                 _ => self.numbers_page(ui),
             };
             if preview {
                 action = Action::Preview;
+                self.touched = Some(ui.input(|i| i.time));
             }
             ui.add_space(4.0);
             let changed = self.edit().is_some();
             ui.horizontal(|ui| {
-                if changed && widget::button(ui, "Apply") {
-                    action = Action::Apply(self.edit());
-                    self.on_card = true;
-                }
-                if (changed || self.on_card) && widget::confirm_button(ui, "Reset to the game", "Confirm") {
+                if (changed || self.applied.is_some()) && widget::confirm_button(ui, "Reset to the game", "Confirm") {
                     self.numbers = self.original.0;
                     self.changes = self.original.1.clone();
                     self.base_changes.clear();
-                    self.on_card = false;
-                    action = Action::Apply(None);
+                    self.touched = Some(ui.input(|i| i.time));
+                    action = Action::Preview;
+                }
+                if self.waits() {
+                    ui.label(widget::hint("Writing…"));
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+                } else if !changed && self.applied.is_none() {
+                    ui.label(widget::hint("The model has the settings of the game."));
                 }
             });
-            if !changed && !self.on_card {
-                ui.label(widget::hint("The model has the settings of the game."));
-            }
         });
         action
     }
@@ -131,7 +152,7 @@ impl SettingsCard {
         let mut remove = None;
         let base_changes = self.base_changes.clone();
         if self.changes.is_empty() {
-            ui.label(widget::hint("The colors of this model do not change when it is shiny."));
+            ui.label(widget::hint("The colors of this model do not change when it is shiny. Add one below."));
         }
         for (place, change) in self.changes.iter_mut().enumerate() {
             let base = base_of(&base_changes, bases, &change.material, change.constant);
@@ -196,6 +217,12 @@ impl SettingsCard {
                     pick(ui, 1000 + place, &mut target, &mut self.hex);
                 });
                 if target != current {
+                    // The shiny color keeps its value: its numbers follow the change of the normal color.
+                    for shiny in self.changes.iter_mut().filter(|c| &c.material == material && c.constant == *constant) {
+                        for k in 0..3 {
+                            shiny.offset[k] = (shiny.offset[k] - (f32::from(target[k]) - f32::from(current[k])) / 255.0).clamp(-1.0, 1.0);
+                        }
+                    }
                     self.base_changes.retain(|c| !(&c.material == material && c.constant == *constant));
                     if target != *original {
                         self.base_changes.push(BaseColor { material: material.clone(), constant: *constant, rgb: target });
@@ -204,7 +231,7 @@ impl SettingsCard {
                 }
             }
         });
-        ui.label(widget::hint("The color of the model itself, for all its colors. The colors of the shiny Pokémon are added to these."));
+        ui.label(widget::hint("The color of the model itself. The shiny colors of the same material keep their value when this color changes."));
         changed
     }
 
