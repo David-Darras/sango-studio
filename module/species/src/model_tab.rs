@@ -723,6 +723,7 @@ impl ModelTab {
         match read_loaded(archive, file, self.shiny, species, form) {
             Ok((loaded, idle)) => {
                 self.loaded = Some(loaded);
+                self.reshade();
                 // When loading a new model or form, start in its idle motion, with the whole model in the picture. The frame
                 // comes from the model, so it is chosen after the model is in place.
                 if !only_shiny {
@@ -995,22 +996,19 @@ impl ModelTab {
             let Some(original) = original else { return };
             let edit = self.sd_root.as_deref().and_then(|root| SdCard::open(root).ok()).and_then(|sd| sango_pack::Library::open(&sd).ok()).and_then(|library| library.model_edit(number, slot).cloned());
             let card = SettingsCard::new((number, slot), original, edit.as_ref());
-            if let Some(loaded) = &mut self.loaded {
-                if loaded.shiny {
-                    sango_core::model_settings::shade(&mut loaded.model, &loaded.base_steps, card.changes());
-                    self.dirty = true;
-                }
-            }
             self.settings = Some(card);
+            self.reshade();
         }
         let materials: Vec<String> = self.loaded.as_ref().map(|l| l.model.materials.iter().map(|m| m.name.clone()).collect()).unwrap_or_default();
         // The normal colors of the constant colors of the materials: the color of a shiny Pokémon is chosen from them.
-        let mut bases: HashMap<(String, u8), [u8; 3]> = HashMap::new();
+        let mut bases: Vec<(String, u8, [u8; 3])> = Vec::new();
         if let Some(loaded) = &self.loaded {
             for (material, steps) in loaded.model.materials.iter().zip(&loaded.base_steps) {
                 for (place, stage) in steps.iter().enumerate() {
                     if let Some(&constant) = material.colour_slots.get(place) {
-                        bases.entry((material.name.clone(), constant)).or_insert([stage.constant[0], stage.constant[1], stage.constant[2]]);
+                        if !bases.iter().any(|b| b.0 == material.name && b.1 == constant) {
+                            bases.push((material.name.clone(), constant, [stage.constant[0], stage.constant[1], stage.constant[2]]));
+                        }
                     }
                 }
             }
@@ -1021,13 +1019,7 @@ impl ModelTab {
         match action {
             Action::Nothing => {}
             Action::Preview => {
-                self.dirty = true;
-                if let Some(loaded) = &mut self.loaded {
-                    if loaded.shiny {
-                        sango_core::model_settings::shade(&mut loaded.model, &loaded.base_steps, card.changes());
-                        self.dirty = true;
-                    }
-                }
+                self.reshade();
             }
             Action::Apply(edit) => {
                 let (Some(sd_root), Some(dump_root)) = (self.sd_root.clone(), self.dump_root.clone()) else { return };
@@ -1041,6 +1033,17 @@ impl ModelTab {
                 self.settings = None;
             }
         }
+    }
+
+    /// Gives the shown model the colors of the card: its own colors, and the colors of the shiny Pokémon when it is shiny.
+    fn reshade(&mut self) {
+        let (Some(loaded), Some(card)) = (&mut self.loaded, &self.settings) else { return };
+        if (loaded.species, loaded.form) != (usize::from(card.key.0), card.key.1) {
+            return;
+        }
+        let steps = sango_core::model_settings::recolor(&loaded.model, &loaded.base_steps, &card.base_colors());
+        sango_core::model_settings::shade(&mut loaded.model, &steps, if loaded.shiny { card.changes() } else { &[] });
+        self.dirty = true;
     }
 
     /// Reads the list of the egg designs from the SD card, one time.

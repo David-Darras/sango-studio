@@ -225,7 +225,7 @@ pub(crate) struct File<'a> {
     pub(crate) data: &'a [u8],
     pub(crate) content: usize,
     strings: usize,
-    commands: usize,
+    pub(crate) commands: usize,
     raw: usize,
     /// The start of the second block of raw data (see `is_second_block`).
     raw_second: usize,
@@ -295,7 +295,7 @@ impl<'a> File<'a> {
     }
 
     /// The words of a list of commands: the place is from the start of the commands.
-    fn words(&self, offset: usize, count: usize) -> Result<Vec<u32>, String> {
+    pub(crate) fn words(&self, offset: usize, count: usize) -> Result<Vec<u32>, String> {
         (0..count).map(|i| self.u32(self.commands + offset + 4 * i)).collect()
     }
 }

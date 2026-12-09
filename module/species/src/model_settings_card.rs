@@ -17,7 +17,7 @@
 //! model (height, collisions, camera, waiting motions). See `sango_core::model_settings` for the file.
 
 use sango_core::model_settings::{ColorChange, ModelNumbers};
-use sango_pack::library::ModelEdit;
+use sango_pack::library::{BaseColor, ModelEdit};
 use sango_ui::{egui, widget};
 
 /// What the user did in the card.
@@ -45,7 +45,12 @@ pub struct SettingsCard {
     new_constant: u8,
     /// The hex code that the user is typing, with the place of its color change.
     hex: Option<(usize, String)>,
+    /// The colors of the model itself that the user set.
+    base_changes: Vec<BaseColor>,
 }
+
+/// The normal colors of the constant colors of the materials of the model: the material, the number and the color.
+pub type Bases = [(String, u8, [u8; 3])];
 
 const SIZES: [&str; 3] = ["Small", "Medium", "Large"];
 
@@ -53,13 +58,19 @@ impl SettingsCard {
     pub fn new(key: (u16, u8), original: (ModelNumbers, Vec<ColorChange>), edit: Option<&ModelEdit>) -> SettingsCard {
         let numbers = edit.and_then(|e| e.numbers).unwrap_or(original.0);
         let changes = edit.and_then(|e| e.colors.clone()).unwrap_or_else(|| original.1.clone());
-        SettingsCard { key, original, numbers, changes, on_card: edit.is_some(), tab: 0, new_material: 0, new_constant: 3, hex: None }
+        SettingsCard { key, original, numbers, changes, on_card: edit.is_some(), tab: 0, new_material: 0, new_constant: 3, hex: None, base_changes: edit.and_then(|e| e.base_colors.clone()).unwrap_or_default() }
     }
 
     /// The numbers that the card shows (the box of the collisions is drawn from them).
     pub fn numbers(&self) -> &ModelNumbers {
         &self.numbers
     }
+
+    /// The colors of the model itself that the user set (material, number of the constant color, color).
+    pub fn base_colors(&self) -> Vec<(String, u8, [u8; 3])> {
+        self.base_changes.iter().map(|c| (c.material.clone(), c.constant, c.rgb)).collect()
+    }
+
 
     /// The colors that the shiny model shows.
     pub fn changes(&self) -> &[ColorChange] {
@@ -70,27 +81,27 @@ impl SettingsCard {
     fn edit(&self) -> Option<ModelEdit> {
         let numbers = (self.numbers != self.original.0).then_some(self.numbers);
         let colors = (self.changes != self.original.1).then(|| self.changes.clone());
-        (numbers.is_some() || colors.is_some()).then(|| ModelEdit { species: self.key.0, slot: self.key.1, numbers, colors })
+        let base_colors = (!self.base_changes.is_empty()).then(|| self.base_changes.clone());
+        (numbers.is_some() || colors.is_some() || base_colors.is_some()).then(|| ModelEdit { species: self.key.0, slot: self.key.1, numbers, colors, base_colors })
     }
 
     /// Draws the card. `materials` are the names of the materials of the model.
-    pub fn show(&mut self, ui: &mut egui::Ui, materials: &[String], bases: &std::collections::HashMap<(String, u8), [u8; 3]>) -> Action {
+    pub fn show(&mut self, ui: &mut egui::Ui, materials: &[String], bases: &Bases) -> Action {
         let mut action = Action::Nothing;
         widget::card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(widget::title("Colors and numbers"));
                 widget::help(ui, "Colors of the shiny Pokémon: the game adds these numbers to a constant color of a material. The flames of Ponyta and the gas of Gastly are made this way. The numbers of the model are the height, the size, the collisions, the camera of the Pokédex and of the Pokémon-Amie and the chances of the waiting motions. Studio writes the file on the SD card. Restart the game to see it.");
             });
-            widget::tabs(ui, "model_settings_tab", &["Shiny colors", "Numbers"], &mut self.tab);
+            widget::tabs(ui, "model_settings_tab", &["Shiny colors", "Normal colors", "Numbers"], &mut self.tab);
             ui.add_space(4.0);
-            if self.tab == 0 {
-                if self.colors(ui, materials, bases) {
-                    action = Action::Preview;
-                }
-            } else {
-                if self.numbers_page(ui) {
-                    action = Action::Preview;
-                }
+            let preview = match self.tab {
+                0 => self.colors(ui, materials, bases),
+                1 => self.base_page(ui, bases),
+                _ => self.numbers_page(ui),
+            };
+            if preview {
+                action = Action::Preview;
             }
             ui.add_space(4.0);
             let changed = self.edit().is_some();
@@ -102,6 +113,7 @@ impl SettingsCard {
                 if (changed || self.on_card) && widget::confirm_button(ui, "Reset to the game", "Confirm") {
                     self.numbers = self.original.0;
                     self.changes = self.original.1.clone();
+                    self.base_changes.clear();
                     self.on_card = false;
                     action = Action::Apply(None);
                 }
@@ -114,39 +126,23 @@ impl SettingsCard {
     }
 
     /// The list of the color changes. Gives true when one changed.
-    fn colors(&mut self, ui: &mut egui::Ui, materials: &[String], bases: &std::collections::HashMap<(String, u8), [u8; 3]>) -> bool {
+    fn colors(&mut self, ui: &mut egui::Ui, materials: &[String], bases: &Bases) -> bool {
         let mut changed = false;
         let mut remove = None;
+        let base_changes = self.base_changes.clone();
         if self.changes.is_empty() {
             ui.label(widget::hint("The colors of this model do not change when it is shiny."));
         }
         for (place, change) in self.changes.iter_mut().enumerate() {
-            let base = bases.get(&(change.material.clone(), change.constant)).copied().unwrap_or([0; 3]);
+            let base = base_of(&base_changes, bases, &change.material, change.constant);
             let mut target: [u8; 3] = std::array::from_fn(|k| (f32::from(base[k]) + change.offset[k] * 255.0).round().clamp(0.0, 255.0) as u8);
             let before = target;
             ui.horizontal(|ui| {
                 ui.label(format!("{} · color {}", change.material, change.constant));
                 // The normal color, then the color of the shiny Pokémon: a picker and a hex code.
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 3.0, egui::Color32::from_rgb(base[0], base[1], base[2]));
+                swatch(ui, base);
                 ui.label(widget::hint("→"));
-                ui.color_edit_button_srgb(&mut target);
-                let mut text = match &self.hex {
-                    Some((at, text)) if *at == place => text.clone(),
-                    _ => format!("#{:02X}{:02X}{:02X}", target[0], target[1], target[2]),
-                };
-                let response = ui.add(egui::TextEdit::singleline(&mut text).desired_width(64.0));
-                if response.changed() {
-                    let digits = text.trim().trim_start_matches('#');
-                    if digits.len() == 6 {
-                        if let Ok(value) = u32::from_str_radix(digits, 16) {
-                            target = [(value >> 16) as u8, (value >> 8) as u8, value as u8];
-                        }
-                    }
-                    self.hex = Some((place, text));
-                } else if !response.has_focus() && matches!(&self.hex, Some((at, _)) if *at == place) {
-                    self.hex = None;
-                }
+                pick(ui, place, &mut target, &mut self.hex);
                 if widget::button(ui, "Remove") {
                     remove = Some(place);
                 }
@@ -180,6 +176,35 @@ impl SettingsCard {
             });
         }
         ui.label(widget::hint("Choose the color of the shiny Pokémon. The picture on the left is the normal color. Tick Shiny to see it on the model."));
+        changed
+    }
+
+    /// The colors of the model itself: one row for each constant color that a material uses. Gives true when one changed.
+    fn base_page(&mut self, ui: &mut egui::Ui, bases: &Bases) -> bool {
+        let mut changed = false;
+        if bases.is_empty() {
+            ui.label(widget::hint("This model has no constant color."));
+        }
+        egui::ScrollArea::vertical().max_height(220.0).id_salt("model_base_colors").show(ui, |ui| {
+            for (place, (material, constant, original)) in bases.iter().enumerate() {
+                let current = base_of(&self.base_changes, bases, material, *constant);
+                let mut target = current;
+                ui.horizontal(|ui| {
+                    ui.label(format!("{material} · color {constant}"));
+                    swatch(ui, *original);
+                    ui.label(widget::hint("→"));
+                    pick(ui, 1000 + place, &mut target, &mut self.hex);
+                });
+                if target != current {
+                    self.base_changes.retain(|c| !(&c.material == material && c.constant == *constant));
+                    if target != *original {
+                        self.base_changes.push(BaseColor { material: material.clone(), constant: *constant, rgb: target });
+                    }
+                    changed = true;
+                }
+            }
+        });
+        ui.label(widget::hint("The color of the model itself, for all its colors. The colors of the shiny Pokémon are added to these."));
         changed
     }
 
@@ -225,5 +250,37 @@ impl SettingsCard {
             widget::spin(ui, &mut n.wait_chance[1], 0.0, 100.0);
         });
         self.numbers != before
+    }
+}
+
+/// The color of a constant color of a material with the change of the user (see `SettingsCard::base_of`).
+fn base_of(changes: &[BaseColor], bases: &Bases, material: &str, constant: u8) -> [u8; 3] {
+    changes.iter().find(|c| c.material == material && c.constant == constant).map(|c| c.rgb).or_else(|| bases.iter().find(|b| b.0 == material && b.1 == constant).map(|b| b.2)).unwrap_or([0; 3])
+}
+
+/// A small square of a color.
+fn swatch(ui: &mut egui::Ui, color: [u8; 3]) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 3.0, egui::Color32::from_rgb(color[0], color[1], color[2]));
+}
+
+/// A picker and a hex code (`#RRGGBB`) for a color. `place` tells the row, and `hex` keeps the text that the user is typing.
+fn pick(ui: &mut egui::Ui, place: usize, target: &mut [u8; 3], hex: &mut Option<(usize, String)>) {
+    ui.color_edit_button_srgb(target);
+    let mut text = match hex {
+        Some((at, text)) if *at == place => text.clone(),
+        _ => format!("#{:02X}{:02X}{:02X}", target[0], target[1], target[2]),
+    };
+    let response = ui.add(egui::TextEdit::singleline(&mut text).desired_width(64.0));
+    if response.changed() {
+        let digits = text.trim().trim_start_matches('#');
+        if digits.len() == 6 {
+            if let Ok(value) = u32::from_str_radix(digits, 16) {
+                *target = [(value >> 16) as u8, (value >> 8) as u8, value as u8];
+            }
+        }
+        *hex = Some((place, text));
+    } else if !response.has_focus() && matches!(hex, Some((at, _)) if *at == place) {
+        *hex = None;
     }
 }

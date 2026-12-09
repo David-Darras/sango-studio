@@ -167,6 +167,21 @@ pub fn steps_of(model: &crate::model::Model) -> Vec<Vec<crate::model::Stage>> {
     model.materials.iter().map(|material| material.stages.clone()).collect()
 }
 
+/// The steps of the materials with new constant colors (material, color number, color): the steps that take a color get it.
+pub fn recolor(model: &crate::model::Model, base: &[Vec<crate::model::Stage>], colors: &[(String, u8, [u8; 3])]) -> Vec<Vec<crate::model::Stage>> {
+    let mut out = base.to_vec();
+    for (material, steps) in model.materials.iter().zip(out.iter_mut()) {
+        for (_, constant, rgb) in colors.iter().filter(|c| c.0 == material.name) {
+            for (place, stage) in steps.iter_mut().enumerate() {
+                if material.colour_slots.get(place) == Some(constant) {
+                    stage.constant[..3].copy_from_slice(rgb);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Gives the model the colors of a shiny Pokémon: the steps of each material start from `base` (see [`steps_of`]), and each change adds
 /// its numbers to the color of the steps that use the constant color of the change.
 pub fn shade(model: &mut crate::model::Model, base: &[Vec<crate::model::Stage>], changes: &[ColorChange]) {

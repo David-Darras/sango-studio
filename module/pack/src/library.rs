@@ -240,6 +240,17 @@ pub struct ModelEdit {
     pub slot: u8,
     pub numbers: Option<sango_core::model_settings::ModelNumbers>,
     pub colors: Option<Vec<sango_core::model_settings::ColorChange>>,
+    /// The colors of the model itself (the flames, the gas): the material, the number of its constant color and the new color.
+    #[serde(default)]
+    pub base_colors: Option<Vec<BaseColor>>,
+}
+
+/// A constant color of a material of a model that the user set.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BaseColor {
+    pub material: String,
+    pub constant: u8,
+    pub rgb: [u8; 3],
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1021,16 +1032,36 @@ impl Library {
             }
         }
 
-        // The settings files that the user changed: the file of the game with the new numbers and colors.
+        // The files that the user changed: the settings file (numbers and shiny colors) and the model (its own colors). A file that an
+        // earlier step wrote (a replaced model) is the one that changes, else the file of the game.
         for edit in &self.registry.model_edits {
             let Some((first, count, _)) = entry(&list, edit.species as usize) else { continue };
             if usize::from(edit.slot) >= count {
                 continue;
             }
-            let id = (first + usize::from(edit.slot)) * 8 + 3 + sango_core::model_settings::FILE_OFFSET;
-            let Some(original) = game_file(&archive, id) else { continue };
-            let changed = sango_core::model_settings::rewrite(&original, edit.numbers.as_ref(), edit.colors.as_deref()).map_err(|e| format!("The settings of the species {}: {e}", edit.species))?;
-            write(id, &changed)?;
+            let model_first = (first + usize::from(edit.slot)) * 8 + 3;
+            let current = |id: usize| -> Option<Vec<u8>> {
+                match std::fs::read(folder.join(format!("{id}.pc"))) {
+                    Ok(raw) if raw.len() > 4 => Some(raw[4..].to_vec()),
+                    _ => game_file(&archive, id),
+                }
+            };
+            if edit.numbers.is_some() || edit.colors.is_some() {
+                let id = model_first + sango_core::model_settings::FILE_OFFSET;
+                let Some(original) = current(id) else { continue };
+                let changed = sango_core::model_settings::rewrite(&original, edit.numbers.as_ref(), edit.colors.as_deref()).map_err(|e| format!("The settings of the species {}: {e}", edit.species))?;
+                write(id, &changed)?;
+            }
+            if let Some(base) = edit.base_colors.as_ref().filter(|b| !b.is_empty()) {
+                let Some(original) = current(model_first) else { continue };
+                let changes: Vec<(String, u8, [u8; 3])> = base.iter().map(|c| (c.material.clone(), c.constant, c.rgb)).collect();
+                let fail = |e: String| format!("The colors of the species {}: {e}", edit.species);
+                // The file of the model is a bundle: its first resource is the model.
+                let (_, resources) = sango_core::bundle::split(&original).map_err(fail)?;
+                let model = sango_core::model_colors::write(resources.first().ok_or("The file of the model is empty.")?, &changes).map_err(fail)?;
+                let changed = sango_core::bundle::replace_part_with(&original, 0, &model, 1).map_err(fail)?;
+                write(model_first, &changed)?;
+            }
         }
 
         index.sort_unstable();
@@ -1267,7 +1298,7 @@ impl Library {
     /// Sets the changes of the settings file of a model. `None` puts the file of the game back. Call [`Library::apply_models`] to write it.
     pub fn set_model_edit(&mut self, species: u16, slot: u8, edit: Option<ModelEdit>) {
         self.registry.model_edits.retain(|e| !(e.species == species && e.slot == slot));
-        self.registry.model_edits.extend(edit.filter(|e| e.numbers.is_some() || e.colors.is_some()));
+        self.registry.model_edits.extend(edit.filter(|e| e.numbers.is_some() || e.colors.is_some() || e.base_colors.as_ref().is_some_and(|b| !b.is_empty())));
     }
 
     /// Writes the registry and the models, and tells the plugin: what a change of the glow needs.
