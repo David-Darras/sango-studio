@@ -822,6 +822,10 @@ struct View {
     outline: Option<usize>,
 }
 
+/// The part of the light of the lit surfaces that the picture keeps: a screen of a computer shows them brighter than the
+/// screen of the console. The flames and the gas keep their colors.
+const EXPOSURE: f32 = 0.9;
+
 /// A vertex, in the space of the point of view.
 #[derive(Clone, Copy)]
 struct Moved {
@@ -870,6 +874,30 @@ fn puffs(model: &Model, mesh: &crate::model::Mesh, moved: &[Moved]) -> Option<(c
         out.triangles.push([start, start + 2, start + 3]);
     }
     Some((out, places))
+}
+
+/// The picture of a puff: a row of eight shapes of 32 pixels, white on black. Enlarged on a screen of a computer, they show
+/// the squares of their pixels: the edge is made smooth, and the corners of each shape are cut to a disc.
+fn sample_puff(texture: &Texture, u: f32, v: f32, kinds: [u8; 2]) -> [f32; 4] {
+    let (x, y) = ((u * 8.0).rem_euclid(1.0) * 2.0 - 1.0, v * 2.0 - 1.0);
+    if x * x + y * y > 0.72 {
+        return [0.0; 4];
+    }
+    // The cubic filter of four pixels on four.
+    let (px, py) = (u * texture.width as f32 - 0.5, v * texture.height as f32 - 0.5);
+    let weights = |t: f32| [(1.0 - t).powi(3), 3.0 * t.powi(3) - 6.0 * t * t + 4.0, -3.0 * t.powi(3) + 3.0 * t * t + 3.0 * t + 1.0, t.powi(3)].map(|w| w / 6.0);
+    let (across, down) = (weights(px - px.floor()), weights(py - py.floor()));
+    let mut out = [0.0f32; 4];
+    for (row, high) in down.iter().enumerate() {
+        for (column, wide) in across.iter().enumerate() {
+            let at_x = (px.floor() + column as f32 - 0.5) / texture.width as f32;
+            let at_y = (py.floor() + row as f32 - 0.5) / texture.height as f32;
+            for (value, channel) in out.iter_mut().zip(sample_wrapped(texture, at_x, at_y, kinds)) {
+                *value += wide * high * f32::from(channel) / 255.0;
+            }
+        }
+    }
+    out
 }
 
 /// Draws a model the way the graphics chip does: the meshes in the order of their layers, each pixel with the light, the
@@ -972,7 +1000,7 @@ fn draw_chip(model: &Model, textures: &HashMap<String, Texture>, view: &View, pl
                             };
                             let unit_of = &material.units[unit];
                             let (u, v) = (unit_of.scale[0] * (at[0] - unit_of.translation[0]), unit_of.scale[1] * (at[1] - unit_of.translation[1]));
-                            colors[unit] = sample_smooth(texture, u, v, unit_of.wrap);
+                            colors[unit] = if gpu.sprites.is_some() { sample_puff(texture, u, v, unit_of.wrap) } else { sample_smooth(texture, u, v, unit_of.wrap) };
                         }
 
                         let (light, shine) = match gpu.lighting.as_ref().filter(|_| lit) {
@@ -983,7 +1011,10 @@ fn draw_chip(model: &Model, textures: &HashMap<String, Texture>, view: &View, pl
                                         let along = (0..3).map(|a| t[a] * normal[a]).sum::<f32>();
                                         let t = crate::gpu::normalized(std::array::from_fn(|a| t[a] - normal[a] * along));
                                         let b = [normal[1] * t[2] - normal[2] * t[1], normal[2] * t[0] - normal[0] * t[2], normal[0] * t[1] - normal[1] * t[0]];
-                                        let n = [colors[unit][0] * 2.0 - 1.0, colors[unit][1] * 2.0 - 1.0, colors[unit][2] * 2.0 - 1.0];
+                                        // The picture gives the two directions along the surface; the one out of it follows from them.
+                                        // The first one goes against the tangent: so the eyes and the cheeks take the same light as the body.
+                                        let (x, y) = (1.0 - colors[unit][0] * 2.0, colors[unit][1] * 2.0 - 1.0);
+                                        let n = [x, y, (1.0 - x * x - y * y).max(0.0).sqrt()];
                                         normal = crate::gpu::normalized(std::array::from_fn(|a| t[a] * n[0] + b[a] * n[1] + normal[a] * n[2]));
                                     }
                                 }
@@ -993,7 +1024,12 @@ fn draw_chip(model: &Model, textures: &HashMap<String, Texture>, view: &View, pl
                             None => ([0.0; 4], [0.0; 4]),
                         };
 
-                        let color = crate::gpu::combine(&material.stages, material.buffer_color, primary, light, shine, &colors);
+                        let mut color = crate::gpu::combine(&material.stages, material.buffer_color, primary, light, shine, &colors);
+                        if gpu.is_outlined() {
+                            for value in &mut color[..3] {
+                                *value *= EXPOSURE;
+                            }
+                        }
                         let drawn = gpu.write(pixel, color, depth, tolerance);
                         // Two surfaces at the same depth (a part and its clear coat) are one for the line.
                         let level = gpu.stencil.test & 1 == 0 && (depth - pixel.depth).abs() <= tolerance;
