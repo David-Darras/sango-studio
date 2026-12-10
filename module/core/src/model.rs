@@ -75,6 +75,8 @@ pub struct Vertex {
     pub bones: [u16; 4],
     /// The weights of the bones, from 0 to 1.
     pub weights: [f32; 4],
+    /// `normal` and `tangent` as the file gives them: a pose turns the other ones, not these.
+    pub rest: [[f32; 3]; 2],
 }
 
 /// A material: what a mesh is painted with.
@@ -1030,6 +1032,7 @@ fn read_vertex(file: &File, start: usize, slots: &[Format], kinds: &[Field], fix
             Field::BoneWeight => vertex.weights = [values[0] / 100.0, values[1] / 100.0, values[2] / 100.0, values[3] / 100.0],
         }
     }
+    vertex.rest = [vertex.normal, vertex.tangent];
     let has = |field: Field| kinds.contains(&field) || fixed.iter().any(|&(kind, _)| kind == field);
     let (has_index, has_weight) = (has(Field::BoneIndex), has(Field::BoneWeight));
     match (has_index, has_weight) {

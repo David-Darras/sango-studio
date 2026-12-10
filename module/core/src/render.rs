@@ -497,6 +497,14 @@ fn outline_pixels(depth: &[f32], width: usize, height: usize, radius: f32, thick
     dark
 }
 
+/// Three directions at right angles on a surface: along it, across, and out of it (`normal`, of length 1).
+fn frame(tangent: [f32; 3], normal: [f32; 3]) -> [[f32; 3]; 3] {
+    let along = (0..3).map(|a| tangent[a] * normal[a]).sum::<f32>();
+    let t = crate::gpu::normalized(std::array::from_fn(|a| tangent[a] - normal[a] * along));
+    let across = [normal[1] * t[2] - normal[2] * t[1], normal[2] * t[0] - normal[0] * t[2], normal[0] * t[1] - normal[1] * t[0]];
+    [t, across, normal]
+}
+
 /// The part of the color that stays under the line around a Pokémon.
 const OUTLINE_LIGHT: f32 = 0.38;
 
@@ -944,7 +952,7 @@ fn draw_chip(model: &Model, textures: &HashMap<String, Texture>, view: &View, pl
     use crate::gpu::Pixel;
     let mut order: Vec<usize> = (0..model.meshes.len()).filter(|&k| !model.meshes[k].hidden).collect();
     order.sort_by_key(|&k| model.meshes[k].order);
-    let outlined = |k: usize| model.materials.get(model.meshes[k].material).and_then(|m| m.gpu.as_ref()).is_some_and(|gpu| gpu.is_outlined());
+    let outlined = |k: usize| model.materials.get(model.meshes[k].material).and_then(|m| m.gpu.as_ref()).is_some_and(|gpu| gpu.has_outline());
     // The line is drawn after the last part that has it: what comes later (flames, gas) covers it.
     let cut = order.iter().rposition(|&k| outlined(k)).map_or(0, |at| at + 1);
     let moved: Vec<Vec<Moved>> = model
@@ -1046,13 +1054,18 @@ fn draw_chip(model: &Model, textures: &HashMap<String, Texture>, view: &View, pl
                                 if let Some(unit) = lighting.normal_map {
                                     let t = mix3(&|m| m.tangent);
                                     if t.iter().any(|&v| v != 0.0) && pictures[unit].is_some() {
-                                        let along = (0..3).map(|a| t[a] * normal[a]).sum::<f32>();
-                                        let t = crate::gpu::normalized(std::array::from_fn(|a| t[a] - normal[a] * along));
-                                        let b = [normal[1] * t[2] - normal[2] * t[1], normal[2] * t[0] - normal[0] * t[2], normal[0] * t[1] - normal[1] * t[0]];
-                                        // The picture gives the two directions along the surface; the one out of it follows from them.
-                                        let (x, y) = (colors[unit][0] * 2.0 - 1.0, colors[unit][1] * 2.0 - 1.0);
-                                        let n = [x, y, (1.0 - x * x - y * y).max(0.0).sqrt()];
-                                        normal = crate::gpu::normalized(std::array::from_fn(|a| t[a] * n[0] + b[a] * n[1] + normal[a] * n[2]));
+                                        // The picture of the "relief" of a model of the game holds the direction of the surface in the space
+                                        // of the model, at half its length: a part laid on the body (an eye) then takes the light of the body.
+                                        let held: [f32; 3] = std::array::from_fn(|a| colors[unit][a] * 2.0 - 1.0);
+                                        let length = held.iter().map(|v| v * v).sum::<f32>().sqrt();
+                                        // Another picture (the white one of an imported model) says nothing.
+                                        if (0.1..0.75).contains(&length) {
+                                            // The same direction along the vertex of the file, then along the posed vertex.
+                                            let rest = |k: usize| -> [f32; 3] { std::array::from_fn(|a| (0..3).map(|c| w[c] * vertices[c].rest[k][a]).sum()) };
+                                            let [x, y, z] = frame(rest(1), crate::gpu::normalized(rest(0))).map(|axis| (0..3).map(|a| axis[a] * held[a]).sum::<f32>());
+                                            let [t, b, n] = frame(t, normal);
+                                            normal = crate::gpu::normalized(std::array::from_fn(|a| t[a] * x + b[a] * y + n[a] * z));
+                                        }
                                     }
                                 }
                                 let eye = if view.inside { crate::gpu::normalized(mix3(&|m| m.position).map(|v| -v)) } else { crate::gpu::normalized(TABLE_VIEW) };
@@ -1065,7 +1078,7 @@ fn draw_chip(model: &Model, textures: &HashMap<String, Texture>, view: &View, pl
                         let drawn = gpu.write(pixel, color, depth, tolerance);
                         // Two surfaces at the same depth (a part and its clear coat) are one for the line.
                         let level = gpu.stencil.test & 1 == 0 && (depth - pixel.depth).abs() <= tolerance;
-                        if (drawn || level) && gpu.is_outlined() && depth < pixel.outlined {
+                        if (drawn || level) && gpu.has_outline() && depth < pixel.outlined {
                             pixel.outlined = depth;
                         }
                     }

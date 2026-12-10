@@ -298,6 +298,12 @@ impl Gpu {
     pub fn is_outlined(&self) -> bool {
         self.lighting.as_ref().is_some_and(|lighting| lighting.flags & USE_REFLECTION != 0)
     }
+
+    /// True when the line is drawn around the part: a part that does not write its depth (a glow around the ball of a
+    /// tail, in an eye socket) has none, even with the shading of a body.
+    pub fn has_outline(&self) -> bool {
+        self.is_outlined() && self.writes_depth()
+    }
 }
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
