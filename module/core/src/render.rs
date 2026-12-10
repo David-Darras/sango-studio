@@ -165,21 +165,49 @@ pub fn draw_box(pixels: &mut [u8], size: usize, camera: &Camera, frame: ([f32; 3
             if b == a {
                 continue;
             }
-            let (from, to) = (project(camera, frame, size, corner(a)), project(camera, frame, size, corner(b)));
-            let steps = ((to[0] - from[0]).abs().max((to[1] - from[1]).abs()).ceil() as usize).max(1);
-            for step in 0..=steps {
-                let t = step as f32 / steps as f32;
-                let (x, y) = (from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t);
-                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                    let (px, py) = (x as i32 + dx, y as i32 + dy);
-                    if px >= 0 && py >= 0 && (px as usize) < size && (py as usize) < size {
-                        let at = (py as usize * size + px as usize) * 4;
-                        pixels[at..at + 3].copy_from_slice(&color);
-                        pixels[at + 3] = 255;
-                    }
+            draw_line(pixels, size, project(camera, frame, size, corner(a)), project(camera, frame, size, corner(b)), color);
+        }
+    }
+}
+
+/// Draws the bones of a skeleton over a picture of `size` pixels: a line from each bone to its parent bone, and a point at
+/// each bone. `places` are the places of the bones in the space of the model, `parents` their parent bones.
+pub fn draw_skeleton(pixels: &mut [u8], size: usize, camera: &Camera, frame: ([f32; 3], f32), places: &[[f32; 3]], parents: &[Option<usize>]) {
+    let screen: Vec<[f32; 2]> = places.iter().map(|&place| project(camera, frame, size, place)).collect();
+    for (&to, parent) in screen.iter().zip(parents) {
+        if let Some(&from) = parent.and_then(|p| screen.get(p)) {
+            draw_line(pixels, size, from, to, [25, 25, 35]);
+        }
+    }
+    // The points go over all the lines.
+    for &[x, y] in &screen {
+        for dy in -2..=2i32 {
+            for dx in -2..=2i32 {
+                if dx.abs() + dy.abs() < 4 {
+                    set_pixel(pixels, size, x as i32 + dx, y as i32 + dy, [255, 140, 0]);
                 }
             }
         }
+    }
+}
+
+/// A line of two pixels of width.
+fn draw_line(pixels: &mut [u8], size: usize, from: [f32; 2], to: [f32; 2], color: [u8; 3]) {
+    let steps = ((to[0] - from[0]).abs().max((to[1] - from[1]).abs()).ceil() as usize).min(size * 4).max(1);
+    for step in 0..=steps {
+        let t = step as f32 / steps as f32;
+        let (x, y) = (from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t);
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            set_pixel(pixels, size, x as i32 + dx, y as i32 + dy, color);
+        }
+    }
+}
+
+fn set_pixel(pixels: &mut [u8], size: usize, x: i32, y: i32, color: [u8; 3]) {
+    if x >= 0 && y >= 0 && (x as usize) < size && (y as usize) < size {
+        let at = (y as usize * size + x as usize) * 4;
+        pixels[at..at + 3].copy_from_slice(&color);
+        pixels[at + 3] = 255;
     }
 }
 

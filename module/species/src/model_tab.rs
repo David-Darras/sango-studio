@@ -24,7 +24,7 @@ use crate::idle_effect::{self, Entry as IdleEntry, List as IdleList, Played};
 use sango_core::animation::Look;
 use sango_core::model::{first_bone_name, parse_model, parse_textures, Model, Texture};
 use sango_core::motion::{Motion, MotionPack};
-use sango_core::posing::posed;
+use sango_core::posing::{posed, posed_worlds, rest_worlds};
 use sango_core::render::{frame_of, render, render_framed_at, Camera};
 use sango_core::{lz, Bundle, Dump, Garc, SdCard};
 use sango_ui::task::{Outcome, Progress};
@@ -82,9 +82,9 @@ impl Files for SdModels {
 
 /// The size of the picture of the model, in pixels.
 const VIEW_SIZE: usize = 440;
-/// The width of the column at the right of the picture, and its width when two cards go side by side in it.
+/// The width of a column of cards at the right of the picture, and the space between two columns.
 const SIDE_WIDTH: f32 = 380.0;
-const SIDE_TWO_CARDS: f32 = 660.0;
+const COLUMN_GAP: f32 = 12.0;
 
 /// The files of a model, from its first file: the model, then the pictures and the pictures of the shiny colors.
 const TEXTURE_OFFSET: usize = 2;
@@ -239,8 +239,10 @@ pub struct ModelTab {
     /// The form of the model that the user chose.
     form: u8,
     shiny: bool,
-    /// True to draw the box of the collisions in red over the model.
+    /// True to draw the hitbox in red over the model.
     show_box: bool,
+    /// True to draw the bones over the model.
+    show_skeleton: bool,
     camera: Camera,
     loaded: Option<Loaded>,
     /// What went wrong when the model was read.
@@ -345,7 +347,7 @@ fn pick_model_file() -> Option<PathBuf> {
 
 impl Default for ModelTab {
     fn default() -> Self {
-        ModelTab { archive: None, sd_folder: None, sd_models: None, form: 0, shiny: false, show_box: false, camera: Camera::default(), loaded: None, error: None, picture: None, dirty: true, rough: false, thumbnails: HashMap::new(), retired: Default::default(), status: None, playing: None, running: false, frame: 0.0, clock: 0.0, last_tick: None, focus: None, slow: false, female: false, shows_own_model: true, top_form: 0, variants: Vec::new(), variants_of: None, job: None, sd_root: None, dump_root: None, import_scale: 1.0, import_for: None, imported: None, pick_model_file, idle_list: None, idle_played: None, idle_time: 0.0, idle_tick: None, idle_status: None, egg_list: None, egg_status: None, glow: None, glow_plan: None, settings: None, shown_species: 0 }
+        ModelTab { archive: None, sd_folder: None, sd_models: None, form: 0, shiny: false, show_box: false, show_skeleton: false, camera: Camera::default(), loaded: None, error: None, picture: None, dirty: true, rough: false, thumbnails: HashMap::new(), retired: Default::default(), status: None, playing: None, running: false, frame: 0.0, clock: 0.0, last_tick: None, focus: None, slow: false, female: false, shows_own_model: true, top_form: 0, variants: Vec::new(), variants_of: None, job: None, sd_root: None, dump_root: None, import_scale: 1.0, import_for: None, imported: None, pick_model_file, idle_list: None, idle_played: None, idle_time: 0.0, idle_tick: None, idle_status: None, egg_list: None, egg_status: None, glow: None, glow_plan: None, settings: None, shown_species: 0 }
     }
 }
 
@@ -776,10 +778,33 @@ impl ModelTab {
         self.top_form = form;
         self.form = own.or(available.first()).map_or(0, |v| v.slot);
         self.load(species, self.form);
-        ui.horizontal_top(|ui| {
-            ui.vertical(|ui| self.view(ui));
-            ui.add_space(12.0);
-            ui.vertical(|ui| self.side(ui, species, &available));
+        // Three columns when the window has the room: the picture with what plays and paints the model, the model and what goes
+        // with it, then its colors and numbers. A narrower window has the two groups of cards in one column.
+        let wide = ui.available_width() >= VIEW_SIZE as f32 + 2.0 * (SIDE_WIDTH + COLUMN_GAP);
+        // The page scrolls only in a window that is too small for it.
+        egui::ScrollArea::both().id_salt("model_page").auto_shrink([false, false]).show(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = COLUMN_GAP;
+                // The place of the picture. Its column is drawn after the others: the focus of the keys starts on the first widget
+                // that is drawn, which is in the card "Model".
+                let left = ui.cursor().min;
+                ui.add_space(VIEW_SIZE as f32 + COLUMN_GAP);
+                column(ui, SIDE_WIDTH, |ui| {
+                    self.side(ui, species, &available);
+                    if !wide {
+                        self.settings_card(ui, species);
+                    }
+                });
+                if wide {
+                    column(ui, SIDE_WIDTH, |ui| self.settings_card(ui, species));
+                }
+                let place = egui::Rect::from_min_size(left, egui::vec2(VIEW_SIZE as f32, f32::INFINITY));
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(place).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
+                    self.view(ui);
+                    ui.add_space(8.0);
+                    self.motions(ui);
+                });
+            });
         });
     }
 
@@ -876,6 +901,16 @@ impl ModelTab {
                     let numbers = card.numbers();
                     sango_core::render::draw_box(&mut pixels, size, &self.camera, frame, numbers.box_min, numbers.box_max, [230, 30, 30]);
                 }
+                if self.show_skeleton {
+                    let bones = &loaded.model.bones;
+                    let worlds = match self.playing.as_ref().and_then(|playing| Some((playing, loaded.motions(playing.battle)?))) {
+                        Some((playing, file)) => posed_worlds(&loaded.model, &file.pack, &playing.motion.pose(file.pack.joints.len(), self.frame.floor())),
+                        None => rest_worlds(bones),
+                    };
+                    let places: Vec<[f32; 3]> = worlds.iter().map(|world| world.point([0.0; 3])).collect();
+                    let parents: Vec<Option<usize>> = bones.iter().map(|bone| bone.parent).collect();
+                    sango_core::render::draw_skeleton(&mut pixels, size, &self.camera, frame, &places, &parents);
+                }
                 let image = egui::ColorImage::from_rgba_unmultiplied([size, size], &pixels);
                 if let Some(old) = self.picture.take() {
                     self.retired.keep(old);
@@ -898,11 +933,10 @@ impl ModelTab {
         }
     }
 
-    /// The form, the colors, the numbers, and the list of pictures.
+    /// The model: its form, its colors and its files, then what goes with it (effect, Egg, glow).
     fn side(&mut self, ui: &mut egui::Ui, species: usize, available: &[Variant]) {
-        let wide = ui.available_width() >= SIDE_TWO_CARDS;
-        ui.set_width(if wide { SIDE_TWO_CARDS } else { SIDE_WIDTH });
         widget::card(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.label(widget::title("Model"));
             // The form is the one of the menu at the top of the page. Only the female model of the normal form has a choice of its own
             // (a form that belongs to the females shows it, and has no choice).
@@ -916,28 +950,24 @@ impl ModelTab {
                 if widget::checkbox(ui, &mut self.camera.outline, "Outline").changed() {
                     self.dirty = true;
                 }
-                if widget::checkbox(ui, &mut self.show_box, "Collision box").on_hover_text("Draws the box of the collisions in red (set in Colors and numbers).").changed() {
+                if widget::checkbox(ui, &mut self.show_box, "Hitbox").on_hover_text("Draws the hitbox in red (set in Colors and numbers).").changed() {
+                    self.dirty = true;
+                }
+                if widget::checkbox(ui, &mut self.show_skeleton, "Skeleton").on_hover_text("Draws the bones of the model, and a point at each one.").changed() {
                     self.dirty = true;
                 }
             });
             self.actions_row(ui, species);
         });
-        ui.add_space(8.0);
-        if wide {
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| self.idle_card(ui, species));
-                ui.vertical(|ui| self.egg_card(ui, species));
-            });
-        } else {
-            self.idle_card(ui, species);
-            ui.add_space(8.0);
-            self.egg_card(ui, species);
+        if let Some((ok, message)) = &self.status {
+            ui.label(egui::RichText::new(message).color(if *ok { color::GREEN } else { color::ROSE }).size(13.5));
         }
         ui.add_space(8.0);
-        self.glow_card(ui, species);
-        self.settings_card(ui, species);
-        self.motions(ui);
+        self.idle_card(ui, species);
         ui.add_space(8.0);
+        self.egg_card(ui, species);
+        ui.add_space(8.0);
+        self.glow_card(ui, species);
         self.pictures(ui);
     }
 
@@ -970,6 +1000,7 @@ impl ModelTab {
         let Some((_, _, Some(motion), on)) = self.glow else { return };
         let mut now = on;
         widget::card(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(widget::title("Glow"));
                 widget::help(ui, "This Pokémon lights a part of its body when it attacks, and not when it waits. With this setting the part stays lit while the Pokémon waits. Studio changes the waiting motions of the model on the SD card. Restart the game to see it.");
@@ -1108,6 +1139,7 @@ impl ModelTab {
         let mut remove = false;
         let mut write_again = false;
         widget::card(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(widget::title("Egg design"));
                 widget::help(ui, "The model and the icon that the Egg of this species shows, in place of the Egg of the game, also when it hatches. It can be the model of any species, or an Egg model that a pack added. The button Write the hatching Egg makes the file of the hatching sequence again, after the model of the design changed.");
@@ -1211,6 +1243,7 @@ impl ModelTab {
         let mut remove = false;
         let length = self.idle_played.as_ref().map(|played| played.length);
         widget::card(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(widget::title("Idle effect"));
                 widget::help(ui, "An effect that stays on this Pokémon while it waits in a battle: when you choose a move, look in the bag or choose another Pokémon. It is hidden while a move plays.");
@@ -1472,6 +1505,7 @@ impl ModelTab {
         }
         let mut chosen: Option<Option<(bool, usize)>> = None;
         widget::card(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.label(widget::title("Motion"));
             if entries.is_empty() {
                 ui.label(widget::hint("This model has no motion in the archive."));
@@ -1551,35 +1585,38 @@ impl ModelTab {
         self.focus = Some(frame_of(&poses));
     }
 
-    /// The list of the pictures of the model, with a small view of each.
+    /// The pictures of the model, small: the pointer on one shows its name and its size.
     fn pictures(&mut self, ui: &mut egui::Ui) {
         let Some(loaded) = &self.loaded else { return };
         widget::card(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.label(widget::title("Pictures"));
-            egui::ScrollArea::vertical().id_salt("model_pictures").max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
-                for texture in &loaded.textures {
-                    ui.horizontal(|ui| {
+            egui::ScrollArea::vertical().id_salt("model_pictures").max_height(188.0).auto_shrink([false, true]).show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for texture in &loaded.textures {
                         let handle = self.thumbnails.entry(texture.name.clone()).or_insert_with(|| {
                             let image = egui::ColorImage::from_rgba_unmultiplied([texture.width, texture.height], &texture.rgba);
                             sango_ui::textures::load(ui.ctx(), format!("model_picture_{}", texture.name), image, egui::TextureOptions::LINEAR)
                         });
-                        let side = 56.0;
-                        let (rect, _) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
+                        let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(56.0), egui::Sense::hover());
                         ui.painter().rect_filled(rect, egui::Rounding::same(6.0), color::SURFACE_STRONG);
                         let full = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
                         ui.painter().image(handle.id(), rect.shrink(2.0), full, egui::Color32::WHITE);
-                        ui.vertical(|ui| {
-                            ui.label(egui::RichText::new(&texture.name).strong());
-                            ui.label(widget::hint(&format!("{} × {} pixels", texture.width, texture.height)));
-                        });
-                    });
-                }
+                        response.on_hover_text(format!("{}
+{} × {} pixels", texture.name, texture.width, texture.height));
+                    }
+                });
             });
         });
-        if let Some((ok, message)) = &self.status {
-            ui.label(egui::RichText::new(message).color(if *ok { color::GREEN } else { color::ROSE }).size(13.5));
-        }
     }
+}
+
+/// A column of the page, of a fixed width, with its cards one under the other.
+fn column(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui)) {
+    ui.vertical(|ui| {
+        ui.set_width(width);
+        add(ui);
+    });
 }
 
 #[cfg(test)]
@@ -1887,7 +1924,8 @@ mod test {
 
         // Reset: the third button of the row.
         press(&mut tab, &[ArrowDown, ArrowRight, ArrowRight, egui::Key::Enter]);
-        assert!(tab.job.is_some(), "the keys start the reset: {:?}", tab.status);
+        // The reset is short: it can be done before this line.
+        assert!(tab.job.is_some() || tab.status.as_ref().is_some_and(|(_, message)| message.starts_with("The first model is back")), "the keys start the reset: {:?}", tab.status);
         wait(&mut tab);
         assert!(tab.status.as_ref().is_some_and(|(ok, _)| *ok), "{:?}", tab.status);
         drop(guard);

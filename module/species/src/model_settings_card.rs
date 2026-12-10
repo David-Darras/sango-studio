@@ -14,7 +14,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 //! The card of the settings of a model: the colors of the shiny Pokémon (the flames and the gas change by them) and the numbers of the
-//! model (height, collisions, camera, waiting motions). See `sango_core::model_settings` for the file.
+//! model (height, hitbox, camera, waiting motions). See `sango_core::model_settings` for the file.
 
 use sango_core::model_settings::{ColorChange, ModelNumbers};
 use sango_pack::library::{BaseColor, ModelEdit};
@@ -59,7 +59,7 @@ impl SettingsCard {
         SettingsCard { key, original, numbers, changes, applied: edit.cloned(), touched: None, tab: 0, new_material: 0, new_constant: 3, base_changes: edit.and_then(|e| e.base_colors.clone()).unwrap_or_default() }
     }
 
-    /// The numbers that the card shows (the box of the collisions is drawn from them).
+    /// The numbers that the card shows (the hitbox is drawn from them).
     pub fn numbers(&self) -> &ModelNumbers {
         &self.numbers
     }
@@ -108,9 +108,10 @@ impl SettingsCard {
     pub fn show(&mut self, ui: &mut egui::Ui, materials: &[String], bases: &Bases, shiny: bool) -> Action {
         let mut action = Action::Nothing;
         widget::card(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(widget::title("Colors and numbers"));
-                widget::help(ui, "Colors: the colors of the model. When Shiny is ticked, the colors of the shiny Pokémon: the game adds them to the normal colors. The flames of Ponyta and the gas of Gastly are made this way. Numbers: the height, the size, the collisions, the camera of the Pokédex and of the Pokémon-Amie and the chances of the waiting motions. Studio writes the files on the SD card by itself. Restart the game to see them.");
+                widget::help(ui, "Colors: the colors of the model. When Shiny is ticked, the colors of the shiny Pokémon: the game adds them to the normal colors. The flames of Ponyta and the gas of Gastly are made this way. Numbers: the height, the size, the hitbox, the camera of the Pokédex and of the Pokémon-Amie and the chances of the waiting motions. Studio writes the files on the SD card by itself. Restart the game to see them.");
             });
             widget::tabs(ui, "model_settings_tab", &["Colors", "Numbers"], &mut self.tab);
             ui.add_space(4.0);
@@ -204,7 +205,7 @@ impl SettingsCard {
         if bases.is_empty() {
             ui.label(widget::hint("This model has no constant color."));
         }
-        egui::ScrollArea::vertical().max_height(220.0).id_salt("model_base_colors").show(ui, |ui| {
+        egui::ScrollArea::vertical().max_height(520.0).id_salt("model_base_colors").show(ui, |ui| {
             for (place, (material, constant, original)) in bases.iter().enumerate() {
                 let current = base_of(&self.base_changes, bases, material, *constant);
                 let mut target = current;
@@ -240,7 +241,7 @@ impl SettingsCard {
             ui.label("Height (cm)");
             widget::spin(ui, &mut n.height, 1.0, 2000.0);
             ui.label("Displayed height (cm)");
-            widget::spin(ui, &mut n.display_height, 1.0, 2000.0);
+            widget::spin(ui, &mut n.display_height, 0.0, 2000.0);
         });
         ui.horizontal(|ui| {
             ui.label("Size");
@@ -253,7 +254,7 @@ impl SettingsCard {
             sango_ui::focus::combo_arrows(ui, &combo.response, &mut size, &[0, 1, 2]);
             n.size = size;
         });
-        for (label, values) in [("Collision box, lowest corner", &mut n.box_min), ("Collision box, highest corner", &mut n.box_max)] {
+        for (label, values) in [("Hitbox, lowest corner", &mut n.box_min), ("Hitbox, highest corner", &mut n.box_max)] {
             ui.horizontal(|ui| {
                 ui.label(label);
                 for value in values.iter_mut() {
