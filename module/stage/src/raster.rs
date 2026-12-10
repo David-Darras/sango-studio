@@ -19,7 +19,7 @@
 use crate::math::{self, V3};
 use sango_core::model::{Model, Texture};
 use sango_core::posing::Affine;
-use sango_core::render::{blend, depth_passes, Surface};
+use sango_core::render::{blend, depth_passes, draw_in_picture, has_chip_materials, Picture, Surface};
 use sango_effect::View;
 use std::collections::HashMap;
 
@@ -153,10 +153,36 @@ fn determinant(matrix: &Affine) -> f32 {
     m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
 }
 
+/// Draws the model of a Pokémon as the game draws it (see `sango_core::render::draw_in_picture`).
+fn draw_pokemon(canvas: &mut Canvas, view: &View, item: &Item) {
+    let (tint, strength) = match item.shade {
+        Shade::Pokemon { tint, strength } => (tint, strength),
+        _ => ([0.0; 3], 0.0),
+    };
+    let seen_of = |p: V3| [math::dot(p, view.right), math::dot(p, view.up), math::dot(p, view.forward)];
+    let point = |p: [f32; 3]| seen_of(math::sub(item.matrix.point(p), view.eye));
+    let direction = |n: [f32; 3]| seen_of(math::normalized(item.matrix.direction(n)));
+    let seen = sango_core::render::Seen { point: &point, direction: &direction, focal: view.focal * canvas.height as f32, near: view.near, mirrored: determinant(&item.matrix) < 0.0, tint: (tint, strength) };
+    draw_in_picture(item.model, item.textures, &seen, Picture { width: canvas.width, height: canvas.height, color: &mut canvas.color, depth: &mut canvas.depth });
+}
+
 /// Draws some models: the meshes that replace what is behind them first, then the ones that are mixed with it.
 pub fn draw(canvas: &mut Canvas, view: &View, items: &[Item]) {
     let (width, height) = (canvas.width, canvas.height);
     if width == 0 || height == 0 || items.is_empty() {
+        return;
+    }
+    // The Pokémon come after the other models: they have their own way of drawing.
+    let (pokemon, items): (Vec<&Item>, Vec<&Item>) = items.iter().partition(|item| matches!(item.shade, Shade::Pokemon { .. }) && has_chip_materials(item.model));
+    draw_plain(canvas, view, &items);
+    for item in pokemon {
+        draw_pokemon(canvas, view, item);
+    }
+}
+
+fn draw_plain(canvas: &mut Canvas, view: &View, items: &[&Item]) {
+    let (width, height) = (canvas.width, canvas.height);
+    if items.is_empty() {
         return;
     }
     let focal = view.focal * height as f32;
@@ -301,9 +327,9 @@ mod test {
     use sango_core::model::{Material, Mesh, RenderState, Unit, Vertex};
 
     fn square(size: f32, depth: f32, cull: u8) -> Model {
-        let corner = |x: f32, y: f32| Vertex { position: [x * size, y * size, depth], normal: [0.0, 0.0, -1.0], uv: [0.0; 2], color: [255; 4], bones: [0; 4], weights: [0.0; 4], rest: [[0.0; 3]; 2] };
+        let corner = |x: f32, y: f32| Vertex { position: [x * size, y * size, depth], normal: [0.0, 0.0, -1.0], uv: [0.0; 2], color: [255; 4], bones: [0; 4], weights: [0.0; 4], rest: [[0.0; 3]; 2], tangent: [0.0; 3], uv1: [0.0; 2], uv2: [0.0; 2] };
         let material = Material { name: "plain".into(), texture: String::new(), texture_scale: [1.0; 2], texture_translation: [0.0; 2], texture_wrap: [2; 2], transparent: false, unlit: false, units: <[Unit; 3]>::default(), stages: Vec::new(), glow_base: None, state: RenderState { cull, ..Default::default() }, buffer_color: [0; 4], colour_slots: [0; 6], gpu: None };
-        let mesh = Mesh { material: 0, vertices: vec![corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)], triangles: vec![[0, 1, 2], [0, 2, 3]], node: String::new(), hidden: false };
+        let mesh = Mesh { material: 0, vertices: vec![corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)], triangles: vec![[0, 1, 2], [0, 2, 3]], node: String::new(), hidden: false, order: 0, switches: 0 };
         Model { bones: Vec::new(), materials: vec![material], meshes: vec![mesh] }
     }
 

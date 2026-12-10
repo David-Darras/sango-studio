@@ -457,7 +457,7 @@ impl Viewer {
             let colour = if selected { [255, 235, 40, 210] } else { b.colour };
             let centre = [(b.low[0] + b.high[0]) / 2.0, (b.low[1] + b.high[1]) / 2.0];
             let y = b.height + 1.5;
-            let v = |x: f32, y: f32, z: f32| Vertex { position: [x, y, z], uv: [0.0, 0.0], colour };
+            let v = |x: f32, y: f32, z: f32| Vertex { position: [x, y, z], uv: [0.0, 0.0], colour, ..Default::default() };
             let (a, b2, c, d) = (v(b.low[0], y, b.low[1]), v(b.high[0], y, b.low[1]), v(b.high[0], y, b.high[1]), v(b.low[0], y, b.high[1]));
             out.extend_from_slice(&[a, b2, c, a, c, d]);
             // A pole, so that the event can be seen from far.
@@ -484,7 +484,7 @@ impl Viewer {
                         let (z0, z1) = (events::tile_to_local(d.z / events::TILE - 0.5, row), events::tile_to_local(d.z / events::TILE + 0.5, row));
                         let colour = Kind::Prop.colour(0);
                         let y = d.y + 1.5;
-                        let v = |x: f32, y: f32, z: f32| Vertex { position: [x, y, z], uv: [0.0, 0.0], colour };
+                        let v = |x: f32, y: f32, z: f32| Vertex { position: [x, y, z], uv: [0.0, 0.0], colour, ..Default::default() };
                         out.extend_from_slice(&[v(x0, y, z0), v(x1, y, z0), v(x1, y, z1), v(x0, y, z0), v(x1, y, z1), v(x0, y, z1)]);
                         let (mx, mz) = ((x0 + x1) / 2.0, (z0 + z1) / 2.0);
                         for (dx, dz) in [(1.6, 0.0), (0.0, 1.6)] {
@@ -641,6 +641,7 @@ impl Viewer {
                                     position: [centre[0] + x * cos + z * sin, d.y + y, centre[1] - x * sin + z * cos],
                                     uv: mesh.uvs.get(v).copied().unwrap_or([0.0, 0.0]),
                                     colour: [255; 4],
+                                    ..Default::default()
                                 }
                             })
                             .collect();
@@ -682,6 +683,7 @@ impl Viewer {
                         position: [centre[0] + p[0] * cos + p[2] * sin, ground + p[1], centre[1] - p[0] * sin + p[2] * cos],
                         uv: mesh.uvs.get(v).copied().unwrap_or([0.0, 0.0]),
                         colour: [255; 4],
+                        ..Default::default()
                     })
                     .collect();
                 let count = vertices.len() as u32;
@@ -1270,7 +1272,7 @@ impl Viewer {
         {
             let mut renderer = state.renderer.write();
             let Some(gpu) = renderer.callback_resources.get_mut::<Gpu>() else { return };
-            gpu.neighbours = make_gpu_meshes(&state.device, &state.queue, &gpu.picture_layout, &gpu.sampler, &shifted, &textures);
+            gpu.neighbours = make_gpu_meshes(&state.device, &state.queue, &gpu.picture_layout, &shifted, &textures);
         }
         // The marks of the objects of the blocks around come with the blocks.
         self.refresh_events(frame);
@@ -2256,7 +2258,7 @@ fn object_marks(editor: &crate::editor::Editor, offset: [f32; 2], selected: &[us
         let (low, high) = editor.instance_bounds(i);
         let colour = if selected.contains(&i) { [255, 235, 40, 150] } else { [70, 150, 255, 110] };
         let y = low[1] + 1.5;
-        let v = |x: f32, y: f32, z: f32| Vertex { position: [x + offset[0], y, z + offset[1]], uv: [0.0, 0.0], colour };
+        let v = |x: f32, y: f32, z: f32| Vertex { position: [x + offset[0], y, z + offset[1]], uv: [0.0, 0.0], colour, ..Default::default() };
         let (a, b, c, d) = (v(low[0], y, low[2]), v(high[0], y, low[2]), v(high[0], y, high[2]), v(low[0], y, high[2]));
         out.extend_from_slice(&[a, b, c, a, c, d]);
         let (mx, mz) = ((low[0] + high[0]) / 2.0, (low[2] + high[2]) / 2.0);

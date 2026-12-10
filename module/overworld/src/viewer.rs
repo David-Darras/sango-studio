@@ -25,7 +25,7 @@ use eframe::egui_wgpu::{self, wgpu};
 use glam::{Mat4, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
-use crate::bch::{Mesh, Texture};
+use crate::bch::{Look, Mix, Mesh, Texture};
 use crate::data::picture_of;
 use crate::editor::{Editor, Instance};
 use crate::events::{self, MapEvents};
@@ -41,38 +41,179 @@ struct Uniforms { matrix: mat4x4<f32>, params: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(1) @binding(0) var picture: texture_2d<f32>;
 @group(1) @binding(1) var smp: sampler;
+// A step of the mix of a material (see `sango_core::model::Stage`).
+struct Step { color: vec4<u32>, color_operand: vec4<u32>, alpha: vec4<u32>, alpha_operand: vec4<u32>, save: vec4<u32>, constant: vec4<f32> };
+// test: how the opacity is compared (0 no test), with what, 1 for a model that takes a light, 1 for an opaque one.
+// counts: the number of steps, 0 for a material with one picture. place: scale and translation of each picture.
+// positions: the texture position that each picture reads.
+struct Look { test: vec4<f32>, counts: vec4<u32>, buffer: vec4<f32>, place: array<vec4<f32>, 3>, positions: vec4<u32>, steps: array<Step, 6> };
+@group(1) @binding(2) var<uniform> look: Look;
+@group(1) @binding(3) var picture1: texture_2d<f32>;
+@group(1) @binding(4) var smp1: sampler;
+@group(1) @binding(5) var picture2: texture_2d<f32>;
+@group(1) @binding(6) var smp2: sampler;
 
 struct Out {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
     @location(2) world: vec3<f32>,
+    @location(3) uv1: vec2<f32>,
+    @location(4) uv2: vec2<f32>,
 };
 
 @vertex
-fn vs(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) color: vec4<f32>) -> Out {
+fn vs(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) color: vec4<f32>, @location(3) uv1: vec2<f32>, @location(4) uv2: vec2<f32>) -> Out {
     var out: Out;
     out.position = u.matrix * vec4<f32>(position, 1.0);
     out.uv = uv;
     out.color = color;
     out.world = position;
+    out.uv1 = uv1;
+    out.uv2 = uv2;
     return out;
+}
+
+// Where a picture is read: its texture position, scaled and moved.
+fn at(in: Out, unit: u32) -> vec2<f32> {
+    let number = look.positions[unit];
+    let uv = select(select(in.uv, in.uv1, number == 1u), in.uv2, number == 2u);
+    let placed = look.place[unit].xy * (uv - look.place[unit].zw);
+    return vec2<f32>(placed.x, select(1.0 - placed.y, placed.y, u.params.x > 0.5));
+}
+
+fn picked(value: vec4<f32>, operand: u32) -> vec3<f32> {
+    var out = value.rgb;
+    switch operand & 14u {
+        case 2u: { out = value.aaa; }
+        case 4u: { out = value.rrr; }
+        case 8u: { out = value.ggg; }
+        case 12u: { out = value.bbb; }
+        default: {}
+    }
+    return select(out, vec3<f32>(1.0) - out, (operand & 1u) != 0u);
+}
+
+fn picked_alpha(value: vec4<f32>, operand: u32) -> f32 {
+    var out = value.a;
+    switch operand & 6u {
+        case 2u: { out = value.r; }
+        case 4u: { out = value.g; }
+        case 6u: { out = value.b; }
+        default: {}
+    }
+    return select(out, 1.0 - out, (operand & 1u) != 0u);
+}
+
+fn mixed(mode: u32, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> vec3<f32> {
+    var out = a;
+    switch mode {
+        case 1u: { out = a * b; }
+        case 2u: { out = a + b; }
+        case 3u: { out = a + b - vec3<f32>(0.5); }
+        case 4u: { out = a * c + b * (vec3<f32>(1.0) - c); }
+        case 5u: { out = a - b; }
+        case 6u, 7u: { out = vec3<f32>(dot(a - vec3<f32>(0.5), b - vec3<f32>(0.5)) * 4.0); }
+        case 8u: { out = a * b + c; }
+        case 9u: { out = min(a + b, vec3<f32>(1.0)) * c; }
+        default: {}
+    }
+    return clamp(out, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+// The color of a pixel before the tests: the one picture times the color of the vertex, or the steps of the material.
+fn color_of(in: Out) -> vec4<f32> {
+    let first = textureSample(picture, smp, at(in, 0u));
+    let second = textureSample(picture1, smp1, at(in, 1u));
+    let third = textureSample(picture2, smp2, at(in, 2u));
+    if (look.counts.x == 0u) {
+        return first * in.color;
+    }
+    var previous = in.color;
+    var buffer = vec4<f32>(0.0);
+    var next_buffer = look.buffer;
+    for (var number = 0u; number < look.counts.x; number++) {
+        let step = look.steps[number];
+        var color: array<vec3<f32>, 3>;
+        var alpha: array<f32, 3>;
+        for (var k = 0u; k < 3u; k++) {
+            var sources = array<u32, 2>(step.color[k], step.alpha[k]);
+            var values: array<vec4<f32>, 2>;
+            for (var which = 0u; which < 2u; which++) {
+                var value = vec4<f32>(0.0);
+                switch sources[which] {
+                    case 0u: { value = in.color; }
+                    // The maps have no light of their own: a step that takes it keeps its color.
+                    case 1u: { value = vec4<f32>(1.0); }
+                    case 3u: { value = first; }
+                    case 4u: { value = second; }
+                    case 5u: { value = third; }
+                    case 13u: { value = buffer; }
+                    case 14u: { value = step.constant; }
+                    case 15u: { value = previous; }
+                    default: {}
+                }
+                values[which] = value;
+            }
+            color[k] = picked(values[0], step.color_operand[k]);
+            alpha[k] = picked_alpha(values[1], step.alpha_operand[k]);
+        }
+        let rgb = mixed(step.color.w, color[0], color[1], color[2]);
+        var opacity = mixed(step.alpha.w, vec3<f32>(alpha[0]), vec3<f32>(alpha[1]), vec3<f32>(alpha[2])).x;
+        if (step.color.w == 7u) {
+            opacity = rgb.x;
+        }
+        let result = vec4<f32>(min(rgb * f32(1u << step.color_operand.w), vec3<f32>(1.0)), min(opacity * f32(1u << step.alpha_operand.w), 1.0));
+        // A saved value is seen by the steps from the second one after it.
+        buffer = next_buffer;
+        if (number < 4u && number + 1u < look.counts.x) {
+            if (look.steps[number + 1u].save.x != 0u) {
+                next_buffer = vec4<f32>(result.rgb, next_buffer.a);
+            }
+            if (look.steps[number + 1u].save.y != 0u) {
+                next_buffer.a = result.a;
+            }
+        }
+        previous = result;
+    }
+    return previous;
 }
 
 @fragment
 fn fs(in: Out) -> @location(0) vec4<f32> {
-    let v = select(1.0 - in.uv.y, in.uv.y, u.params.x > 0.5);
-    let texel = textureSample(picture, smp, vec2<f32>(in.uv.x, v));
-    if (texel.a < 0.5) {
+    let shaded = color_of(in);
+    // The light of a map is in the colors of its vertices. Only the models of the characters take one here, to be read.
+    let normal = normalize(cross(dpdx(in.world), dpdy(in.world)));
+    let value = round(shaded.a * 255.0);
+    let other = look.test.y;
+    var passed = true;
+    switch i32(look.test.x) {
+        case 2: { passed = value == other; }
+        case 3: { passed = value != other; }
+        case 4: { passed = value < other; }
+        case 5: { passed = value <= other; }
+        case 6: { passed = value > other; }
+        case 7: { passed = value >= other; }
+        default: {}
+    }
+    if (!passed) {
         discard;
     }
-    let normal = normalize(cross(dpdx(in.world), dpdy(in.world)));
-    let light = 0.6 + 0.4 * abs(dot(normal, normalize(vec3<f32>(0.4, 1.0, 0.3))));
-    var rgb = texel.rgb * in.color.rgb * light;
+    let light = select(1.0, 0.6 + 0.4 * abs(dot(normal, normalize(vec3<f32>(0.4, 1.0, 0.3)))), look.test.z > 0.5);
+    var rgb = shaded.rgb * light;
     if (u.params.y > 0.5) {
         rgb = mix(rgb, vec3<f32>(1.0, 0.85, 0.2), 0.55);
     }
-    return vec4<f32>(rgb, 1.0);
+    return vec4<f32>(rgb, select(shaded.a, 1.0, look.test.w > 0.5));
+}
+
+// The parts of a mixed mesh that hide what is behind them (a rock): only their depth is kept.
+@fragment
+fn fs_solid(in: Out) -> @location(0) vec4<f32> {
+    if (color_of(in).a < 0.9) {
+        discard;
+    }
+    return vec4<f32>(0.0);
 }
 "#;
 
@@ -101,11 +242,13 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
 "#;
 
 #[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct Vertex {
     position: [f32; 3],
     uv: [f32; 2],
     colour: [u8; 4],
+    uv1: [f32; 2],
+    uv2: [f32; 2],
 }
 
 mod chrome;
@@ -146,6 +289,7 @@ struct GpuMesh {
     indices: wgpu::Buffer,
     index_count: u32,
     picture: wgpu::BindGroup,
+    mix: Mix,
 }
 
 /// The triangles of the selected object in one mesh.
@@ -158,6 +302,11 @@ struct Highlight {
 struct Gpu {
     pipeline: wgpu::RenderPipeline,
     overlay: wgpu::RenderPipeline,
+    /// The pipelines of the meshes that are seen through, and of the ones that are added.
+    through: wgpu::RenderPipeline,
+    added: wgpu::RenderPipeline,
+    /// Writes the depth of the solid parts of the meshes that are seen through.
+    solid: wgpu::RenderPipeline,
     uniform: wgpu::Buffer,
     uniform_group: wgpu::BindGroup,
     highlight_uniform: wgpu::Buffer,
@@ -185,6 +334,8 @@ fn buffers(device: &wgpu::Device, mesh: &Mesh) -> (wgpu::Buffer, wgpu::Buffer, u
             position: mesh.positions[i],
             uv: mesh.uvs.get(i).copied().unwrap_or([0.0, 0.0]),
             colour: mesh.colors.get(i).copied().unwrap_or([255; 4]),
+            uv1: mesh.uvs1.get(i).or(mesh.uvs.get(i)).copied().unwrap_or([0.0, 0.0]),
+            uv2: mesh.uvs2.get(i).or(mesh.uvs.get(i)).copied().unwrap_or([0.0, 0.0]),
         })
         .collect();
     let indices: Vec<u32> = mesh.indices.iter().copied().filter(|&i| (i as usize) < count).collect();
@@ -258,14 +409,7 @@ impl Gpu {
                     &pixels,
                 );
                 let view = picture.create_view(&Default::default());
-                let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: None,
-                    layout: &self.picture_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-                    ],
-                });
+                let group = picture_group(device, &self.picture_layout, [&view; 3], [&self.sampler; 3], &look_words(&Look::default(), true));
                 self.placed_pictures.insert(item.key.clone(), group);
             }
             let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -337,12 +481,28 @@ impl egui_wgpu::CallbackTrait for SceneCallback {
     ) {
         let Some(gpu) = resources.get::<Gpu>() else { return };
         let shown = |i: usize| self.visible.get(i).copied().unwrap_or(true);
-        pass.set_pipeline(&gpu.pipeline);
         pass.set_bind_group(0, &gpu.uniform_group, &[]);
-        for (i, mesh) in gpu.meshes.iter().enumerate() {
-            if !shown(i) || mesh.index_count == 0 {
-                continue;
+        // The opaque meshes first: the others are mixed with what is already there.
+        for mix in [Mix::Opaque, Mix::Through, Mix::Added] {
+            pass.set_pipeline(match mix {
+                Mix::Opaque => &gpu.pipeline,
+                Mix::Through => &gpu.through,
+                Mix::Added => &gpu.added,
+            });
+            let own = gpu.meshes.iter().enumerate().filter(|&(i, _)| shown(i)).map(|(_, mesh)| mesh);
+            let around = gpu.neighbours.iter().filter(|_| self.show_neighbours);
+            for mesh in own.chain(around).filter(|mesh| mesh.mix == mix && mesh.index_count > 0) {
+                pass.set_bind_group(1, &mesh.picture, &[]);
+                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..mesh.index_count, 0, 0..1);
             }
+        }
+        // The solid parts of the mixed meshes hide the squares of the tiles that are under them.
+        pass.set_pipeline(&gpu.solid);
+        let own = gpu.meshes.iter().enumerate().filter(|&(i, _)| shown(i)).map(|(_, mesh)| mesh);
+        let around = gpu.neighbours.iter().filter(|_| self.show_neighbours);
+        for mesh in own.chain(around).filter(|mesh| mesh.mix == Mix::Through && mesh.index_count > 0) {
             pass.set_bind_group(1, &mesh.picture, &[]);
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
             pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -354,19 +514,6 @@ impl egui_wgpu::CallbackTrait for SceneCallback {
                 pass.set_bind_group(0, &gpu.uniform_group, &[]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
                 pass.draw(0..*count, 0..1);
-            }
-        }
-        if self.show_neighbours {
-            pass.set_pipeline(&gpu.pipeline);
-            pass.set_bind_group(0, &gpu.uniform_group, &[]);
-            for mesh in &gpu.neighbours {
-                if mesh.index_count == 0 {
-                    continue;
-                }
-                pass.set_bind_group(1, &mesh.picture, &[]);
-                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..mesh.index_count, 0, 0..1);
             }
         }
         if self.show_events {
@@ -429,34 +576,24 @@ fn build_gpu(state: &egui_wgpu::RenderState, meshes: &[(usize, Mesh)], textures:
             count: None,
         }],
     });
-    let picture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: None,
-        entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
-        ],
-    });
+    let seen = wgpu::ShaderStages::FRAGMENT;
+    let texture = wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension: wgpu::TextureViewDimension::D2,
+        multisampled: false,
+    };
+    let sampler_kind = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+    let uniform = wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None };
+    let kinds = [texture, sampler_kind, uniform, texture, sampler_kind, texture, sampler_kind];
+    let entries: Vec<wgpu::BindGroupLayoutEntry> = kinds.into_iter().enumerate().map(|(binding, ty)| wgpu::BindGroupLayoutEntry { binding: binding as u32, visibility: seen, ty, count: None }).collect();
+    let picture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &entries });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: None,
         bind_group_layouts: &[&uniform_layout, &picture_layout],
         push_constant_ranges: &[],
     });
-    let attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Unorm8x4];
-    let make_pipeline = |compare: wgpu::CompareFunction| {
+    let attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Unorm8x4, 3 => Float32x2, 4 => Float32x2];
+    let make_pipeline = |compare: wgpu::CompareFunction, blend: Option<wgpu::BlendState>| {
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("sango editor"),
             layout: Some(&layout),
@@ -474,12 +611,12 @@ fn build_gpu(state: &egui_wgpu::RenderState, meshes: &[(usize, Mesh)], textures:
                 module: &module,
                 entry_point: "fs",
                 compilation_options: Default::default(),
-                targets: &[Some(state.target_format.into())],
+                targets: &[Some(wgpu::ColorTargetState { format: state.target_format, blend, write_mask: wgpu::ColorWrites::ALL })],
             }),
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: true,
+                depth_write_enabled: blend.is_none(),
                 depth_compare: compare,
                 stencil: Default::default(),
                 bias: Default::default(),
@@ -489,9 +626,51 @@ fn build_gpu(state: &egui_wgpu::RenderState, meshes: &[(usize, Mesh)], textures:
             cache: None,
         })
     };
-    let pipeline = make_pipeline(wgpu::CompareFunction::Less);
+    let make_depth_pipeline = || {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sango editor"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: "vs",
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<Vertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &attributes,
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: "fs_solid",
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: state.target_format, blend: None, write_mask: wgpu::ColorWrites::empty() })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::LessEqual,
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        })
+    };
+    let pipeline = make_pipeline(wgpu::CompareFunction::Less, None);
+    // The opacity of the picture of the window stays: only the colors are mixed.
+    let keep = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
+    let mixed = |behind: wgpu::BlendFactor| {
+        let color = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::SrcAlpha, dst_factor: behind, operation: wgpu::BlendOperation::Add };
+        make_pipeline(wgpu::CompareFunction::LessEqual, Some(wgpu::BlendState { color, alpha: keep }))
+    };
+    let through = mixed(wgpu::BlendFactor::OneMinusSrcAlpha);
+    let added = mixed(wgpu::BlendFactor::One);
+    let solid = make_depth_pipeline();
     // The selected object is drawn again on the same triangles.
-    let overlay = make_pipeline(wgpu::CompareFunction::LessEqual);
+    let overlay = make_pipeline(wgpu::CompareFunction::LessEqual, None);
     let tiles_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("sango editor tiles"),
         source: wgpu::ShaderSource::Wgsl(TILES_SHADER.into()),
@@ -560,10 +739,13 @@ fn build_gpu(state: &egui_wgpu::RenderState, meshes: &[(usize, Mesh)], textures:
         ..Default::default()
     });
 
-    let gpu_meshes = make_gpu_meshes(device, queue, &picture_layout, &sampler, meshes, textures);
+    let gpu_meshes = make_gpu_meshes(device, queue, &picture_layout, meshes, textures);
     Gpu {
         pipeline,
         overlay,
+        through,
+        added,
+        solid,
         uniform,
         uniform_group,
         highlight_uniform,
@@ -581,26 +763,65 @@ fn build_gpu(state: &egui_wgpu::RenderState, meshes: &[(usize, Mesh)], textures:
     }
 }
 
+/// The numbers that the shader reads for a material: see `Look` in the shader.
+fn look_words(look: &Look, light: bool) -> Vec<[u32; 4]> {
+    let (test, value) = look.alpha_test.unwrap_or((0, 0));
+    let flag = |on: bool| if on { 1.0f32 } else { 0.0 };
+    let floats = |v: [f32; 4]| v.map(f32::to_bits);
+    let bytes = |v: [u8; 3], last: u8| [u32::from(v[0]), u32::from(v[1]), u32::from(v[2]), u32::from(last)];
+    let (count, buffer) = look.layers.map_or((0, [0; 4]), |(_, count, buffer)| (count, buffer));
+    let mut words = vec![
+        floats([f32::from(test), f32::from(value), flag(light), flag(look.mix == Mix::Opaque)]),
+        [count as u32, 0, 0, 0],
+        floats(buffer.map(|c| f32::from(c) / 255.0)),
+    ];
+    words.extend(look.place.map(floats));
+    words.push(bytes(look.positions, 0));
+    for number in 0..6 {
+        match look.layers {
+            Some((steps, _, _)) => {
+                let step = steps[number];
+                words.push(bytes(step.color_source, step.color_mode));
+                words.push(bytes(step.color_operand, step.color_scale.min(2)));
+                words.push(bytes(step.alpha_source, step.alpha_mode));
+                words.push(bytes(step.alpha_operand, step.alpha_scale.min(2)));
+                words.push([u32::from(step.save_color), u32::from(step.save_alpha), 0, 0]);
+                words.push(floats(step.constant.map(|c| f32::from(c) / 255.0)));
+            }
+            None => words.extend([[0; 4]; 6]),
+        }
+    }
+    words
+}
+
+/// The pictures of a mesh with its way of being drawn.
+fn picture_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, views: [&wgpu::TextureView; 3], samplers: [&wgpu::Sampler; 3], words: &[[u32; 4]]) -> wgpu::BindGroup {
+    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(words), usage: wgpu::BufferUsages::UNIFORM });
+    let view = wgpu::BindingResource::TextureView;
+    let sampler = wgpu::BindingResource::Sampler;
+    let resources = [view(views[0]), sampler(samplers[0]), buffer.as_entire_binding(), view(views[1]), sampler(samplers[1]), view(views[2]), sampler(samplers[2])];
+    let entries: Vec<wgpu::BindGroupEntry> = resources.into_iter().enumerate().map(|(binding, resource)| wgpu::BindGroupEntry { binding: binding as u32, resource }).collect();
+    device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &entries })
+}
+
 /// The buffers and the picture of each mesh.
 fn make_gpu_meshes(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     picture_layout: &wgpu::BindGroupLayout,
-    sampler: &wgpu::Sampler,
     meshes: &[(usize, Mesh)],
     textures: &HashMap<String, Texture>,
 ) -> Vec<GpuMesh> {
     let mut gpu_meshes = Vec::new();
-    for (_, mesh) in meshes {
-        let (vertices, indices, index_count) = buffers(device, mesh);
-        let (width, height, pixels) = match textures.get(picture_of(mesh)) {
+    let upload = |name: &str, fallback: [u8; 4]| {
+        let (width, height, pixels) = match textures.get(name) {
             Some(t) => (t.width as u32, t.height as u32, t.rgba.clone()),
-            None => (1, 1, name_colour(&mesh.material).to_vec()),
+            None => (1, 1, fallback.to_vec()),
         };
         let picture = device.create_texture_with_data(
             queue,
             &wgpu::TextureDescriptor {
-                label: Some(&mesh.material),
+                label: Some(name),
                 size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
                 mip_level_count: 1,
                 sample_count: 1,
@@ -612,16 +833,29 @@ fn make_gpu_meshes(
             wgpu::util::TextureDataOrder::LayerMajor,
             &pixels,
         );
-        let view = picture.create_view(&Default::default());
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: picture_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
-            ],
-        });
-        gpu_meshes.push(GpuMesh { vertices, indices, index_count, picture: group });
+        picture.create_view(&Default::default())
+    };
+    let sampler = |wrap: [u8; 2]| {
+        let side = |kind: u8| match kind {
+            0 | 1 => wgpu::AddressMode::ClampToEdge,
+            3 => wgpu::AddressMode::MirrorRepeat,
+            _ => wgpu::AddressMode::Repeat,
+        };
+        device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: side(wrap[0]),
+            address_mode_v: side(wrap[1]),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        })
+    };
+    for (_, mesh) in meshes {
+        let (vertices, indices, index_count) = buffers(device, mesh);
+        let [(second, second_wrap), (third, third_wrap)] = &mesh.more_pictures;
+        let views = [upload(picture_of(mesh), name_colour(&mesh.material)), upload(second, [255; 4]), upload(third, [255; 4])];
+        let samplers = [sampler(mesh.look.wrap), sampler(*second_wrap), sampler(*third_wrap)];
+        let group = picture_group(device, picture_layout, [&views[0], &views[1], &views[2]], [&samplers[0], &samplers[1], &samplers[2]], &look_words(&mesh.look, false));
+        gpu_meshes.push(GpuMesh { vertices, indices, index_count, picture: group, mix: mesh.look.mix });
     }
     gpu_meshes
 }
@@ -733,6 +967,7 @@ fn tile_squares(tiles: &[u32], (width, height): (usize, usize), heights: &[f32],
                 ],
                 uv: [0.0, 0.0],
                 colour,
+                ..Default::default()
             };
             let (a, b, c, d) = (corner(column, row), corner(column + 1, row), corner(column + 1, row + 1), corner(column, row + 1));
             out.extend_from_slice(&[a, b, c, a, c, d]);
@@ -1239,7 +1474,7 @@ impl Viewer {
         {
             let mut renderer = state.renderer.write();
             let Some(gpu) = renderer.callback_resources.get_mut::<Gpu>() else { return };
-            let made = make_gpu_meshes(&state.device, &state.queue, &gpu.picture_layout, &gpu.sampler, self.editor.meshes(), &self.textures);
+            let made = make_gpu_meshes(&state.device, &state.queue, &gpu.picture_layout, self.editor.meshes(), &self.textures);
             gpu.meshes = made;
         }
         self.rows = self

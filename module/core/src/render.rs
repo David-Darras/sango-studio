@@ -252,10 +252,12 @@ fn draw(model: &Model, textures: &HashMap<String, Texture>, camera: &Camera, fra
     let (half_x, half_y) = (width as f32 / 2.0, height as f32 / 2.0);
     // A Pokémon is drawn as the game draws it: each material says what the graphics chip does for each pixel. The other
     // models (trainers, characters, backgrounds) are drawn the simple way below.
-    if model.materials.iter().any(|material| material.gpu.as_ref().is_some_and(|gpu| gpu.vertex_color.is_some())) {
+    if has_chip_materials(model) {
         let place = |p: [f32; 3]| if camera.inside { turn_inside(p) } else { turn(p) };
-        let view = View { inside: camera.inside, near, radius, half: [half_x, half_y], scale, focal, outline: camera.outline.then_some(outline_width) };
-        return draw_chip(model, textures, &view, &place, &turn_direction, width, height);
+        let view = View { inside: camera.inside, near, radius, half: [half_x, half_y], scale, focal, outline: camera.outline.then_some(outline_width), table_view: !camera.inside, mirrored: false, tint: None };
+        let mut pixels = vec![crate::gpu::Pixel::EMPTY; width * height];
+        draw_chip(model, textures, &view, &place, &turn_direction, width, height, &mut pixels);
+        return rgba_of(&pixels);
     }
     // The meshes that mix their pictures with several steps (the iris of the eyes, the flames, the gas) are drawn after
     // the others, and are blended with what is behind them.
@@ -897,6 +899,87 @@ struct View {
     focal: f32,
     /// The width of the dark line, when it is drawn.
     outline: Option<usize>,
+    /// True when the tables of the light read a view from high above, as in the pictures of a Pokémon alone and in a battle.
+    table_view: bool,
+    /// True when the model is mirrored: its faces turn the other way.
+    mirrored: bool,
+    /// A color over the model and its strength.
+    tint: Option<([f32; 3], f32)>,
+}
+
+/// A picture that a scene draws: colors from 0 to 255 and, for each pixel, the distance along the look of the camera.
+pub struct Picture<'a> {
+    pub width: usize,
+    pub height: usize,
+    pub color: &'a mut [[f32; 3]],
+    pub depth: &'a mut [f32],
+}
+
+/// How a scene sees a model. A place is given to the right, up and away from the eye.
+pub struct Seen<'a> {
+    /// From a position of a vertex to its place seen from the eye.
+    pub point: &'a (dyn Fn([f32; 3]) -> [f32; 3] + Sync),
+    /// The same for a direction of the surface.
+    pub direction: &'a (dyn Fn([f32; 3]) -> [f32; 3] + Sync),
+    /// A point at (x, y, z) from the eye is at `focal * x / z` pixels from the middle of the picture.
+    pub focal: f32,
+    /// What is nearer than this is not drawn.
+    pub near: f32,
+    pub mirrored: bool,
+    /// A color over the model and its strength, from 0 to 1.
+    pub tint: ([f32; 3], f32),
+}
+
+/// True for a model that is drawn the way the graphics chip does it: the model of a Pokémon.
+pub fn has_chip_materials(model: &Model) -> bool {
+    model.materials.iter().any(|material| material.gpu.as_ref().is_some_and(|gpu| gpu.vertex_color.is_some()))
+}
+
+/// Draws a model of a Pokémon over the picture of a scene, as the graphics chip does (see `crate::gpu`): behind what is
+/// nearer, with its flames and its line.
+pub fn draw_in_picture(model: &Model, textures: &HashMap<String, Texture>, seen: &Seen, picture: Picture) {
+    let (width, height) = (picture.width, picture.height);
+    if width == 0 || height == 0 {
+        return;
+    }
+    // The x of the screen goes against the x of the space of the drawing.
+    let flip = |p: [f32; 3]| [-p[0], p[1], p[2]];
+    let place = |p: [f32; 3]| flip((seen.point)(p));
+    let direction = |n: [f32; 3]| flip((seen.direction)(n));
+    let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for vertex in model.meshes.iter().filter(|mesh| !mesh.hidden).flat_map(|mesh| mesh.vertices.iter()) {
+        let at = place(vertex.position);
+        for k in 0..3 {
+            (low[k], high[k]) = (low[k].min(at[k]), high[k].max(at[k]));
+        }
+    }
+    if low[0] > high[0] {
+        return;
+    }
+    let radius = (0..3).map(|k| (high[k] - low[k]).powi(2)).sum::<f32>().sqrt() / 2.0;
+    let view = View {
+        inside: true,
+        near: seen.near,
+        radius,
+        half: [width as f32 / 2.0, height as f32 / 2.0],
+        scale: 1.0,
+        focal: seen.focal,
+        outline: Some(OUTLINE_PIXELS as usize),
+        table_view: true,
+        mirrored: seen.mirrored,
+        tint: (seen.tint.1 > 0.0).then_some((seen.tint.0, seen.tint.1.min(1.0))),
+    };
+    let mut pixels: Vec<crate::gpu::Pixel> = picture
+        .color
+        .iter()
+        .zip(picture.depth.iter())
+        .map(|(color, &depth)| crate::gpu::Pixel { color: color.map(|v| v / 255.0), coverage: 1.0, depth, ..crate::gpu::Pixel::EMPTY })
+        .collect();
+    draw_chip(model, textures, &view, &place, &direction, width, height, &mut pixels);
+    for ((color, depth), pixel) in picture.color.iter_mut().zip(picture.depth.iter_mut()).zip(&pixels) {
+        *color = pixel.color.map(|v| v.clamp(0.0, 1.0) * 255.0);
+        *depth = pixel.depth;
+    }
 }
 
 
@@ -976,7 +1059,7 @@ fn sample_puff(texture: &Texture, u: f32, v: f32, kinds: [u8; 2]) -> [f32; 4] {
 
 /// Draws a model the way the graphics chip does: the meshes in the order of their layers, each pixel with the light, the
 /// steps and the tests of its material (see `crate::gpu`).
-fn draw_chip(model: &Model, textures: &HashMap<String, Texture>, view: &View, place: &(dyn Fn([f32; 3]) -> [f32; 3] + Sync), turn_direction: &(dyn Fn([f32; 3]) -> [f32; 3] + Sync), width: usize, height: usize) -> Vec<u8> {
+fn draw_chip(model: &Model, textures: &HashMap<String, Texture>, view: &View, place: &(dyn Fn([f32; 3]) -> [f32; 3] + Sync), turn_direction: &(dyn Fn([f32; 3]) -> [f32; 3] + Sync), width: usize, height: usize, pixels: &mut [crate::gpu::Pixel]) {
     use crate::gpu::Pixel;
     let mut order: Vec<usize> = (0..model.meshes.len()).filter(|&k| !model.meshes[k].hidden).collect();
     order.sort_by_key(|&k| model.meshes[k].order);
@@ -991,8 +1074,6 @@ fn draw_chip(model: &Model, textures: &HashMap<String, Texture>, view: &View, pl
     // The squares of the puffs take the place of their meshes.
     let sprites: Vec<Option<(crate::model::Mesh, Vec<Moved>)>> = model.meshes.iter().zip(&moved).map(|(mesh, moved)| puffs(model, mesh, moved)).collect();
     let tolerance = view.radius * 2e-3;
-    let mut pixels = vec![Pixel::EMPTY; width * height];
-
     let draw_mesh = |k: usize, first: usize, pixels: &mut [Pixel]| {
         let mesh = &model.meshes[k];
         let Some((material, gpu)) = model.materials.get(mesh.material).and_then(|m| m.gpu.as_ref().map(|gpu| (m, gpu))) else { return };
@@ -1022,7 +1103,8 @@ fn draw_chip(model: &Model, textures: &HashMap<String, Texture>, view: &View, pl
             for (screen, corner_weights) in pieces {
                 let area = (screen[1][0] - screen[0][0]) * (screen[2][1] - screen[0][1]) - (screen[2][0] - screen[0][0]) * (screen[1][1] - screen[0][1]);
                 // A face that turns its front to the point of view has a negative area (the y axis of the screen goes down).
-                if area.abs() < 1e-6 || (gpu.cull == 2 && area > 0.0) || (gpu.cull == 1 && area < 0.0) {
+                let facing = if view.mirrored { -area } else { area };
+                if area.abs() < 1e-6 || (gpu.cull == 2 && facing > 0.0) || (gpu.cull == 1 && facing < 0.0) {
                     continue;
                 }
                 let min_x = screen.iter().map(|p| p[0]).fold(f32::MAX, f32::min).floor().max(0.0) as usize;
@@ -1096,13 +1178,18 @@ fn draw_chip(model: &Model, textures: &HashMap<String, Texture>, view: &View, pl
                                         }
                                     }
                                 }
-                                let eye = if view.inside { crate::gpu::normalized(mix3(&|m| m.position).map(|v| -v)) } else { crate::gpu::normalized(TABLE_VIEW) };
+                                let eye = if !view.table_view { crate::gpu::normalized(mix3(&|m| m.position).map(|v| -v)) } else { crate::gpu::normalized(TABLE_VIEW) };
                                 lighting.colors(normal, eye)
                             }
                             None => ([0.0; 4], [0.0; 4]),
                         };
 
-                        let color = crate::gpu::combine(&material.stages, material.buffer_color, primary, light, shine, &colors);
+                        let mut color = crate::gpu::combine(&material.stages, material.buffer_color, primary, light, shine, &colors);
+                        if let Some((tint, strength)) = view.tint {
+                            for k in 0..3 {
+                                color[k] += (tint[k] - color[k]) * strength;
+                            }
+                        }
                         let drawn = gpu.write(pixel, color, depth, tolerance);
                         // Two surfaces at the same depth (a part and its clear coat) are one for the line.
                         let level = gpu.stencil.test & 1 == 0 && (depth - pixel.depth).abs() <= tolerance;
@@ -1132,7 +1219,7 @@ fn draw_chip(model: &Model, textures: &HashMap<String, Texture>, view: &View, pl
             }
         });
     };
-    draw_list(&order[..cut], &mut pixels);
+    draw_list(&order[..cut], pixels);
     if let Some(thickness) = view.outline {
         let depth: Vec<f32> = pixels.iter().map(|p| p.outlined).collect();
         // The line of the game is thinner than the one of the other models, and it only darkens what is under it.
@@ -1143,8 +1230,11 @@ fn draw_chip(model: &Model, textures: &HashMap<String, Texture>, view: &View, pl
             }
         }
     }
-    draw_list(&order[cut..], &mut pixels);
+    draw_list(&order[cut..], pixels);
+}
 
+/// The pixels of the picture of a model alone.
+fn rgba_of(pixels: &[crate::gpu::Pixel]) -> Vec<u8> {
     // A color that was only added covers nothing: it gets the opacity that shows it.
     pixels
         .iter()

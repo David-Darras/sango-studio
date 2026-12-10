@@ -22,6 +22,74 @@ use std::collections::HashMap;
 
 use sango_core::bytes::u32_at;
 
+/// How a mesh mixes its color with the one behind it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mix {
+    Opaque,
+    /// By its opacity: water, glass, the shadows.
+    Through,
+    /// Added to what is behind: the lights.
+    Added,
+}
+
+/// What the material of a mesh asks the graphics chip, for the drawing of the page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    /// What the picture does outside of itself, for each axis (see `sango_core::model::Material::texture_wrap`).
+    pub wrap: [u8; 2],
+    pub mix: Mix,
+    /// The test of the opacity: how to compare and the value (0 to 255). None draws every pixel.
+    pub alpha_test: Option<(u8, u8)>,
+    /// Where each of the three pictures goes: the scale and the translation of the texture position.
+    pub place: [[f32; 4]; 3],
+    /// Which of the three texture positions of the vertices each picture reads.
+    pub positions: [u8; 3],
+    /// The steps that mix the pictures and the color of the vertices, for a material with several pictures.
+    pub layers: Option<([sango_core::model::Stage; 6], usize, [u8; 4])>,
+}
+
+impl Default for Look {
+    fn default() -> Look {
+        Look { wrap: [2, 2], mix: Mix::Opaque, alpha_test: Some((6, 127)), place: [[1.0, 1.0, 0.0, 0.0]; 3], positions: [0; 3], layers: None }
+    }
+}
+
+impl Look {
+    fn of(material: &sango_core::model::Material) -> Look {
+        let mut look = Look::default();
+        for (place, unit) in look.place.iter_mut().zip(&material.units) {
+            if !unit.texture.is_empty() {
+                *place = [unit.scale[0], unit.scale[1], unit.translation[0], unit.translation[1]];
+            }
+        }
+        if let Some(gpu) = &material.gpu {
+            // A picture that follows the eye (a reflection) reads the first position here.
+            look.positions = gpu.mappings.map(|mapping| match mapping {
+                sango_core::gpu::Mapping::Position(number) => number.min(2),
+                _ => 0,
+            });
+        }
+        if material.units.iter().filter(|unit| !unit.texture.is_empty()).count() > 1 && !material.stages.is_empty() {
+            let mut steps = [material.stages[0]; 6];
+            let count = material.stages.len().min(6);
+            steps[..count].copy_from_slice(&material.stages[..count]);
+            look.layers = Some((steps, count, material.buffer_color));
+        }
+        let state = &material.state;
+        if !state.known {
+            return look;
+        }
+        look.wrap = material.units[0].wrap;
+        look.mix = match (state.blend, state.color_source, state.color_destination) {
+            (true, 6, 7) => Mix::Through,
+            (true, 6, 1) => Mix::Added,
+            _ => Mix::Opaque,
+        };
+        look.alpha_test = state.alpha_test;
+        look
+    }
+}
+
 /// One mesh of a model.
 #[derive(Default, Clone)]
 pub struct Mesh {
@@ -34,6 +102,13 @@ pub struct Mesh {
     pub encounter: bool,
     /// The number of the material in the table of the materials of the model.
     pub material_index: usize,
+    /// What its material asks for the drawing.
+    pub look: Look,
+    /// The second and the third picture of its material, and their ways of repeating.
+    pub more_pictures: [(String, [u8; 2]); 2],
+    /// The second and the third texture position of each vertex. Empty when they are the first one.
+    pub uvs1: Vec<[f32; 2]>,
+    pub uvs2: Vec<[f32; 2]>,
     /// The group of drawing of the object (0 to 3) in the table of the objects.
     pub group: usize,
     /// The bones of the face of the mesh (a model of a character): the number
@@ -269,6 +344,26 @@ impl<'a> Bch<'a> {
         for (i, mesh) in meshes.iter_mut().enumerate() {
             let place = table_start + 0x38 * i;
             mesh.group = (0..4).find(|&g| bounds[2 * g] <= place && place < bounds[2 * g + 1]).unwrap_or(0);
+        }
+        // The materials say how each mesh is drawn; a file that cannot be read that way keeps the plain drawing.
+        if let Ok(model) = sango_core::model::parse_model(self.data) {
+            for mesh in &mut meshes {
+                if let Some(material) = model.materials.iter().find(|m| m.name == mesh.material) {
+                    mesh.look = Look::of(material);
+                    mesh.more_pictures = [1, 2].map(|k| (material.units[k].texture.clone(), material.units[k].wrap));
+                }
+                // The shared reader gives the other texture positions: the mesh with the same vertices is this one.
+                let same = model.meshes.iter().find(|other| {
+                    model.materials[other.material].name == mesh.material
+                        && other.vertices.len() >= mesh.positions.len()
+                        && mesh.positions.iter().zip(&other.vertices).all(|(a, b)| (0..3).all(|k| (a[k] - b.position[k]).abs() < 0.01))
+                });
+                if let Some(other) = same.filter(|_| mesh.look.layers.is_some()) {
+                    let vertices = &other.vertices[..mesh.positions.len()];
+                    mesh.uvs1 = vertices.iter().map(|v| v.uv1).collect();
+                    mesh.uvs2 = vertices.iter().map(|v| v.uv2).collect();
+                }
+            }
         }
         Ok(meshes)
     }
