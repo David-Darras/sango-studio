@@ -738,10 +738,8 @@ pub fn parse_model(data: &[u8]) -> Result<Model, String> {
             (Some(&s), Some(&t)) => [s, t],
             _ => [2, 2],
         };
-        // The second word of the values holds the flags of the material. The bit marks the materials
-        // that the game draws with the opacity of their picture (the iris of the eyes).
+        // The second word of the values holds the flags of the material.
         let flags = file.u32(content + file.u32(material_table + 0x2c * i)? as usize + 4).unwrap_or(0);
-        let transparent = flags & 0x0400_0000 != 0;
         let params = content + file.u32(material_table + 0x2c * i)? as usize;
         let units = std::array::from_fn(|unit| {
             let offset = file.u32(material_table + 0x2c * i + 0x1c + 4 * unit).unwrap_or(0);
@@ -759,11 +757,15 @@ pub fn parse_model(data: &[u8]) -> Result<Model, String> {
             Unit { texture: name, scale, translation, wrap }
         });
         // The steps of the mix: a list of commands of the graphics chip, at 0xc8 of the values of the material (the
-        // place, from the start of the commands, then the length in bytes).
-        let (stages, buffer_color) = match (file.u32(params + 0xc8), file.u32(params + 0xcc)) {
-            (Ok(place), Ok(length)) => file.words(place as usize, length as usize / 4).map(|words| read_stages(&registers(&words))).unwrap_or_default(),
+        // place, from the start of the commands, then the number of words).
+        let commands = match (file.u32(params + 0xc8), file.u32(params + 0xcc)) {
+            (Ok(place), Ok(words)) => file.words(place as usize, words as usize).map(|words| registers(&words)).unwrap_or_default(),
             _ => Default::default(),
         };
+        let (stages, buffer_color) = read_stages(&commands);
+        // The materials that the game blends with what is behind them (the iris of the eyes): the factors of the mix
+        // (register 0x101) are not "all of the new color, none of the old one".
+        let transparent = commands.get(&0x101).is_some_and(|&(factors, _)| ((factors >> 16) & 0xf, (factors >> 20) & 0xf) != (1, 0));
         let state = read_state(&file, params).unwrap_or_default();
         // Four bits for each step at 0xc0: the color of the material that the step takes.
         let assigned = file.u32(params + 0xc0).unwrap_or(0);

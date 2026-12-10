@@ -79,7 +79,7 @@ pub fn write(data: &[u8], changes: &[(String, u8, [u8; 3])]) -> Result<Vec<u8>, 
             word[..3].copy_from_slice(rgb);
             // The steps of the mix that take this color.
             let assigned = file.u32(place.params + 0xc0)?;
-            let (commands, length) = (file.u32(place.params + 0xc8)? as usize, file.u32(place.params + 0xcc)? as usize / 4);
+            let (commands, length) = (file.u32(place.params + 0xc8)? as usize, file.u32(place.params + 0xcc)? as usize);
             let regs = registers(&file.words(commands, length)?);
             for (step, base) in STEP_REGISTERS.iter().enumerate() {
                 if (assigned >> (4 * step) & 0xf) as u8 != *slot {
