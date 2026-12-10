@@ -25,6 +25,7 @@ pub mod animation;
 pub mod camera_file;
 pub mod glow;
 pub mod model_colors;
+pub mod shading;
 pub mod model_settings;
 pub mod backup;
 pub mod bundle;

@@ -34,12 +34,12 @@ pub struct MaterialColors {
 }
 
 /// The places of a material in the file: its values and its commands of the mix.
-struct Place {
+pub(crate) struct Place {
     name: String,
-    params: usize,
+    pub(crate) params: usize,
 }
 
-fn places(file: &File) -> Result<Vec<Place>, String> {
+pub(crate) fn places(file: &File) -> Result<Vec<Place>, String> {
     let content = file.content;
     let table = content + file.u32(content)? as usize;
     let model = content + file.u32(table)? as usize;

@@ -486,7 +486,7 @@ mod test {
         numbers.height += 10;
         colors[0].offset = [0.5, 0.0, 0.0, 0.0];
         let mut library = Library::default();
-        library.set_model_edit(77, 0, Some(library::ModelEdit { species: 77, slot: 0, numbers: Some(numbers), colors: Some(colors.clone()), base_colors: None }));
+        library.set_model_edit(77, 0, Some(library::ModelEdit { species: 77, slot: 0, numbers: Some(numbers), colors: Some(colors.clone()), base_colors: None, shadow: None }));
         library.write_models(&folder, &dump).unwrap();
         let written = std::fs::read(folder.join(format!("{id}.pc"))).unwrap();
         let (back_numbers, back_colors) = sango_core::model_settings::read(&written[4..]).unwrap();
@@ -510,7 +510,7 @@ mod test {
         let id = first * 8 + 3;
         let original = archive.first_file_decompressed(id).unwrap();
         let mut library = Library::default();
-        let edit = library::ModelEdit { species: 77, slot: 0, numbers: None, colors: None, base_colors: Some(vec![library::BaseColor { material: "FireStenA".into(), constant: 3, rgb: [1, 2, 3] }]) };
+        let edit = library::ModelEdit { species: 77, slot: 0, numbers: None, colors: None, base_colors: Some(vec![library::BaseColor { material: "FireStenA".into(), constant: 3, rgb: [1, 2, 3] }]), shadow: None };
         library.set_model_edit(77, 0, Some(edit));
         library.write_models(&folder, &dump).unwrap();
         let written = std::fs::read(folder.join(format!("{id}.pc"))).unwrap();

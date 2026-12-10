@@ -294,6 +294,22 @@ impl Gpu {
         self.depth_mask & 0x1000 != 0
     }
 
+    /// The shadow that the material draws, when it has the shading of a body.
+    pub fn shadow(&self) -> Option<crate::shading::Shadow> {
+        if !self.is_outlined() {
+            return None;
+        }
+        crate::shading::Shadow::of_table(self.lighting.as_ref()?.tables[REFLECT_RED].as_ref()?)
+    }
+
+    /// The same material with another shadow. `None` for a material that has no shadow of a body.
+    pub fn with_shadow(&self, shadow: crate::shading::Shadow) -> Option<Gpu> {
+        self.shadow()?;
+        let mut out = self.clone();
+        out.lighting.as_mut()?.tables[REFLECT_RED] = Some(Arc::new(shadow.table()));
+        Some(out)
+    }
+
     /// True when the material has the shading of the body of a Pokémon: the game draws a dark line around these parts.
     pub fn is_outlined(&self) -> bool {
         self.lighting.as_ref().is_some_and(|lighting| lighting.flags & USE_REFLECTION != 0)

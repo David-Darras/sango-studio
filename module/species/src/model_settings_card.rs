@@ -17,6 +17,7 @@
 //! model (height, hitbox, camera, waiting motions). See `sango_core::model_settings` for the file.
 
 use sango_core::model_settings::{ColorChange, ModelNumbers};
+use sango_core::shading::Shadow;
 use sango_pack::library::{BaseColor, ModelEdit};
 use sango_ui::{egui, widget};
 
@@ -45,6 +46,9 @@ pub struct SettingsCard {
     new_constant: u8,
     /// The colors of the model itself that the user set.
     base_changes: Vec<BaseColor>,
+    /// The shadow of the model of the game, when its body has one, and the shadow that the user set.
+    game_shadow: Option<Shadow>,
+    shadow: Option<Shadow>,
 }
 
 /// The normal colors of the constant colors of the materials of the model: the material, the number and the color.
@@ -53,10 +57,10 @@ pub type Bases = [(String, u8, [u8; 3])];
 const SIZES: [&str; 3] = ["Small", "Medium", "Large"];
 
 impl SettingsCard {
-    pub fn new(key: (u16, u8), original: (ModelNumbers, Vec<ColorChange>), edit: Option<&ModelEdit>) -> SettingsCard {
+    pub fn new(key: (u16, u8), original: (ModelNumbers, Vec<ColorChange>), game_shadow: Option<Shadow>, edit: Option<&ModelEdit>) -> SettingsCard {
         let numbers = edit.and_then(|e| e.numbers).unwrap_or(original.0);
         let changes = edit.and_then(|e| e.colors.clone()).unwrap_or_else(|| original.1.clone());
-        SettingsCard { key, original, numbers, changes, applied: edit.cloned(), touched: None, tab: 0, new_material: 0, new_constant: 3, base_changes: edit.and_then(|e| e.base_colors.clone()).unwrap_or_default() }
+        SettingsCard { game_shadow, shadow: edit.and_then(|e| e.shadow), key, original, numbers, changes, applied: edit.cloned(), touched: None, tab: 0, new_material: 0, new_constant: 3, base_changes: edit.and_then(|e| e.base_colors.clone()).unwrap_or_default() }
     }
 
     /// The numbers that the card shows (the hitbox is drawn from them).
@@ -70,6 +74,11 @@ impl SettingsCard {
     }
 
 
+    /// The shadow that the user set.
+    pub fn shadow(&self) -> Option<Shadow> {
+        self.shadow
+    }
+
     /// The colors that the shiny model shows.
     pub fn changes(&self) -> &[ColorChange] {
         &self.changes
@@ -80,7 +89,8 @@ impl SettingsCard {
         let numbers = (self.numbers != self.original.0).then_some(self.numbers);
         let colors = (self.changes != self.original.1).then(|| self.changes.clone());
         let base_colors = (!self.base_changes.is_empty()).then(|| self.base_changes.clone());
-        (numbers.is_some() || colors.is_some() || base_colors.is_some()).then(|| ModelEdit { species: self.key.0, slot: self.key.1, numbers, colors, base_colors })
+        let shadow = self.shadow;
+        (numbers.is_some() || colors.is_some() || base_colors.is_some() || shadow.is_some()).then(|| ModelEdit { species: self.key.0, slot: self.key.1, numbers, colors, base_colors, shadow })
     }
 
     /// The change to write on the SD card, once the user has stopped for a moment: `Some(None)` puts the file of the game back.
@@ -111,13 +121,14 @@ impl SettingsCard {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(widget::title("Colors and numbers"));
-                widget::help(ui, "Colors: the colors of the model. When Shiny is ticked, the colors of the shiny Pokémon: the game adds them to the normal colors. The flames of Ponyta and the gas of Gastly are made this way. Numbers: the height, the size, the hitbox, the camera of the Pokédex and of the Pokémon-Amie and the chances of the waiting motions. Studio writes the files on the SD card by itself. Restart the game to see them.");
+                widget::help(ui, "Colors: the colors of the model. When Shiny is ticked, the colors of the shiny Pokémon: the game adds them to the normal colors. The flames of Ponyta and the gas of Gastly are made this way. Numbers: the height, the size, the hitbox, the camera of the Pokédex and of the Pokémon-Amie and the chances of the waiting motions. Shadow: where the shadow of the body starts and how soft its edge is (the color of the shadow is in Colors: most often color 0). Studio writes the files on the SD card by itself. Restart the game to see them.");
             });
-            widget::tabs(ui, "model_settings_tab", &["Colors", "Numbers"], &mut self.tab);
+            widget::tabs(ui, "model_settings_tab", &["Colors", "Numbers", "Shadow"], &mut self.tab);
             ui.add_space(4.0);
             let preview = match (self.tab, shiny) {
                 (0, true) => self.colors(ui, materials, bases),
                 (0, false) => self.base_page(ui, bases),
+                (2, _) => self.shadow_page(ui),
                 _ => self.numbers_page(ui),
             };
             if preview {
@@ -131,6 +142,7 @@ impl SettingsCard {
                     self.numbers = self.original.0;
                     self.changes = self.original.1.clone();
                     self.base_changes.clear();
+                    self.shadow = None;
                     self.touched = Some(ui.input(|i| i.time));
                     action = Action::Preview;
                 }
@@ -157,12 +169,24 @@ impl SettingsCard {
             let base = base_of(&base_changes, bases, &change.material, change.constant);
             let mut target: [u8; 3] = std::array::from_fn(|k| (f32::from(base[k]) + change.offset[k] * 255.0).round().clamp(0.0, 255.0) as u8);
             let before = target;
+            // The color of the game stays the same when the normal color changes: the numbers of the file follow.
+            let original = self.original.1.iter().find(|c| c.material == change.material && c.constant == change.constant);
+            let game = original.map(|original| {
+                let first = base_of(&[], bases, &change.material, change.constant);
+                let mut offset = original.offset;
+                for k in 0..3 {
+                    offset[k] = (offset[k] - (f32::from(base[k]) - f32::from(first[k])) / 255.0).clamp(-1.0, 1.0);
+                }
+                offset
+            });
+            let mut back = false;
             ui.horizontal(|ui| {
                 ui.label(format!("{} · color {}", change.material, change.constant));
                 // The normal color, then the color of the shiny Pokémon: a picker and a hex code.
                 swatch(ui, base);
                 ui.label(widget::hint("→"));
                 widget::color_edit(ui, ("shiny", place), &mut target);
+                back = widget::reset_mark(ui, game.is_some_and(|game| (0..4).any(|k| (change.offset[k] - game[k]).abs() > 0.001)));
                 if widget::button(ui, "Remove") {
                     remove = Some(place);
                 }
@@ -171,6 +195,10 @@ impl SettingsCard {
                 for k in 0..3 {
                     change.offset[k] = (f32::from(target[k]) - f32::from(base[k])) / 255.0;
                 }
+                changed = true;
+            }
+            if let (true, Some(game)) = (back, game) {
+                change.offset = game;
                 changed = true;
             }
         }
@@ -214,6 +242,9 @@ impl SettingsCard {
                     swatch(ui, *original);
                     ui.label(widget::hint("→"));
                     widget::color_edit(ui, ("base", place), &mut target);
+                    if widget::reset_mark(ui, current != *original) {
+                        target = *original;
+                    }
                 });
                 if target != current {
                     // The shiny color keeps its value: its numbers follow the change of the normal color.
@@ -234,14 +265,41 @@ impl SettingsCard {
         changed
     }
 
+    /// The shadow of the body. Gives true when it changed.
+    fn shadow_page(&mut self, ui: &mut egui::Ui) -> bool {
+        let Some(game) = self.game_shadow else {
+            ui.label(widget::hint("This model has no shadow of a body."));
+            return false;
+        };
+        let before = self.shadow;
+        let mut now = self.shadow.unwrap_or(game);
+        ui.horizontal(|ui| {
+            ui.label("Size of the shadow");
+            widget::decimal(ui, &mut now.start, 0.01, -0.5..=0.9);
+            back(ui, &mut now.start, game.start);
+        });
+        ui.horizontal(|ui| {
+            ui.label("Softness of the edge");
+            widget::decimal(ui, &mut now.softness, 0.01, 0.01..=1.0);
+            back(ui, &mut now.softness, game.softness);
+        });
+        // A field only clamps a value of the game that is out of its range: that is not a change of the user.
+        let clamped = Shadow { start: game.start.clamp(-0.5, 0.9), softness: game.softness.clamp(0.01, 1.0) };
+        self.shadow = (now != game && now != clamped).then_some(now);
+        self.shadow != before
+    }
+
     fn numbers_page(&mut self, ui: &mut egui::Ui) -> bool {
         let before = self.numbers;
+        let game = self.original.0;
         let n = &mut self.numbers;
         ui.horizontal(|ui| {
             ui.label("Height (cm)");
             widget::spin(ui, &mut n.height, 1.0, 2000.0);
+            back(ui, &mut n.height, game.height);
             ui.label("Displayed height (cm)");
             widget::spin(ui, &mut n.display_height, 0.0, 2000.0);
+            back(ui, &mut n.display_height, game.display_height);
         });
         ui.horizontal(|ui| {
             ui.label("Size");
@@ -253,29 +311,41 @@ impl SettingsCard {
             });
             sango_ui::focus::combo_arrows(ui, &combo.response, &mut size, &[0, 1, 2]);
             n.size = size;
+            back(ui, &mut n.size, game.size);
         });
-        for (label, values) in [("Hitbox, lowest corner", &mut n.box_min), ("Hitbox, highest corner", &mut n.box_max)] {
+        for (label, values, first) in [("Hitbox, lowest corner", &mut n.box_min, game.box_min), ("Hitbox, highest corner", &mut n.box_max, game.box_max)] {
             ui.horizontal(|ui| {
                 ui.label(label);
                 for value in values.iter_mut() {
                     widget::decimal(ui, value, 0.5, -1000.0..=1000.0);
                 }
+                back(ui, values, first);
             });
         }
         for (label, place) in [("Frame size (1 = whole frame)", 0), ("Frame height offset", 1), ("Turn of the model (degrees)", 2), ("Extra turn on the right (degrees)", 3), ("Camera tilt (degrees)", 4)] {
             ui.horizontal(|ui| {
                 ui.label(label);
                 widget::decimal(ui, &mut n.camera[place], 0.1, -1000.0..=1000.0);
+                back(ui, &mut n.camera[place], game.camera[place]);
             });
         }
         ui.label(widget::hint("The frame and the turns place the Pokémon in the pictures of the Pokédex, the Pokémon-Amie and the cutscenes."));
         ui.horizontal(|ui| {
             ui.label("Waiting motion B (%)");
             widget::spin(ui, &mut n.wait_chance[0], 0.0, 100.0);
+            back(ui, &mut n.wait_chance[0], game.wait_chance[0]);
             ui.label("C (%)");
             widget::spin(ui, &mut n.wait_chance[1], 0.0, 100.0);
+            back(ui, &mut n.wait_chance[1], game.wait_chance[1]);
         });
         self.numbers != before
+    }
+}
+
+/// The ↺ button of a number: it puts back the value of the game.
+fn back<T: PartialEq>(ui: &mut egui::Ui, value: &mut T, game: T) {
+    if widget::reset_mark(ui, *value != game) {
+        *value = game;
     }
 }
 

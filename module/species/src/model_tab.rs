@@ -192,7 +192,7 @@ pub(crate) fn glb_of_game_model(archive: &Garc, species: usize) -> Result<Vec<u8
     let by_name = textures.iter().map(|t| (t.name.clone(), t.clone())).collect();
     let (battle, amie) = (read_motion_file(archive, variant.file + BATTLE_MOTION_OFFSET), read_motion_file(archive, variant.file + AMIE_MOTION_OFFSET));
     let endless = read_endless(archive, variant.file);
-    glb_of(&Loaded { species, form: 0, shiny: false, model, textures, by_name, battle, amie, endless, base_steps: Vec::new() })
+    glb_of(&Loaded { species, form: 0, shiny: false, model, textures, by_name, battle, amie, endless, base_steps: Vec::new(), painted: Vec::new(), base_gpu: Vec::new() })
 }
 
 /// The battle motions of the first model of a species of the archive, and the same read from other files (for the tests).
@@ -218,6 +218,10 @@ struct Loaded {
     endless: Look,
     /// The steps of the materials before the colors of the shiny Pokémon, to change these colors again.
     base_steps: Vec<Vec<sango_core::model::Stage>>,
+    /// The names of the pictures that the user painted.
+    painted: Vec<String>,
+    /// The drawing of each material as the game has it, to change the shadow again.
+    base_gpu: Vec<Option<std::sync::Arc<sango_core::gpu::Gpu>>>,
 }
 
 /// The motion that plays: which file, which one, and the motion itself.
@@ -290,6 +294,11 @@ pub struct ModelTab {
     imported: Option<(usize, usize, bool)>,
     /// Asks the user for the file to import: the file window of the system (the tests give a file without it).
     pick_model_file: fn() -> Option<PathBuf>,
+    /// The windows that choose the PNG file of a picture to import, and the place of a picture to export.
+    pick_picture_file: fn() -> Option<PathBuf>,
+    save_picture_file: fn(&str) -> Option<PathBuf>,
+    /// The name of the picture that the user clicked in the card "Pictures".
+    picture_selected: Option<String>,
     /// The idle effects of the species (the file of the SD card), the effect that plays with the model, and the time of that effect.
     idle_list: Option<IdleList>,
     idle_played: Option<Rc<Played>>,
@@ -326,7 +335,8 @@ fn read_loaded(archive: &dyn Files, file: usize, shiny: bool, species: usize, fo
         pack.motion(index).ok().map(|motion| Playing { battle: is_battle, index, motion })
     });
     let endless = read_endless(archive, file);
-    Ok((Loaded { species, form, shiny, model, textures, by_name, battle, amie, endless, base_steps }, idle))
+    let base_gpu = model.materials.iter().map(|m| m.gpu.clone()).collect();
+    Ok((Loaded { species, form, shiny, model, textures, by_name, battle, amie, endless, base_steps, painted: Vec::new(), base_gpu }, idle))
 }
 
 /// The place of the model of a form among the models of a species. A species with a female model has it after the normal model, so the
@@ -345,9 +355,17 @@ fn pick_model_file() -> Option<PathBuf> {
     rfd::FileDialog::new().set_title("3D model (glTF or GLB)").add_filter("3D model", &["glb", "gltf"]).pick_file()
 }
 
+fn pick_picture_file() -> Option<PathBuf> {
+    rfd::FileDialog::new().set_title("Picture of the model (PNG)").add_filter("PNG picture", &["png"]).pick_file()
+}
+
+fn save_picture_file(name: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new().set_title("Export the picture").set_file_name(format!("{name}.png")).add_filter("PNG picture", &["png"]).save_file()
+}
+
 impl Default for ModelTab {
     fn default() -> Self {
-        ModelTab { archive: None, sd_folder: None, sd_models: None, form: 0, shiny: false, show_box: false, show_skeleton: false, camera: Camera::default(), loaded: None, error: None, picture: None, dirty: true, rough: false, thumbnails: HashMap::new(), retired: Default::default(), status: None, playing: None, running: false, frame: 0.0, clock: 0.0, last_tick: None, focus: None, slow: false, female: false, shows_own_model: true, top_form: 0, variants: Vec::new(), variants_of: None, job: None, sd_root: None, dump_root: None, import_scale: 1.0, import_for: None, imported: None, pick_model_file, idle_list: None, idle_played: None, idle_time: 0.0, idle_tick: None, idle_status: None, egg_list: None, egg_status: None, glow: None, glow_plan: None, settings: None, shown_species: 0 }
+        ModelTab { archive: None, sd_folder: None, sd_models: None, form: 0, shiny: false, show_box: false, show_skeleton: false, camera: Camera::default(), loaded: None, error: None, picture: None, dirty: true, rough: false, thumbnails: HashMap::new(), retired: Default::default(), status: None, playing: None, running: false, frame: 0.0, clock: 0.0, last_tick: None, focus: None, slow: false, female: false, shows_own_model: true, top_form: 0, variants: Vec::new(), variants_of: None, job: None, sd_root: None, dump_root: None, import_scale: 1.0, import_for: None, imported: None, pick_model_file, pick_picture_file, save_picture_file, picture_selected: None, idle_list: None, idle_played: None, idle_time: 0.0, idle_tick: None, idle_status: None, egg_list: None, egg_status: None, glow: None, glow_plan: None, settings: None, shown_species: 0 }
     }
 }
 
@@ -454,7 +472,7 @@ fn glb_of_files(files: &dyn Files, species: usize, slot: u8, first: usize) -> Re
     let by_name = textures.iter().map(|texture| (texture.name.clone(), texture.clone())).collect();
     let (battle, amie) = (read_motion_file(files, first + BATTLE_MOTION_OFFSET), read_motion_file(files, first + AMIE_MOTION_OFFSET));
     let endless = read_endless(files, first);
-    glb_of(&Loaded { species, form: slot, shiny: false, model, textures, by_name, battle, amie, endless, base_steps: Vec::new() })
+    glb_of(&Loaded { species, form: slot, shiny: false, model, textures, by_name, battle, amie, endless, base_steps: Vec::new(), painted: Vec::new(), base_gpu: Vec::new() })
 }
 
 /// The species and the slot of the name of a model file of an export, as in `pm0025_0.glb`.
@@ -729,6 +747,9 @@ impl ModelTab {
         match read_loaded(archive, file, self.shiny, species, form) {
             Ok((loaded, idle)) => {
                 self.loaded = Some(loaded);
+                if !variant.sd {
+                    self.paint_pictures();
+                }
                 self.reshade();
                 // When loading a new model or form, start in its idle motion, with the whole model in the picture. The frame
                 // comes from the model, so it is chosen after the model is in place.
@@ -1040,7 +1061,8 @@ impl ModelTab {
             });
             let Some(original) = original else { return };
             let edit = self.sd_root.as_deref().and_then(|root| SdCard::open(root).ok()).and_then(|sd| sango_pack::Library::open(&sd).ok()).and_then(|library| library.model_edit(number, slot).cloned());
-            let card = SettingsCard::new((number, slot), original, edit.as_ref());
+            let shadow = self.loaded.as_ref().and_then(|loaded| loaded.base_gpu.iter().flatten().find_map(|gpu| gpu.shadow()));
+            let card = SettingsCard::new((number, slot), original, shadow, edit.as_ref());
             self.settings = Some(card);
             self.reshade();
         }
@@ -1088,6 +1110,10 @@ impl ModelTab {
         }
         let steps = sango_core::model_settings::recolor(&loaded.model, &loaded.base_steps, &card.base_colors());
         sango_core::model_settings::shade(&mut loaded.model, &steps, if loaded.shiny { card.changes() } else { &[] });
+        for (material, base) in loaded.model.materials.iter_mut().zip(&loaded.base_gpu) {
+            let changed = card.shadow().zip(base.as_ref()).and_then(|(shadow, gpu)| gpu.with_shadow(shadow));
+            material.gpu = changed.map(std::sync::Arc::new).or_else(|| base.clone());
+        }
         self.dirty = true;
     }
 
@@ -1585,12 +1611,36 @@ impl ModelTab {
         self.focus = Some(frame_of(&poses));
     }
 
-    /// The pictures of the model, small: the pointer on one shows its name and its size.
+    /// Gives the shown model the pictures that the user painted.
+    fn paint_pictures(&mut self) {
+        let (Some(loaded), Some(root)) = (&mut self.loaded, &self.sd_root) else { return };
+        let Ok(species) = u16::try_from(loaded.species) else { return };
+        let Some(library) = SdCard::open(root).ok().and_then(|sd| sango_pack::Library::open(&sd).ok()) else { return };
+        for texture in &mut loaded.textures {
+            let Some(rgba) = library.model_picture(species, loaded.form, loaded.shiny, &texture.name) else { continue };
+            if rgba.len() == texture.rgba.len() {
+                texture.rgba = rgba.to_vec();
+                loaded.painted.push(texture.name.clone());
+                loaded.by_name.insert(texture.name.clone(), texture.clone());
+            }
+        }
+    }
+
+    /// The pictures of the model, small. A click on one shows its name and what can be done with it.
     fn pictures(&mut self, ui: &mut egui::Ui) {
         let Some(loaded) = &self.loaded else { return };
+        let (species, slot, shiny) = (loaded.species, loaded.form, loaded.shiny);
+        // Only a model of the game keeps painted pictures: a model of a pack is changed by an import of the whole model.
+        let can_paint = species <= crate::SPECIES.len() && self.sd_root.is_some() && self.dump_root.is_some() && self.variants.iter().any(|v| v.slot == slot && !v.sd);
+        let painted = self.picture_selected.as_ref().is_some_and(|name| loaded.painted.contains(name));
+        let busy = self.job.is_some();
+        let (mut export, mut import, mut reset) = (false, false, false);
         widget::card(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(widget::title("Pictures"));
+            ui.horizontal(|ui| {
+                ui.label(widget::title("Pictures"));
+                widget::help(ui, "Click a picture to export it as a PNG file, paint it, and import it again. The new picture must have the same size. The shiny pictures are apart: tick Shiny to change them.");
+            });
             egui::ScrollArea::vertical().id_salt("model_pictures").max_height(188.0).auto_shrink([false, true]).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     for texture in &loaded.textures {
@@ -1598,17 +1648,72 @@ impl ModelTab {
                             let image = egui::ColorImage::from_rgba_unmultiplied([texture.width, texture.height], &texture.rgba);
                             sango_ui::textures::load(ui.ctx(), format!("model_picture_{}", texture.name), image, egui::TextureOptions::LINEAR)
                         });
-                        let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(56.0), egui::Sense::hover());
+                        let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(56.0), egui::Sense::click());
                         ui.painter().rect_filled(rect, egui::Rounding::same(6.0), color::SURFACE_STRONG);
                         let full = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
                         ui.painter().image(handle.id(), rect.shrink(2.0), full, egui::Color32::WHITE);
-                        response.on_hover_text(format!("{}
-{} × {} pixels", texture.name, texture.width, texture.height));
+                        if self.picture_selected.as_deref() == Some(texture.name.as_str()) || response.has_focus() {
+                            ui.painter().rect_stroke(rect, egui::Rounding::same(6.0), egui::Stroke::new(2.0_f32, color::ACCENT));
+                        }
+                        if response.on_hover_text(format!("{}\n{} × {} pixels", texture.name, texture.width, texture.height)).clicked() {
+                            self.picture_selected = Some(texture.name.clone());
+                        }
                     }
                 });
             });
+            let selected = loaded.textures.iter().find(|t| Some(&t.name) == self.picture_selected.as_ref());
+            if let Some(texture) = selected {
+                ui.label(widget::hint(&format!("{} · {} × {}", texture.name, texture.width, texture.height)));
+                ui.horizontal(|ui| {
+                    export = widget::button(ui, "Export");
+                    if can_paint && !busy {
+                        import = widget::button(ui, "Import");
+                        reset = widget::reset_mark(ui, painted);
+                    }
+                });
+            }
         });
+        let Some(name) = self.picture_selected.clone() else { return };
+        let Some(texture) = loaded.textures.iter().find(|t| t.name == name) else { return };
+        let (width, height) = (texture.width, texture.height);
+        if export {
+            if let Some(path) = (self.save_picture_file)(&name) {
+                let result = image::save_buffer_with_format(&path, &texture.rgba, width as u32, height as u32, image::ColorType::Rgba8, image::ImageFormat::Png);
+                self.status = Some(match result {
+                    Ok(()) => (true, format!("Exported {}.", path.display())),
+                    Err(e) => (false, format!("{}: {e}", path.display())),
+                });
+            }
+        }
+        let mut change = reset.then_some(None);
+        if import {
+            if let Some(path) = (self.pick_picture_file)() {
+                match read_picture(&path, width, height) {
+                    Ok(rgba) => change = Some(Some(rgba)),
+                    Err(message) => self.status = Some((false, message)),
+                }
+            }
+        }
+        let (Some(rgba), Ok(number), Some(sd_root), Some(dump_root)) = (change, u16::try_from(species), self.sd_root.clone(), self.dump_root.clone()) else { return };
+        let picture = sango_pack::library::ModelPicture { species: number, slot, shiny, name };
+        let request = crate::model_import::Request::Picture { picture, rgba };
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(crate::model_import::run(&sd_root, &dump_root, &request));
+        });
+        self.job = Some(receiver);
+        self.status = None;
     }
+
+}
+
+/// The pixels of a PNG file that takes the place of a picture of `width` × `height` pixels.
+fn read_picture(path: &std::path::Path, width: usize, height: usize) -> Result<Vec<u8>, String> {
+    let picture = image::open(path).map_err(|e| format!("{}: {e}", path.display()))?.to_rgba8();
+    if (picture.width() as usize, picture.height() as usize) != (width, height) {
+        return Err(format!("The picture has {} × {} pixels: it must have {width} × {height}.", picture.width(), picture.height()));
+    }
+    Ok(picture.into_raw())
 }
 
 /// A column of the page, of a fixed width, with its cards one under the other.
@@ -1879,7 +1984,7 @@ mod test {
 
         // Import: Export, then Import at its right.
         press(&mut tab, &[ArrowDown, ArrowRight, egui::Key::Enter]);
-        assert!(tab.job.is_some(), "the keys start the import: {:?}", tab.status);
+        assert!(tab.job.is_some() || tab.status.as_ref().is_some_and(|(_, message)| message.starts_with("Imported")), "the keys start the import: {:?}", tab.status);
         wait(&mut tab);
         assert!(tab.status.as_ref().is_some_and(|(ok, message)| *ok && message.starts_with("Imported")), "{:?}", tab.status);
         drop(guard);

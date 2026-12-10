@@ -243,6 +243,9 @@ pub struct ModelEdit {
     /// The colors of the model itself (the flames, the gas): the material, the number of its constant color and the new color.
     #[serde(default)]
     pub base_colors: Option<Vec<BaseColor>>,
+    /// The shadow of the body: where it starts and how soft its edge is.
+    #[serde(default)]
+    pub shadow: Option<sango_core::shading::Shadow>,
 }
 
 /// A constant color of a material of a model that the user set.
@@ -264,6 +267,28 @@ pub struct Registry {
     pub idle_glow: Vec<GlowChoice>,
     #[serde(default)]
     pub model_edits: Vec<ModelEdit>,
+    /// The pictures of the models of the game that the user painted again.
+    #[serde(default)]
+    pub model_pictures: Vec<ModelPicture>,
+}
+
+/// A picture of a model of a species of the game that the user painted again. Its pixels (RGBA, the first row at the top) are
+/// in the file [`ModelPicture::path`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelPicture {
+    pub species: u16,
+    /// The model of the species (0 is the normal one).
+    pub slot: u8,
+    /// True for the picture of the shiny Pokémon.
+    pub shiny: bool,
+    /// The name of the picture in the file of the game.
+    pub name: String,
+}
+
+impl ModelPicture {
+    pub fn path(&self) -> String {
+        format!("species/model_picture/{}_{}/{}{}.rgba", self.species, self.slot, self.name, if self.shiny { "_shiny" } else { "" })
+    }
 }
 
 /// The registry and the packs that it names.
@@ -272,6 +297,8 @@ pub struct Library {
     pub registry: Registry,
     /// The packs, whether active or not (the data of a removed pack is kept until the user deletes it for good).
     pub packs: Vec<Pack>,
+    /// The pixels of the painted pictures of the registry.
+    pictures: Vec<(ModelPicture, Vec<u8>)>,
 }
 
 impl Library {
@@ -287,7 +314,8 @@ impl Library {
             }
             packs.push(Pack::open(&path).map_err(|e| format!("{}: {e}", installed.id))?);
         }
-        Ok(Library { registry, packs })
+        let pictures = registry.model_pictures.iter().filter_map(|picture| Some((picture.clone(), sd.read(&picture.path())?))).collect();
+        Ok(Library { registry, packs, pictures })
     }
 
     /// The number of a species of a pack, by its name.
@@ -863,7 +891,7 @@ impl Library {
     pub fn write_models(&self, folder: &Path, dump: &Dump) -> Result<usize, String> {
         let folder = folder.to_path_buf();
         let replacements: Vec<(&Pack, &ModelReplacement)> = self.packs.iter().filter(|p| self.is_active(&p.id)).flat_map(|p| p.replacements.iter().map(move |r| (p, r))).collect();
-        if self.registry.models.is_empty() && self.registry.forms.iter().all(|f| f.slots == 0) && replacements.is_empty() && self.registry.idle_glow.is_empty() && self.registry.model_edits.is_empty() {
+        if self.registry.models.is_empty() && self.registry.forms.iter().all(|f| f.slots == 0) && replacements.is_empty() && self.registry.idle_glow.is_empty() && self.registry.model_edits.is_empty() && self.registry.model_pictures.is_empty() {
             // Nothing is left to write: the files of an earlier write must not stay (the plugin would still load the old models).
             if folder.exists() {
                 std::fs::remove_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
@@ -1062,6 +1090,34 @@ impl Library {
                 let changed = sango_core::bundle::replace_part_with(&original, 0, &model, 1).map_err(fail)?;
                 write(model_first, &changed)?;
             }
+            if let Some(shadow) = edit.shadow {
+                let Some(original) = current(model_first) else { continue };
+                let fail = |e: String| format!("The shadow of the species {}: {e}", edit.species);
+                let (_, resources) = sango_core::bundle::split(&original).map_err(fail)?;
+                let model = sango_core::shading::write(resources.first().ok_or("The file of the model is empty.")?, shadow).map_err(fail)?;
+                write(model_first, &sango_core::bundle::replace_part_with(&original, 0, &model, 1).map_err(fail)?)?;
+            }
+        }
+
+        // The painted pictures: each one takes the place of the pixels of the picture of the same name in the file of the pictures
+        // (the file 2 of the model, or 3 for the shiny Pokémon).
+        for (picture, rgba) in &self.pictures {
+            let Some((first, count, _)) = entry(&list, picture.species as usize) else { continue };
+            if usize::from(picture.slot) >= count {
+                continue;
+            }
+            let id = (first + usize::from(picture.slot)) * 8 + 3 + 2 + usize::from(picture.shiny);
+            let current = match std::fs::read(folder.join(format!("{id}.pc"))) {
+                Ok(raw) if raw.len() > 4 => raw[4..].to_vec(),
+                _ => match game_file(&archive, id) {
+                    Some(bytes) => bytes,
+                    None => continue,
+                },
+            };
+            let fail = |e: String| format!("The picture {} of the species {}: {e}", picture.name, picture.species);
+            let (_, resources) = sango_core::bundle::split(&current).map_err(fail)?;
+            let changed = sango_core::model::replace_texture(resources.first().ok_or("The file of the pictures is empty.")?, &picture.name, rgba).map_err(fail)?;
+            write(id, &sango_core::bundle::replace_part_with(&current, 0, &changed, 1).map_err(fail)?)?;
         }
 
         index.sort_unstable();
@@ -1298,10 +1354,35 @@ impl Library {
     /// Sets the changes of the settings file of a model. `None` puts the file of the game back. Call [`Library::apply_models`] to write it.
     pub fn set_model_edit(&mut self, species: u16, slot: u8, edit: Option<ModelEdit>) {
         self.registry.model_edits.retain(|e| !(e.species == species && e.slot == slot));
-        self.registry.model_edits.extend(edit.filter(|e| e.numbers.is_some() || e.colors.is_some() || e.base_colors.as_ref().is_some_and(|b| !b.is_empty())));
+        self.registry.model_edits.extend(edit.filter(|e| e.shadow.is_some() || e.numbers.is_some() || e.colors.is_some() || e.base_colors.as_ref().is_some_and(|b| !b.is_empty())));
     }
 
     /// Writes the registry and the models, and tells the plugin: what a change of the glow needs.
+    /// The pixels of a picture that the user painted, when there is one.
+    pub fn model_picture(&self, species: u16, slot: u8, shiny: bool, name: &str) -> Option<&[u8]> {
+        self.pictures.iter().find(|(p, _)| (p.species, p.slot, p.shiny) == (species, slot, shiny) && p.name == name).map(|(_, rgba)| rgba.as_slice())
+    }
+
+    /// Keeps a painted picture (`None` goes back to the picture of the game). Call [`Library::apply_models`] to write it.
+    pub fn set_model_picture(&mut self, sd: &SdCard, picture: ModelPicture, rgba: Option<Vec<u8>>) -> Result<(), String> {
+        self.registry.model_pictures.retain(|p| *p != picture);
+        self.pictures.retain(|(p, _)| *p != picture);
+        match rgba {
+            Some(rgba) => {
+                sd.write(&picture.path(), &rgba)?;
+                self.registry.model_pictures.push(picture.clone());
+                self.pictures.push((picture, rgba));
+            }
+            None => {
+                let file = sd.path(&picture.path())?;
+                if file.is_file() {
+                    std::fs::remove_file(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn apply_models(&mut self, sd: &SdCard, dump: &Dump) -> Result<usize, String> {
         self.save(sd)?;
         let models = self.write_models(&sd.models_folder(), dump)?;

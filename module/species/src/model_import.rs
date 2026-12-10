@@ -32,6 +32,8 @@ const TEMPLATE: u32 = 25;
 pub enum Request {
     /// Replaces the model by the one in a glTF file.
     Import { file: PathBuf, species: Ref, form: u16, model_name: String, scale: f64 },
+    /// Keeps a picture of a model of the game that the user painted again (`None` goes back to the picture of the game).
+    Picture { picture: sango_pack::library::ModelPicture, rgba: Option<Vec<u8>> },
     /// Puts the model that the pack shipped back.
     Reset { species: Ref, form: u16 },
     /// Replaces a model of a species of the game (`slot` 0 is the normal model).
@@ -248,6 +250,12 @@ pub fn run(sd_root: &str, dump_root: &str, request: &Request) -> Result<String, 
             library.set_glow(*species, i16::from(*slot), *on);
             if *on { "The glow stays on while the Pokémon waits. Restart the game to see it.".to_string() } else { "The glow is only in the attacks again. Restart the game to see it.".to_string() }
         }
+        Request::Picture { picture, rgba } => {
+            let message = if rgba.is_some() { "The picture is written. Restart the game to see it." } else { "The picture of the game is back. Restart the game to see it." };
+            library.set_model_picture(&sd, picture.clone(), rgba.clone())?;
+            library.apply_models(&sd, &dump)?;
+            return Ok(message.to_string());
+        }
         Request::Settings { species, slot, edit } => {
             let message = if edit.is_some() { "The settings are written. Restart the game to see them." } else { "The settings of the game are back. Restart the game to see them." };
             library.set_model_edit(*species, *slot, edit.clone());
@@ -280,6 +288,39 @@ mod test {
         let rz = [[cz, -sz, 0.0], [sz, cz, 0.0], [0.0, 0.0, 1.0]];
         let mul = |a: [[f32; 3]; 3], b: [[f32; 3]; 3]| -> [[f32; 3]; 3] { std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| a[i][k] * b[k][j]).sum())) };
         mul(rz, mul(ry, rx))
+    }
+
+    /// With the dump of the game: a painted picture of a model of the game goes in the file of its pictures on the SD card,
+    /// the other pictures stay, and the reset gives the picture of the game back.
+    #[test]
+    fn a_painted_picture_is_written_in_the_file_of_the_model() {
+        let Ok(dump_root) = std::env::var("SANGO_DUMP") else { return };
+        let root = std::env::temp_dir().join(format!("sango_painted_picture_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sd")).unwrap();
+        let sd = SdCard::open(root.join("sd").to_str().unwrap()).unwrap();
+        let archive = Garc::open(&Dump::open(&dump_root).unwrap().archive(8)).unwrap();
+        let before = game_colours(&archive, 6, 0).unwrap();
+        let (_, normal) = pictures(&before.pictures).unwrap();
+        let texture = &normal[normal.len() - 1];
+        let red: Vec<u8> = [255, 0, 0, 255].repeat(texture.width * texture.height);
+        let picture = sango_pack::library::ModelPicture { species: 6, slot: 0, shiny: false, name: texture.name.clone() };
+        let run_with = |rgba| run(sd.root().to_str().unwrap(), &dump_root, &Request::Picture { picture: picture.clone(), rgba });
+        run_with(Some(red)).unwrap();
+        assert!(Library::open(&sd).unwrap().model_picture(6, 0, false, &texture.name).is_some());
+        let id = first_file(&archive, 6).unwrap() + PICTURES;
+        let written = std::fs::read(sd.models_folder().join(format!("{id}.pc"))).unwrap();
+        let (_, now) = pictures(&written[4..]).unwrap();
+        for (old, new) in normal.iter().zip(&now) {
+            if old.name == texture.name {
+                assert!(new.rgba[0] > 240 && new.rgba[1] < 16, "{:?}", &new.rgba[..4]);
+            } else {
+                assert!(old.rgba == new.rgba, "{} changed", old.name);
+            }
+        }
+        run_with(None).unwrap();
+        assert!(!sd.models_folder().join(format!("{id}.pc")).exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// With the dump: a model of the game that is exported and imported again keeps its shiny colors.

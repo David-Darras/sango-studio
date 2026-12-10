@@ -68,7 +68,7 @@ Enter opens the page on the right entry. **Alt+Left** and **Alt+Right** go back 
 | **Formula** · **Nature** | Change how the game calculates the stats and the shiny chance. Change the effect of each nature, add new natures. |
 
 <p align="center"><img src="docs/screenshots/species.png" alt="The Species page: the base stats, the abilities and the characteristics of a Pokémon" width="800"></p>
-<p align="center"><img src="docs/screenshots/species-model.png" alt="The Model tab: the 3D model of Volcarona with its motion and its pictures" width="800"></p>
+<p align="center"><img src="docs/screenshots/species-model.png" alt="The Model tab: the 3D model of Charmander with its motion, its pictures and its colors" width="800"></p>
 <table><tr>
 <td><img src="docs/screenshots/type.png" alt="The Type page: the type chart"></td>
 <td><img src="docs/screenshots/ability.png" alt="The Ability page: the text and the reaction of an ability"></td>
