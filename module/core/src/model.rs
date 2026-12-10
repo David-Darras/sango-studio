@@ -1088,6 +1088,22 @@ pub fn parse_textures(data: &[u8]) -> Result<Vec<Texture>, String> {
     Ok(out)
 }
 
+/// Where the pixels of each picture of a model file are: the name, the first byte, the number of bytes, the size in pixels
+/// and the format.
+pub fn texture_places(data: &[u8]) -> Result<Vec<(String, usize, usize, usize, usize, u32)>, String> {
+    let file = File::new(data)?;
+    let table = file.content + file.u32(file.content + 36)? as usize;
+    let count = file.u32(file.content + 40)? as usize;
+    let mut out = Vec::new();
+    for i in 0..count.min(512) {
+        let description = file.content + file.u32(table + 4 * i)? as usize;
+        let name = file.name(file.u32(description + 28)?);
+        let Ok((start, format, width, height)) = find_texture(data, &name) else { continue };
+        out.push((name, start, texture_size(format, width, height), width, height, format));
+    }
+    Ok(out)
+}
+
 /// The place, the format and the size of a picture of a model file, by its name.
 fn find_texture(data: &[u8], name: &str) -> Result<(usize, u32, usize, usize), String> {
     let file = File::new(data)?;

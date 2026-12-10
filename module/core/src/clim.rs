@@ -100,6 +100,13 @@ fn u16_at(bytes: &[u8], at: usize) -> usize {
 }
 
 impl Clim {
+    /// True when the whole file is one image: its footer gives its size. A pack of files whose last file is an image ends
+    /// with a footer too, but that footer gives the size of that file only.
+    pub fn is_whole_file(bytes: &[u8]) -> bool {
+        let Some(at) = bytes.len().checked_sub(FOOTER_SIZE) else { return false };
+        &bytes[at..at + 4] == SIGNATURE && bytes[at + 0x0C..at + 0x10] == (bytes.len() as u32).to_le_bytes()
+    }
+
     /// Reads an image from the bytes of a file (already decompressed).
     pub fn parse(bytes: &[u8]) -> Result<Clim, String> {
         if bytes.len() <= FOOTER_SIZE {

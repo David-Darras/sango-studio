@@ -2751,6 +2751,9 @@ version = "0.1.0"
 dependencies = [
  "rfd",
  "sango-core",
+ "sango-item",
+ "sango-move",
+ "sango-species-base",
  "sango-ui",
 ]
 

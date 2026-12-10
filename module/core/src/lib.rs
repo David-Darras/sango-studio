@@ -28,6 +28,7 @@ pub mod model_colors;
 pub mod shading;
 pub mod model_settings;
 pub mod backup;
+pub mod bch_map;
 pub mod bundle;
 pub mod bytes;
 pub mod clim;

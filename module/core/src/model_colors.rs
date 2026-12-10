@@ -35,7 +35,7 @@ pub struct MaterialColors {
 
 /// The places of a material in the file: its values and its commands of the mix.
 pub(crate) struct Place {
-    name: String,
+    pub(crate) name: String,
     pub(crate) params: usize,
 }
 

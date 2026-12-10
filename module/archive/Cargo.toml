@@ -7,5 +7,8 @@ description = "The archive page of Sango Studio: the tree of a GARC file and the
 
 [dependencies]
 sango-core.workspace = true
+sango-item.workspace = true
+sango-move.workspace = true
+sango-species-base.workspace = true
 sango-ui.workspace = true
 rfd.workspace = true

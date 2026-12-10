@@ -17,6 +17,7 @@
 //! decompressed. Export saves an archive, a file or a part of a file; Import replaces it. A changed archive goes to the folder
 //! of the mods, over the dump (see [`sango_core::mods`]).
 
+mod fields;
 mod hex;
 mod replace;
 
@@ -51,6 +52,10 @@ struct Loaded {
     bundle: Option<(Vec<u8>, Vec<(usize, usize)>)>,
     /// True when the archive that is open is one that was imported or changed, not the one of the dump.
     custom: bool,
+    /// The fields of the shown bytes, with what they are about (file, language, part, decompressed).
+    fields: Option<((usize, usize, Option<usize>, bool), fields::Layout)>,
+    /// The byte that is chosen in the view.
+    hex: hex::State,
 }
 
 /// What a button of the page asks.
@@ -93,6 +98,8 @@ pub struct Archive {
     decompress: bool,
     /// What the last Export, Import or Reset did: true when it worked.
     status: Option<(bool, String)>,
+    /// The names that the values of the fields use, read once from the dump.
+    names: fields::Names,
 }
 
 /// The height of a line of the list of files, in points.
@@ -159,7 +166,7 @@ impl Archive {
             Ok(garc) => {
                 let first_sel = garc.languages(0).first().map(|&l| (0, l));
                 let custom = path != dump.original(number);
-                self.loaded = Some(Loaded { number, path, garc, selected: first_sel, expanded: HashSet::new(), view: 0..0, scroll_to: None, plain: None, picture: None, part: None, part_of: None, bundle: None, custom });
+                self.loaded = Some(Loaded { number, path, garc, selected: first_sel, expanded: HashSet::new(), view: 0..0, scroll_to: None, plain: None, picture: None, part: None, part_of: None, bundle: None, custom, fields: None, hex: hex::State::default() });
                 self.error = None;
                 self.input = number.to_string();
             }
@@ -645,7 +652,7 @@ impl Archive {
     }
 
     /// The bytes of the file that is chosen. With `decompress`, a compressed file shows its bytes after decompression.
-    fn bytes(ui: &mut egui::Ui, loaded: &mut Loaded, decompress: &mut bool, card: bool) -> Option<Ask> {
+    fn bytes(ui: &mut egui::Ui, loaded: &mut Loaded, names: &fields::Names, decompress: &mut bool, card: bool) -> Option<Ask> {
         let mut asked = None;
         let Some((id, language)) = loaded.selected else {
             ui.add_space(6.0);
@@ -747,26 +754,42 @@ impl Archive {
         });
         ui.add_space(4.0);
         if !(compressed && *decompress) {
-            hex::show(ui, bytes);
+            Self::view(ui, loaded, names, bytes, false);
             return asked;
         }
         if loaded.plain.as_ref().map(|(of, _)| *of) != Some((id, language)) {
             loaded.plain = Some(((id, language), lz::decompress(bytes)));
         }
-        match loaded.plain.as_ref().map(|(_, plain)| plain) {
+        match loaded.plain.as_ref().map(|(_, plain)| plain.clone()) {
             Some(Ok(plain)) => {
+                let plain = &plain;
                 ui.label(widget::hint(&plain_text(bytes, plain)));
                 ui.add_space(4.0);
-                hex::show(ui, plain);
+                Self::view(ui, loaded, names, plain, true);
             }
             Some(Err(message)) => {
                 ui.label(egui::RichText::new(message).color(color::ROSE));
                 ui.add_space(4.0);
-                hex::show(ui, bytes);
+                Self::view(ui, loaded, names, bytes, false);
             }
             None => {}
         }
         asked
+    }
+
+    /// The bytes with their fields. The fields are found again when the shown bytes change.
+    fn view(ui: &mut egui::Ui, loaded: &mut Loaded, names: &fields::Names, bytes: &[u8], decompressed: bool) {
+        let Some((file, language)) = loaded.selected else { return };
+        let part = loaded.part.filter(|_| loaded.part_of == loaded.selected);
+        let key = (file, language, part, decompressed);
+        if loaded.fields.as_ref().map(|(of, _)| *of) != Some(key) {
+            let origin = fields::Origin { archive: loaded.number, file, part };
+            loaded.fields = Some((key, fields::describe(bytes, Some(origin), names)));
+            loaded.hex = hex::State::default();
+        }
+        if let Some((_, layout)) = &loaded.fields {
+            hex::show(ui, bytes, layout, &mut loaded.hex);
+        }
     }
 }
 
@@ -776,7 +799,7 @@ fn picture_of(bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
         return None;
     }
     let plain = if lz::is_compressed(bytes) { std::borrow::Cow::Owned(lz::decompress(bytes).ok().filter(|plain| plain.len() <= LARGEST_PICTURE)?) } else { std::borrow::Cow::Borrowed(bytes) };
-    let picture = sango_core::Clim::parse(&plain).ok()?;
+    let picture = Some(&plain).filter(|plain| sango_core::Clim::is_whole_file(plain)).and_then(|plain| sango_core::Clim::parse(plain).ok())?;
     Some((picture.width(), picture.height(), picture.to_rgba().ok()?))
 }
 
@@ -785,7 +808,8 @@ fn picture_of(bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
 fn plain_text(compressed: &[u8], plain: &[u8]) -> String {
     let kind = if compressed.first() == Some(&0x10) { "LZ10" } else { "LZ11" };
     let mut text = format!("Decompressed from {kind}: {} bytes ({}). Starts with: {}", plain.len(), size_text(plain.len()), first_bytes(plain));
-    if let Some(at) = plain.len().checked_sub(40).filter(|&at| &plain[at..at + 4] == b"CLIM") {
+    if sango_core::Clim::is_whole_file(plain) {
+        let at = plain.len() - 40;
         let number = |from: usize| u16::from_le_bytes([plain[at + from], plain[at + from + 1]]);
         text.push_str(&format!(". A BCLIM picture: footer at {at:#x}, {} × {} pixels, format {}", number(0x1C), number(0x1E), number(0x20)));
     }
@@ -829,6 +853,7 @@ impl Module for Archive {
             self.numbers = dump.archive_numbers();
             self.loaded = None;
             self.error = None;
+            self.names = fields::Names::read(&dump);
         }
         // SANGO_ARCHIVE=277 (and SANGO_FILE=0) open an archive and a file at once, to test without clicking.
         if self.loaded.is_none() && self.error.is_none() {
@@ -884,7 +909,7 @@ impl Module for Archive {
             ui.separator();
             let rest = ui.available_width();
             ui.allocate_ui_with_layout(egui::vec2(rest, size.y), egui::Layout::top_down(egui::Align::Min), |ui| {
-                let in_file = Self::bytes(ui, loaded, &mut self.decompress, card.is_some());
+                let in_file = Self::bytes(ui, loaded, &self.names, &mut self.decompress, card.is_some());
                 asked = asked.or(in_file);
             });
         });
@@ -916,6 +941,7 @@ mod test {
     fn a_decompressed_picture_gives_its_size_and_its_format() {
         let mut picture = vec![0u8; 48];
         picture[8..12].copy_from_slice(b"CLIM");
+        picture[8 + 0x0C] = 48;
         picture[8 + 0x1C] = 40;
         picture[8 + 0x1E] = 30;
         picture[8 + 0x20] = 7;
@@ -1218,7 +1244,7 @@ mod test {
             expanded: HashSet::new(),
             view: 0..3,
             scroll_to: None,
-            plain: None, picture: None, part: None, part_of: None, bundle: None, custom: false,
+            plain: None, picture: None, part: None, part_of: None, bundle: None, custom: false, fields: None, hex: hex::State::default(),
         };
 
         let ctx = egui::Context::default();
