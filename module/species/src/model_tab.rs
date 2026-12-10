@@ -389,6 +389,8 @@ impl Loaded {
     /// endless animation goes over them, with its own count of frames (`clock`).
     fn at(&self, playing: &Playing, frame: f32, clock: f32) -> Option<Model> {
         let file = self.motions(playing.battle)?;
+        // The game shows only whole frames. Between two of them, some joints turn the wrong way.
+        let frame = frame.floor();
         let mut moved = posed(&self.model, &file.pack, &playing.motion.pose(file.pack.joints.len(), frame));
         if let Some(look) = file.looks.get(playing.index) {
             look.apply(&mut moved, frame);

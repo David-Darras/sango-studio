@@ -31,7 +31,7 @@ pub fn registers(words: &[u32]) -> HashMap<u16, (u32, usize)> {
 }
 
 /// Gives each write of a list of commands to `write`, in order: the register, the value and the place of the value.
-fn each_write(words: &[u32], mut write: impl FnMut(u16, u32, usize)) {
+pub(crate) fn each_write(words: &[u32], mut write: impl FnMut(u16, u32, usize)) {
     let mut at = 0;
     while at + 1 < words.len() {
         let (value, header) = (words[at], words[at + 1]);

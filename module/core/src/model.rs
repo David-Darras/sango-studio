@@ -65,6 +65,10 @@ pub struct Vertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
     pub uv: [f32; 2],
+    /// The second and the third texture position, and the direction of the surface along the first one.
+    pub uv1: [f32; 2],
+    pub uv2: [f32; 2],
+    pub tangent: [f32; 3],
     /// The color of the vertex (red, green, blue, alpha).
     pub color: [u8; 4],
     /// The bones that move the vertex, as places in the skeleton. A weight of 0 means that the slot is not used.
@@ -107,6 +111,8 @@ pub struct Material {
     pub buffer_color: [u8; 4],
     /// The color of the material (0 to 5) that each step takes: a motion changes the colors of the material.
     pub colour_slots: [u8; 6],
+    /// What the graphics chip does for each pixel (see `crate::gpu`): `None` for a material that is not read from a file.
+    pub gpu: Option<std::sync::Arc<crate::gpu::Gpu>>,
 }
 
 /// How the game draws a material, from the data that the file adds to the material (the optional data named "PrivateMod").
@@ -198,6 +204,10 @@ pub struct Mesh {
     pub triangles: Vec<[u32; 3]>,
     /// The name of the node of the mesh: a motion shows and hides the meshes by it.
     pub node: String,
+    /// The order of the drawing: the layer (high byte), then the priority.
+    pub order: u16,
+    /// The switches that the vertex program of the game gets for this part.
+    pub switches: u16,
     /// True when the mesh is not drawn: the file says it, or the motion of the frame.
     pub hidden: bool,
 }
@@ -308,6 +318,8 @@ enum Field {
     Position,
     Normal,
     Uv,
+    Uv1,
+    Uv2,
     Tangent,
     Color,
     BoneIndex,
@@ -344,6 +356,8 @@ fn fields(names: &[u32]) -> Vec<Field> {
             2 => Field::Tangent,
             3 => Field::Color,
             4 => Field::Uv,
+            5 => Field::Uv1,
+            6 => Field::Uv2,
             7 => Field::BoneIndex,
             8 => Field::BoneWeight,
             _ => Field::Other,
@@ -714,6 +728,7 @@ pub fn parse_model(data: &[u8]) -> Result<Model, String> {
     let material_count = file.u32(model + 0x38)? as usize;
     let material_table = content + file.u32(model + 0x34)? as usize;
     let name_table = content + file.u32(model + 0x3c)? as usize;
+    let tables = crate::gpu::Tables::read(&file);
     let mut materials = Vec::with_capacity(material_count);
     for i in 0..material_count {
         let name = file.name(file.u32(name_table + 12 * (i + 1) + 8)?);
@@ -758,10 +773,12 @@ pub fn parse_model(data: &[u8]) -> Result<Model, String> {
         });
         // The steps of the mix: a list of commands of the graphics chip, at 0xc8 of the values of the material (the
         // place, from the start of the commands, then the number of words).
-        let commands = match (file.u32(params + 0xc8), file.u32(params + 0xcc)) {
-            (Ok(place), Ok(words)) => file.words(place as usize, words as usize).map(|words| registers(&words)).unwrap_or_default(),
-            _ => Default::default(),
+        let words = match (file.u32(params + 0xc8), file.u32(params + 0xcc)) {
+            (Ok(place), Ok(count)) => file.words(place as usize, count as usize).unwrap_or_default(),
+            _ => Vec::new(),
         };
+        let commands = registers(&words);
+        let gpu = crate::gpu::Gpu::read(&file, params, &words, &tables).map(std::sync::Arc::new);
         let (stages, buffer_color) = read_stages(&commands);
         // The materials that the game blends with what is behind them (the iris of the eyes): the factors of the mix
         // (register 0x101) are not "all of the new color, none of the old one".
@@ -770,7 +787,7 @@ pub fn parse_model(data: &[u8]) -> Result<Model, String> {
         // Four bits for each step at 0xc0: the color of the material that the step takes.
         let assigned = file.u32(params + 0xc0).unwrap_or(0);
         let colour_slots = std::array::from_fn(|step| (assigned >> (4 * step) & 0xf) as u8);
-        materials.push(Material { name, texture, texture_scale: scale, texture_translation: translation, texture_wrap: wrap, transparent, unlit: flags & 0x0010_0000 == 0, units, stages, glow_base: None, buffer_color, colour_slots, state });
+        materials.push(Material { name, texture, texture_scale: scale, texture_translation: translation, texture_wrap: wrap, transparent, unlit: flags & 0x0010_0000 == 0, units, stages, glow_base: None, buffer_color, colour_slots, state, gpu });
     }
 
     // The skeleton.
@@ -850,7 +867,9 @@ pub fn parse_model(data: &[u8]) -> Result<Model, String> {
             let indexes: Vec<u32> = (0..count).map(index).collect::<Result<_, _>>()?;
             // The vertices of this part: each place that the triangles use, in the order of the first use.
             let (node, hidden) = nodes.get(usize::from(file.u16(at + 4)?)).cloned().unwrap_or_default();
-            let mut mesh = Mesh { material, node, hidden, ..Mesh::default() };
+            let order = file.u16(at + 6)?;
+            let switches = registers.get(&0x2b0).map_or(0, |(value, _)| *value as u16);
+            let mut mesh = Mesh { material, node, hidden, order, switches, ..Mesh::default() };
             let mut place: HashMap<u32, u32> = HashMap::new();
             let mut local = |vertex: u32, mesh: &mut Mesh| -> Result<u32, String> {
                 if let Some(&found) = place.get(&vertex) {
@@ -975,12 +994,15 @@ fn read_vertex(file: &File, start: usize, slots: &[Format], kinds: &[Field], fix
         match kind {
             Field::Normal => vertex.normal = [values[0], values[1], values[2]],
             Field::Uv => vertex.uv = [values[0], values[1]],
+            Field::Uv1 => vertex.uv1 = [values[0], values[1]],
+            Field::Uv2 => vertex.uv2 = [values[0], values[1]],
+            Field::Tangent => vertex.tangent = [values[0], values[1], values[2]],
             // A fixed color is a fraction (0 to 1).
             Field::Color => vertex.color = values.map(|v| (v * 255.0).round().clamp(0.0, 255.0) as u8),
             Field::BoneIndex => raw_bones = values.map(|v| v as u16),
             // The weights are fractions, and there are three of them: the fourth number only fills the place.
             Field::BoneWeight => vertex.weights = [values[0], values[1], values[2], 0.0],
-            Field::Position | Field::Tangent | Field::Other => {}
+            Field::Position | Field::Other => {}
         }
     }
     for (format, kind) in slots.iter().zip(kinds) {
@@ -999,7 +1021,10 @@ fn read_vertex(file: &File, start: usize, slots: &[Format], kinds: &[Field], fix
             Field::Position => vertex.position = [values[0], values[1], values[2]],
             Field::Normal => vertex.normal = [values[0], values[1], values[2]],
             Field::Uv => vertex.uv = [values[0], values[1]],
-            Field::Tangent | Field::Other => {}
+            Field::Uv1 => vertex.uv1 = [values[0], values[1]],
+            Field::Uv2 => vertex.uv2 = [values[0], values[1]],
+            Field::Tangent => vertex.tangent = [values[0], values[1], values[2]],
+            Field::Other => {}
             Field::Color => vertex.color = [values[0] as u8, values[1] as u8, values[2] as u8, values[3] as u8],
             Field::BoneIndex => raw_bones = [values[0] as u16, values[1] as u16, values[2] as u16, values[3] as u16],
             Field::BoneWeight => vertex.weights = [values[0] / 100.0, values[1] / 100.0, values[2] / 100.0, values[3] / 100.0],

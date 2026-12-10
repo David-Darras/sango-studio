@@ -44,6 +44,7 @@ pub mod language_tags;
 pub mod learnset;
 pub mod lz;
 pub mod mega_evolution;
+pub mod gpu;
 pub mod model;
 pub mod motion;
 pub mod patricia;

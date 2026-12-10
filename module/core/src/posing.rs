@@ -248,12 +248,15 @@ pub fn posed(model: &Model, pack: &MotionPack, pose: &Pose) -> Model {
         for vertex in &mut mesh.vertices {
             let mut position = [0.0f32; 3];
             let mut normal = [0.0f32; 3];
+            let mut tangent = [0.0f32; 3];
             let mut total = 0.0f32;
             for k in 0..4 {
                 let weight = vertex.weights[k];
                 let Some(matrix) = (weight > 0.0).then(|| skin.get(vertex.bones[k] as usize)).flatten() else { continue };
                 let (p, n) = (matrix.point(vertex.position), matrix.direction(vertex.normal));
+                let t = matrix.direction(vertex.tangent);
                 for axis in 0..3 {
+                    tangent[axis] += weight * t[axis];
                     position[axis] += weight * p[axis];
                     normal[axis] += weight * n[axis];
                 }
@@ -263,6 +266,7 @@ pub fn posed(model: &Model, pack: &MotionPack, pose: &Pose) -> Model {
                 vertex.position = position.map(|v| v / total);
                 let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt().max(1e-12);
                 vertex.normal = normal.map(|v| v / length);
+                vertex.tangent = tangent;
             }
         }
     }

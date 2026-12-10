@@ -222,6 +222,13 @@ fn draw(model: &Model, textures: &HashMap<String, Texture>, camera: &Camera, fra
         [x, y, z]
     };
     let (half_x, half_y) = (width as f32 / 2.0, height as f32 / 2.0);
+    // A Pokémon is drawn as the game draws it: each material says what the graphics chip does for each pixel. The other
+    // models (trainers, characters, backgrounds) are drawn the simple way below.
+    if model.materials.iter().any(|material| material.gpu.as_ref().is_some_and(|gpu| gpu.vertex_color.is_some())) {
+        let place = |p: [f32; 3]| if camera.inside { turn_inside(p) } else { turn(p) };
+        let view = View { inside: camera.inside, near, radius, half: [half_x, half_y], scale, focal, outline: camera.outline.then_some(outline_width) };
+        return draw_chip(model, textures, &view, &place, &turn_direction, width, height);
+    }
     // The meshes that mix their pictures with several steps (the iris of the eyes, the flames, the gas) are drawn after
     // the others, and are blended with what is behind them.
     let draw_pass = |pass: usize, first: usize, pixels: &mut [u8], depth: &mut [f32]| {
@@ -428,6 +435,17 @@ fn clip_near(points: [[f32; 3]; 3], near: f32) -> Vec<([[f32; 3]; 3], [[f32; 3];
 /// A dark line of `thickness` pixels around the shape of the model and where a part of the model is in front of another one
 /// (the outline that the game draws). `depth` holds the depth of each pixel that an opaque mesh covers.
 fn outline(pixels: &mut [u8], depth: &[f32], width: usize, height: usize, radius: f32, thickness: usize) {
+    for (at, &mark) in outline_pixels(depth, width, height, radius, thickness).iter().enumerate() {
+        if mark {
+            pixels[at * 4..at * 4 + 4].copy_from_slice(&OUTLINE_COLOR);
+        }
+    }
+}
+
+const OUTLINE_COLOR: [u8; 4] = [20, 14, 24, 255];
+
+/// The pixels of the dark line (see `outline`).
+fn outline_pixels(depth: &[f32], width: usize, height: usize, radius: f32, thickness: usize) -> Vec<bool> {
     let jump = radius * 0.05;
     let covered: Vec<bool> = depth.iter().map(|&d| d < f32::MAX).collect();
     let mut dark = vec![false; width * height];
@@ -472,11 +490,7 @@ fn outline(pixels: &mut [u8], depth: &[f32], width: usize, height: usize, radius
             }
         }
     }
-    for (at, &mark) in dark.iter().enumerate() {
-        if mark {
-            pixels[at * 4..at * 4 + 4].copy_from_slice(&[20, 14, 24, 255]);
-        }
-    }
+    dark
 }
 
 /// True for a material that the game draws with several steps and the opacity of its pictures: the iris of the eyes,
@@ -794,6 +808,242 @@ pub fn combine_values(stages: &[crate::model::Stage], buffer_color: [u8; 4], pic
         let _: &Stage = stage;
     }
     previous
+}
+
+/// How the points of a model go to the picture.
+struct View {
+    inside: bool,
+    near: f32,
+    radius: f32,
+    half: [f32; 2],
+    scale: f32,
+    focal: f32,
+    /// The width of the dark line, when it is drawn.
+    outline: Option<usize>,
+}
+
+/// A vertex, in the space of the point of view.
+#[derive(Clone, Copy)]
+struct Moved {
+    position: [f32; 3],
+    normal: [f32; 3],
+    tangent: [f32; 3],
+}
+
+/// The color of a picture between its four nearest pixels, from 0 to 1.
+fn sample_smooth(texture: &Texture, u: f32, v: f32, kinds: [u8; 2]) -> [f32; 4] {
+    let (x, y) = (u * texture.width as f32 - 0.5, v * texture.height as f32 - 0.5);
+    let (x0, y0) = (x.floor(), y.floor());
+    let (fx, fy) = (x - x0, y - y0);
+    let mut out = [0.0f32; 4];
+    for (dx, dy, weight) in [(0.0, 0.0, (1.0 - fx) * (1.0 - fy)), (1.0, 0.0, fx * (1.0 - fy)), (0.0, 1.0, (1.0 - fx) * fy), (1.0, 1.0, fx * fy)] {
+        let pixel = sample_wrapped(texture, (x0 + dx + 0.5) / texture.width as f32, (y0 + dy + 0.5) / texture.height as f32, kinds);
+        for (value, channel) in out.iter_mut().zip(pixel) {
+            *value += weight * f32::from(channel) / 255.0;
+        }
+    }
+    out
+}
+
+/// The squares that face the eye of a mesh of puffs (see `crate::gpu::Gpu::sprites`): `None` for another mesh.
+fn puffs(model: &Model, mesh: &crate::model::Mesh, moved: &[Moved]) -> Option<(crate::model::Mesh, Vec<Moved>)> {
+    let material = model.materials.get(mesh.material)?;
+    let size = material.gpu.as_ref()?.sprites?;
+    // The values of the program are not changed by the transform of the texture: it is undone here.
+    let scale = material.units[0].scale.map(|v| if v == 0.0 { 1.0 } else { v });
+    let mut out = crate::model::Mesh { material: mesh.material, order: mesh.order, switches: mesh.switches, ..Default::default() };
+    let mut places = Vec::new();
+    for (vertex, at) in mesh.vertices.iter().zip(moved) {
+        let side = 2.0 * size * f32::from(vertex.color[0]) / 255.0;
+        let first = f32::from(vertex.color[3]) / 255.0;
+        // The picture is mirrored for a surface that turns its back to the eye.
+        let (left, right) = if at.normal[2] <= 0.0 { (first, first + 0.125) } else { (first + 0.125, first) };
+        let start = out.vertices.len() as u32;
+        // The x of the screen goes against the x of this space.
+        for (x, y, u, v) in [(0.5, -0.5, left, 0.0), (-0.5, -0.5, right, 0.0), (-0.5, 0.5, right, 1.0), (0.5, 0.5, left, 1.0)] {
+            let mut corner = vertex.clone();
+            corner.uv = [u / scale[0], v / scale[1]];
+            out.vertices.push(corner);
+            places.push(Moved { position: [at.position[0] + x * side, at.position[1] + y * side, at.position[2]], ..*at });
+        }
+        out.triangles.push([start, start + 1, start + 2]);
+        out.triangles.push([start, start + 2, start + 3]);
+    }
+    Some((out, places))
+}
+
+/// Draws a model the way the graphics chip does: the meshes in the order of their layers, each pixel with the light, the
+/// steps and the tests of its material (see `crate::gpu`).
+fn draw_chip(model: &Model, textures: &HashMap<String, Texture>, view: &View, place: &(dyn Fn([f32; 3]) -> [f32; 3] + Sync), turn_direction: &(dyn Fn([f32; 3]) -> [f32; 3] + Sync), width: usize, height: usize) -> Vec<u8> {
+    use crate::gpu::Pixel;
+    let mut order: Vec<usize> = (0..model.meshes.len()).filter(|&k| !model.meshes[k].hidden).collect();
+    order.sort_by_key(|&k| model.meshes[k].order);
+    let outlined = |k: usize| model.materials.get(model.meshes[k].material).and_then(|m| m.gpu.as_ref()).is_some_and(|gpu| gpu.is_outlined());
+    // The line is drawn after the last part that has it: what comes later (flames, gas) covers it.
+    let cut = order.iter().rposition(|&k| outlined(k)).map_or(0, |at| at + 1);
+    let moved: Vec<Vec<Moved>> = model
+        .meshes
+        .iter()
+        .map(|mesh| mesh.vertices.iter().map(|v| Moved { position: place(v.position), normal: turn_direction(v.normal), tangent: turn_direction(v.tangent) }).collect())
+        .collect();
+    // The squares of the puffs take the place of their meshes.
+    let sprites: Vec<Option<(crate::model::Mesh, Vec<Moved>)>> = model.meshes.iter().zip(&moved).map(|(mesh, moved)| puffs(model, mesh, moved)).collect();
+    let tolerance = view.radius * 2e-3;
+    let mut pixels = vec![Pixel::EMPTY; width * height];
+
+    let draw_mesh = |k: usize, first: usize, pixels: &mut [Pixel]| {
+        let mesh = &model.meshes[k];
+        let Some((material, gpu)) = model.materials.get(mesh.material).and_then(|m| m.gpu.as_ref().map(|gpu| (m, gpu))) else { return };
+        let last = first + pixels.len() / width;
+        let pictures: [Option<&Texture>; 3] = std::array::from_fn(|unit| textures.get(&material.units[unit].texture));
+        // Only what the steps of the material read is computed.
+        let reads = |code: u8| material.stages.iter().any(|stage| stage.color_source.contains(&code) || stage.alpha_source.contains(&code));
+        let normal_map = gpu.lighting.as_ref().and_then(|lighting| lighting.normal_map);
+        let lit = material.stages.is_empty() || reads(1) || reads(2);
+        let used: [bool; 3] = std::array::from_fn(|unit| material.stages.is_empty() || reads(3 + unit as u8) || normal_map == Some(unit));
+        let (mesh, moved) = sprites[k].as_ref().map_or((mesh, &moved[k]), |(mesh, moved)| (mesh, moved));
+        for triangle in &mesh.triangles {
+            let corners = triangle.map(|c| c as usize);
+            if corners.iter().any(|&c| c >= moved.len()) {
+                continue;
+            }
+            let pieces: Vec<([[f32; 3]; 3], [[f32; 3]; 3])> = if view.inside {
+                let points = corners.map(|c| moved[c].position);
+                clip_near(points, view.near).into_iter().map(|(piece, weights)| (piece.map(|q| [view.half[0] - q[0] * view.focal / q[2], view.half[1] - q[1] * view.focal / q[2], q[2]]), weights)).collect()
+            } else {
+                let screen = corners.map(|c| {
+                    let q = moved[c].position;
+                    [view.half[0] - q[0] * view.scale, view.half[1] - q[1] * view.scale, q[2]]
+                });
+                vec![(screen, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])]
+            };
+            for (screen, corner_weights) in pieces {
+                let area = (screen[1][0] - screen[0][0]) * (screen[2][1] - screen[0][1]) - (screen[2][0] - screen[0][0]) * (screen[1][1] - screen[0][1]);
+                // A face that turns its front to the point of view has a negative area (the y axis of the screen goes down).
+                if area.abs() < 1e-6 || (gpu.cull == 2 && area > 0.0) || (gpu.cull == 1 && area < 0.0) {
+                    continue;
+                }
+                let min_x = screen.iter().map(|p| p[0]).fold(f32::MAX, f32::min).floor().max(0.0) as usize;
+                let max_x = screen.iter().map(|p| p[0]).fold(f32::MIN, f32::max).ceil().min(width as f32 - 1.0).max(0.0) as usize;
+                let min_y = screen.iter().map(|p| p[1]).fold(f32::MAX, f32::min).floor().max(0.0) as usize;
+                let max_y = screen.iter().map(|p| p[1]).fold(f32::MIN, f32::max).ceil().min(height as f32 - 1.0).max(0.0) as usize;
+                for y in min_y.max(first)..=max_y.min(last - 1) {
+                    for x in min_x..=max_x {
+                        let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                        let s0 = ((screen[1][0] - px) * (screen[2][1] - py) - (screen[2][0] - px) * (screen[1][1] - py)) / area;
+                        let s1 = ((screen[2][0] - px) * (screen[0][1] - py) - (screen[0][0] - px) * (screen[2][1] - py)) / area;
+                        let s2 = 1.0 - s0 - s1;
+                        if s0 < 0.0 || s1 < 0.0 || s2 < 0.0 {
+                            continue;
+                        }
+                        let (weights, depth) = if view.inside {
+                            let q = [s0 / screen[0][2], s1 / screen[1][2], s2 / screen[2][2]];
+                            let sum = q[0] + q[1] + q[2];
+                            (q.map(|v| v / sum), 1.0 / sum)
+                        } else {
+                            ([s0, s1, s2], s0 * screen[0][2] + s1 * screen[1][2] + s2 * screen[2][2])
+                        };
+                        // The weights for the corners of the triangle of the mesh (a piece of a cut triangle has other corners).
+                        let w: [f32; 3] = std::array::from_fn(|c| (0..3).map(|p| weights[p] * corner_weights[p][c]).sum());
+                        let pixel = &mut pixels[(y - first) * width + x];
+                        if gpu.hides(pixel, depth, tolerance) {
+                            continue;
+                        }
+                        let vertices = corners.map(|c| &mesh.vertices[c]);
+                        let mix2 = |read: &dyn Fn(&crate::model::Vertex) -> [f32; 2]| -> [f32; 2] { std::array::from_fn(|a| (0..3).map(|c| w[c] * read(vertices[c])[a]).sum()) };
+                        let mix3 = |read: &dyn Fn(&Moved) -> [f32; 3]| -> [f32; 3] { std::array::from_fn(|a| (0..3).map(|c| w[c] * read(&moved[corners[c]])[a]).sum()) };
+                        let mut normal = crate::gpu::normalized(mix3(&|m| m.normal));
+                        let primary: [f32; 4] = match &gpu.vertex_color {
+                            // The eye looks along z in this space, and the x of the screen goes the other way.
+                            Some(program) => program.at([-normal[0], normal[1], -normal[2]], mesh.switches),
+                            None => std::array::from_fn(|a| ((0..3).map(|c| w[c] * f32::from(vertices[c].color[a])).sum::<f32>() / 255.0 * gpu.vertex_color_scale).clamp(0.0, 1.0)),
+                        };
+
+                        let mut colors = [[1.0f32; 4]; 3];
+                        for unit in 0..3 {
+                            let Some(texture) = pictures[unit].filter(|_| used[unit]) else { continue };
+                            let at = match gpu.mappings[unit] {
+                                crate::gpu::Mapping::Position(1) => mix2(&|v| v.uv1),
+                                crate::gpu::Mapping::Position(2) => mix2(&|v| v.uv2),
+                                crate::gpu::Mapping::Position(_) => mix2(&|v| v.uv),
+                                // The screen x goes against the x of the turned model.
+                                crate::gpu::Mapping::Sphere => [0.5 - normal[0] * 0.5, 0.5 - normal[1] * 0.5],
+                                crate::gpu::Mapping::Screen => [px / width as f32, py / height as f32],
+                            };
+                            let unit_of = &material.units[unit];
+                            let (u, v) = (unit_of.scale[0] * (at[0] - unit_of.translation[0]), unit_of.scale[1] * (at[1] - unit_of.translation[1]));
+                            colors[unit] = sample_smooth(texture, u, v, unit_of.wrap);
+                        }
+
+                        let (light, shine) = match gpu.lighting.as_ref().filter(|_| lit) {
+                            Some(lighting) => {
+                                if let Some(unit) = lighting.normal_map {
+                                    let t = mix3(&|m| m.tangent);
+                                    if t.iter().any(|&v| v != 0.0) && pictures[unit].is_some() {
+                                        let along = (0..3).map(|a| t[a] * normal[a]).sum::<f32>();
+                                        let t = crate::gpu::normalized(std::array::from_fn(|a| t[a] - normal[a] * along));
+                                        let b = [normal[1] * t[2] - normal[2] * t[1], normal[2] * t[0] - normal[0] * t[2], normal[0] * t[1] - normal[1] * t[0]];
+                                        let n = [colors[unit][0] * 2.0 - 1.0, colors[unit][1] * 2.0 - 1.0, colors[unit][2] * 2.0 - 1.0];
+                                        normal = crate::gpu::normalized(std::array::from_fn(|a| t[a] * n[0] + b[a] * n[1] + normal[a] * n[2]));
+                                    }
+                                }
+                                let eye = if view.inside { crate::gpu::normalized(mix3(&|m| m.position).map(|v| -v)) } else { [0.0, 0.0, -1.0] };
+                                lighting.colors(normal, eye)
+                            }
+                            None => ([0.0; 4], [0.0; 4]),
+                        };
+
+                        let color = crate::gpu::combine(&material.stages, material.buffer_color, primary, light, shine, &colors);
+                        let drawn = gpu.write(pixel, color, depth, tolerance);
+                        // Two surfaces at the same depth (a part and its clear coat) are one for the line.
+                        let level = gpu.stencil.test & 1 == 0 && (depth - pixel.depth).abs() <= tolerance;
+                        if (drawn || level) && gpu.is_outlined() && depth < pixel.outlined {
+                            pixel.outlined = depth;
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    // The rows are shared between the cores: each one draws the meshes, in their order, over its own rows.
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    let band_rows = height.div_ceil(cores * 2).max(1);
+    let draw_list = |meshes: &[usize], pixels: &mut [Pixel]| {
+        let bands = std::sync::Mutex::new(pixels.chunks_mut(band_rows * width).enumerate());
+        std::thread::scope(|scope| {
+            for _ in 0..cores {
+                scope.spawn(|| loop {
+                    let next = bands.lock().ok().and_then(|mut bands| bands.next());
+                    let Some((number, band)) = next else { break };
+                    for &mesh in meshes {
+                        draw_mesh(mesh, number * band_rows, band);
+                    }
+                });
+            }
+        });
+    };
+    draw_list(&order[..cut], &mut pixels);
+    if let Some(thickness) = view.outline {
+        let depth: Vec<f32> = pixels.iter().map(|p| p.outlined).collect();
+        for (pixel, mark) in pixels.iter_mut().zip(outline_pixels(&depth, width, height, view.radius, thickness)) {
+            if mark {
+                pixel.color = std::array::from_fn(|k| f32::from(OUTLINE_COLOR[k]) / 255.0);
+                pixel.coverage = 1.0;
+            }
+        }
+    }
+    draw_list(&order[cut..], &mut pixels);
+
+    // A color that was only added covers nothing: it gets the opacity that shows it.
+    pixels
+        .iter()
+        .flat_map(|pixel| {
+            let opacity = pixel.color.iter().fold(pixel.coverage, |most, &value| most.max(value)).min(1.0);
+            let color = pixel.color.map(|value| if opacity > 1e-6 { (value / opacity).min(1.0) } else { 0.0 });
+            [color[0], color[1], color[2], opacity].map(|value| (value * 255.0).round() as u8)
+        })
+        .collect()
 }
 
 /// A place of the picture (0 to 1) from a place that can be outside, for a kind of wrap (see `Material::texture_wrap`).
