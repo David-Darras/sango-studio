@@ -25,6 +25,7 @@ mod link;
 mod move_choreography;
 mod placement;
 mod schema;
+mod variants;
 
 pub use link::{new_effect_names, set_new_effect_name, animations, create as create_for_move, Start, Template, TEMPLATES, file_of_move, has_file as has_move_file, path_of_file, read as read_move_choreography, remove as remove_for_move, request_file, write as write_move_choreography};
 pub use placement::{screen_placements, ScreenPlacement};
@@ -125,6 +126,8 @@ pub struct Choreography {
     cut_frames: (i32, i32),
     /// The files of the choreographies of the new moves: the number of the file and its name. Read again when the files change.
     extra: Vec<(usize, String)>,
+    /// The choreographies of a move for a species. Read with `extra`.
+    species_variants: Vec<variants::Variant>,
     extra_for: Option<u64>,
     /// The number of effects that the archive of the game has: a file after them is a new effect of the studio.
     effect_count: usize,
@@ -144,17 +147,37 @@ struct NewChoreography {
     id: usize,
     /// What the choreography starts from.
     start: link::Start,
+    /// 0: a new move, 1: a move for a species.
+    kind: usize,
+    /// For a species: the move, the species, and the form (0 for all the forms, else the form plus 1).
+    move_id: usize,
+    species: usize,
+    form: usize,
+    /// The species whose forms were counted, and the number of its forms.
+    forms: (usize, usize),
 }
 
 impl Default for Choreography {
     fn default() -> Self {
-        Choreography { reset_open: false, garc: None, root: None, error: None, names: Vec::new(), sounds: Vec::new(), effect_sounds: Vec::new(), names_generation: 0, file: FILE_OF_NO_MOVE + 1, choreography: None, baseline: Vec::new(), selected: None, zoom: 6.0, status: None, new_kind: 1, pending_file: None, history: Default::default(), viewer: None, shown_step: None, cut_frames: (0, 0), extra: Vec::new(), extra_for: None, effect_count: 0, new_effects: Vec::new(), new_window: None, template_window: None, demo: false }
+        Choreography { reset_open: false, garc: None, root: None, error: None, names: Vec::new(), sounds: Vec::new(), effect_sounds: Vec::new(), names_generation: 0, file: FILE_OF_NO_MOVE + 1, choreography: None, baseline: Vec::new(), selected: None, zoom: 6.0, status: None, new_kind: 1, pending_file: None, history: Default::default(), viewer: None, shown_step: None, cut_frames: (0, 0), extra: Vec::new(), species_variants: Vec::new(), extra_for: None, effect_count: 0, new_effects: Vec::new(), new_window: None, template_window: None, demo: false }
     }
 }
 
 /// The folder of the SD card for the files of a page.
 fn folder_of(demo: bool) -> &'static str {
     if demo { demo::FOLDER } else { FOLDER }
+}
+
+/// The name of a choreography of a move for a species, in the menu of the files.
+fn variant_label(variant: &variants::Variant) -> String {
+    let form = variant.form.map_or_else(String::new, |form| format!(", form {form}"));
+    format!("{} for {}{form}", sango_species_base::live::move_name(variant.move_id), sango_species_base::species_name(variant.species))
+}
+
+/// The number of forms of a species: the ones of the game and of the packs.
+fn forms_of(session: &Session, species: usize) -> usize {
+    let game = session.dump.as_ref().and_then(|dump| Garc::open(&dump.archive(sango_species_base::ARCHIVE)).ok()).and_then(|garc| sango_species_base::game_data(&garc, species, 0)).map_or(1, |data| usize::from(data.total_form_count));
+    sango_species_base::extras::form_count(species, game)
 }
 
 /// The first word of the name of a type of step: its family ("Effect Spawn" and "Model: show" have the words Effect and Model).
@@ -428,6 +451,20 @@ impl Choreography {
         }
     }
 
+    fn reset_variant(&mut self, sd: &SdCard, dump: &Dump, variant: variants::Variant) {
+        let result = variants::of_move(sd, dump, variant.move_id).and_then(|mut choreography| {
+            choreography.fit_header();
+            sd.write(&self.path(variant.file), &choreography.to_bytes()).map(|_| ())
+        });
+        match result {
+            Ok(()) => {
+                self.load(Some(sd));
+                self.status = Some((true, "The choreography is the one of the move again.".to_string()));
+            }
+            Err(message) => self.status = Some((false, message)),
+        }
+    }
+
     fn tool_bar(&mut self, ui: &mut egui::Ui, session: &Session) {
         if let Some(file) = self.pending_file {
             let what = format!("the choreography {}", self.file);
@@ -461,7 +498,9 @@ impl Choreography {
             ui.horizontal_wrapped(|ui| {
                 // The files of the archive, then the files of the new moves.
                 let count = self.names.len();
-                let mut names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+                // A move with a choreography for a species is marked.
+                let marked: Vec<String> = self.names.iter().enumerate().map(|(at, name)| if !self.demo && self.species_variants.iter().any(|v| link::file_of_move(v.move_id) == at + 1) { format!("{name}  ·  species variants") } else { name.clone() }).collect();
+                let mut names: Vec<&str> = marked.iter().map(String::as_str).collect();
                 names.extend(self.extra.iter().map(|(_, label)| label.as_str()));
                 // The place in the menu counts from 1: it is the number of the file for the choreographies, and one more for the sequences.
                 let shift = usize::from(self.demo);
@@ -478,10 +517,27 @@ impl Choreography {
                     }
                 }
                 let has_card = session.sd.is_some();
-                let notes = widget::ActionNotes { new: "Makes the choreography of a new move: empty, or starting from the choreography of a move of the game.", ..Default::default() };
-                let clicks = widget::action_bar(ui, widget::ActionBar { new: (!self.demo).then_some(("+ New", has_card)), export: Some(self.choreography.is_some()), import: Some(true), reset: Some(has_card && from_card), notes, ..Default::default() });
+                let notes = widget::ActionNotes { new: "Makes the choreography of a new move, or another choreography of a move for a species.", delete: "Removes this choreography of a species: the move plays its own again.", ..Default::default() };
+                let variant = self.species_variants.iter().find(|v| !self.demo && v.file == self.file).copied();
+                let clicks = widget::action_bar(ui, widget::ActionBar { new: (!self.demo).then_some(("+ New", has_card)), delete: variant.map(|_| has_card), export: Some(self.choreography.is_some()), import: Some(true), reset: Some(has_card && from_card), notes, ..Default::default() });
                 if clicks.new {
-                    self.new_window = Some(NewChoreography { id: 0, start: link::Start::default() });
+                    // The variant of a species starts with the move that is open.
+                    let open_move = self.file.saturating_sub(FILE_OF_NO_MOVE);
+                    let known = open_move >= 1 && open_move <= sango_species_base::live::moves().len();
+                    let move_id = variant.map_or(if known { open_move } else { 1 }, |v| v.move_id);
+                    self.new_window = Some(NewChoreography { id: 0, start: link::Start::default(), kind: 0, move_id, species: 25, form: 0, forms: (0, 0) });
+                }
+                if let (true, Some(sd), Some(variant)) = (clicks.delete, session.sd.as_ref(), variant) {
+                    match variants::delete(sd, variant.file) {
+                        Ok(()) => {
+                            self.file = link::file_of_move(variant.move_id);
+                            self.extra_for = None;
+                            self.load(Some(sd));
+                            self.history.clear();
+                            self.status = Some((true, "The choreography of the species is removed.".to_string()));
+                        }
+                        Err(message) => self.status = Some((false, message)),
+                    }
                 }
                 self.history.buttons(ui, self.choreography.is_some());
                 if clicks.export {
@@ -523,7 +579,11 @@ impl Choreography {
         self.template_window(ui.ctx());
         if widget::reset_window(ui.ctx(), &mut self.reset_open, &format!("The choreography {}", self.file), &mut []) {
             if let Some(sd) = session.sd.as_ref() {
-                self.reset(sd);
+                match (self.species_variants.iter().find(|v| !self.demo && v.file == self.file).copied(), session.dump.as_ref()) {
+                    // A choreography of a species starts again from the one of the move.
+                    (Some(variant), Some(dump)) => self.reset_variant(sd, dump, variant),
+                    _ => self.reset(sd),
+                }
             }
         }
     }
@@ -539,6 +599,12 @@ impl Choreography {
         self.extra_for = Some(stamp);
         let mut extra: Vec<(usize, String)> = sango_core::custom_item::moves(sd).into_iter().filter(|new| link::has_file(sd, new.id)).map(|new| (link::file_of_move(new.id), format!("New move {}: {}", new.id, new.name))).collect();
         extra.sort_unstable_by_key(|(file, _)| *file);
+        // The choreographies of a move for a species: their files come after the others.
+        sango_species_base::extras::refresh(Some(sd));
+        let mut species_variants = variants::read(sd);
+        species_variants.sort_unstable_by_key(|v| v.file);
+        extra.extend(species_variants.iter().map(|v| (v.file, variant_label(v))));
+        self.species_variants = species_variants;
         self.extra = extra;
         // The effects that the Effect page made: the files after the ones of the game.
         let mut effects: Vec<i32> = sd.files_in("effect").iter().filter_map(|file| file.strip_prefix("effect/")?.strip_suffix(".bin")?.parse::<i32>().ok()).filter(|&number| number as usize >= self.effect_count).collect();
@@ -590,43 +656,92 @@ impl Choreography {
         }
         let (mut open, mut make, mut cancel) = (true, false, false);
         egui::Window::new("New choreography").open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)).show(ctx, |ui| {
-            if moves.is_empty() {
-                ui.label("Every new move has its choreography, or there is no new move yet. Make a new move on the Move page first.");
-                cancel = widget::button(ui, "Close");
-                return;
-            }
-            ui.label(widget::hint("The game plays this file for the move. Start from a template: it works at once, then change its effects and sounds."));
-            ui.add_space(6.0);
+            let kinds = ["A new move", "A move for a species"];
             egui::Grid::new("choreography_new").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
-                ui.label("For the new move");
-                let shown = moves.iter().find(|(id, _)| *id == window.id).map_or_else(String::new, |(_, name)| name.clone());
-                let combo = egui::ComboBox::from_id_salt("choreography_new_move").selected_text(shown).width(240.0).show_ui(ui, |ui| {
-                    for (id, name) in &moves {
-                        sango_ui::widget::menu_value(ui, &mut window.id, *id, name);
+                ui.label("For");
+                let combo = egui::ComboBox::from_id_salt("choreography_new_kind").selected_text(kinds[window.kind]).width(240.0).show_ui(ui, |ui| {
+                    for (at, name) in kinds.iter().enumerate() {
+                        sango_ui::widget::menu_value(ui, &mut window.kind, at, *name);
                     }
                 });
-                let ids: Vec<_> = moves.iter().map(|(id, _)| *id).collect();
-                sango_ui::focus::combo_arrows(ui, &combo.response, &mut window.id, &ids);
+                sango_ui::focus::combo_arrows(ui, &combo.response, &mut window.kind, &[0, 1]);
                 ui.end_row();
-                ui.label("Starts from");
-                window.start.ui(ui, "choreography_new");
-                ui.end_row();
+                if window.kind == 0 {
+                    if moves.is_empty() {
+                        return;
+                    }
+                    ui.label("The new move");
+                    let shown = moves.iter().find(|(id, _)| *id == window.id).map_or_else(String::new, |(_, name)| name.clone());
+                    let combo = egui::ComboBox::from_id_salt("choreography_new_move").selected_text(shown).width(240.0).show_ui(ui, |ui| {
+                        for (id, name) in &moves {
+                            sango_ui::widget::menu_value(ui, &mut window.id, *id, name);
+                        }
+                    });
+                    let ids: Vec<_> = moves.iter().map(|(id, _)| *id).collect();
+                    sango_ui::focus::combo_arrows(ui, &combo.response, &mut window.id, &ids);
+                    ui.end_row();
+                    ui.label("Starts from");
+                    window.start.ui(ui, "choreography_new");
+                    ui.end_row();
+                } else {
+                    ui.label("The move");
+                    let move_names = sango_species_base::live::moves();
+                    let move_list: Vec<&str> = move_names.iter().map(String::as_str).collect();
+                    sango_species_base::searchable_picker(ui, "choreography_variant_move", &mut window.move_id, &move_list, 240.0);
+                    ui.end_row();
+                    ui.label("The species");
+                    let ids = sango_species_base::species_ids();
+                    let species_names: Vec<String> = ids.iter().map(|&id| sango_species_base::species_name(id)).collect();
+                    let species_list: Vec<&str> = species_names.iter().map(String::as_str).collect();
+                    let mut place = ids.iter().position(|&id| id == window.species).map_or(0, |at| at + 1);
+                    sango_species_base::searchable_picker(ui, "choreography_variant_species", &mut place, &species_list, 240.0);
+                    window.species = place.checked_sub(1).and_then(|at| ids.get(at)).copied().unwrap_or(0);
+                    ui.end_row();
+                    if window.forms.0 != window.species {
+                        window.forms = (window.species, forms_of(session, window.species));
+                        window.form = 0;
+                    }
+                    ui.label("The form");
+                    let label = |form: usize| form.checked_sub(1).map_or_else(|| "All the forms".to_string(), |form| format!("Form {form}"));
+                    let combo = egui::ComboBox::from_id_salt("choreography_variant_form").selected_text(label(window.form)).width(240.0).show_ui(ui, |ui| {
+                        for form in 0..=window.forms.1 {
+                            sango_ui::widget::menu_value(ui, &mut window.form, form, &label(form));
+                        }
+                    });
+                    let forms: Vec<usize> = (0..=window.forms.1).collect();
+                    sango_ui::focus::combo_arrows(ui, &combo.response, &mut window.form, &forms);
+                    ui.end_row();
+                }
             });
+            ui.add_space(4.0);
+            if window.kind == 1 {
+                ui.label(widget::hint("A copy of the choreography of the move. The game plays it when the attacker is of this species."));
+            } else if moves.is_empty() {
+                ui.label("Every new move has its choreography, or there is no new move yet. Make a new move on the Move page first.");
+            } else {
+                ui.label(widget::hint("The game plays this file for the move. Start from a template: it works at once, then change its effects and sounds."));
+            }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                make = widget::button_styled(ui, egui::RichText::new("Make it").color(color::WHITE), Some(color::ACCENT));
+                let ready = if window.kind == 0 { !moves.is_empty() } else { window.move_id >= 1 && window.species >= 1 };
+                make = ui.add_enabled_ui(ready, |ui| widget::button_styled(ui, egui::RichText::new("Make it").color(color::WHITE), Some(color::ACCENT))).inner;
                 cancel = widget::button(ui, "Cancel");
             });
         });
         if make {
-            match link::create(sd, session.dump.as_ref(), window.id, window.start.source()) {
-                Ok(()) => {
+            let result = if window.kind == 0 {
+                link::create(sd, session.dump.as_ref(), window.id, window.start.source()).map(|()| link::file_of_move(window.id))
+            } else {
+                session.dump.as_ref().ok_or_else(|| "Choose the dump of the game on the Home page.".to_string()).and_then(|dump| variants::create(sd, dump, window.move_id, window.species, window.form.checked_sub(1)))
+            };
+            match result {
+                Ok(file) => {
                     // The new file is open, and the lists know it.
-                    self.file = link::file_of_move(window.id);
+                    self.file = file;
                     self.extra_for = None;
                     self.load(Some(sd));
                     self.history.clear();
-                    self.status = Some((true, "The choreography is made. Add its steps: the game plays it for the move.".to_string()));
+                    self.status = Some((true, "The choreography is made. Change its steps: the game plays it for the move.".to_string()));
                 }
                 Err(message) => self.status = Some((false, message)),
             }
@@ -1390,6 +1505,51 @@ mod test {
         page.reset(session.sd.as_ref().unwrap());
         assert!(!page.dirty());
         assert_ne!(page.choreography.as_ref().unwrap().steps[place].value(&kind.params[0]), Value::Vec3([9.0, 9.0, 9.0]));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+}
+
+#[cfg(test)]
+mod variant_test {
+    use super::*;
+
+    /// With the dump: a variant of a move for a species is made, listed and shown on the page, then deleted.
+    #[test]
+    fn a_variant_of_a_species_is_made_shown_and_deleted() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let folder = std::env::temp_dir().join(format!("sango_variant_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let sd = SdCard::open_with(&folder.to_string_lossy(), Some(folder.join("work"))).unwrap();
+        let dump = Dump::open(&root).unwrap();
+        let file = variants::create(&sd, &dump, 1, 25, None).expect("the variant is made");
+        assert_eq!(file, variants::FIRST_FILE);
+        assert!(variants::create(&sd, &dump, 1, 25, None).is_err(), "the same variant is not made twice");
+        assert_eq!(sd.read(variants::LIST).map(|b| variants::parse(&String::from_utf8_lossy(&b)).len()), Some(1));
+        // A copy of the choreography of the move, not compressed.
+        let saved = sd.read(&link::path_of_file(file)).unwrap();
+        assert!(!sango_core::lz::is_compressed(&saved));
+        let mut session = Session { dump: Some(dump), sd: Some(sd), focus_page: true, ..Session::default() };
+        let mut page = Choreography { file, ..Choreography::default() };
+        let ctx = egui::Context::default();
+        let mut draw = |page: &mut Choreography, session: &mut Session| {
+            for _ in 0..3 {
+                let _ = ctx.run(Default::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| page.ui(ui, session));
+                });
+            }
+        };
+        draw(&mut page, &mut session);
+        assert!(page.choreography.is_some(), "the variant is open");
+        assert!(page.extra.iter().any(|(number, label)| *number == file && label.contains(" for ")), "the variant is in the menu");
+        // The window of the button New draws for a species.
+        page.new_window = Some(NewChoreography { id: 0, start: link::Start::default(), kind: 1, move_id: 1, species: 25, form: 0, forms: (0, 0) });
+        draw(&mut page, &mut session);
+        assert!(page.new_window.as_ref().is_some_and(|w| w.forms.0 == 25 && w.forms.1 >= 1));
+        let sd = session.sd.as_ref().unwrap();
+        variants::delete(sd, file).unwrap();
+        assert!(sd.read(variants::LIST).is_none());
+        assert!(sd.read(&link::path_of_file(file)).is_none());
         let _ = std::fs::remove_dir_all(&folder);
     }
 }
