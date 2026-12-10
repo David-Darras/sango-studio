@@ -44,6 +44,9 @@ const USE_GEOMETRY1: u8 = 0x40;
 const LIGHT: [f32; 3] = [0.0, 0.0, -1.0];
 /// The share of the light that reaches every side of a model.
 const AMBIENT: f32 = 0.35;
+/// The green of the light that the tables of the reflection multiply. The model file does not give the lights of a scene:
+/// this is fitted on the pictures of the game, where the highlights are soft.
+const REFLECTION_GREEN: f32 = 0.4;
 
 /// The light of a fragment.
 #[derive(Clone, Debug, PartialEq)]
@@ -60,7 +63,7 @@ pub struct Lighting {
     diffuse: [f32; 3],
     specular0: [f32; 3],
     specular1: [f32; 3],
-    /// 1 puts the table of the edge in the opacity of the first color, 2 of the second one.
+    /// 1 puts the table of the rim in the opacity of the first color, 2 of the second one.
     fresnel: u8,
     /// The picture that holds the normals of the surface.
     pub normal_map: Option<usize>,
@@ -87,14 +90,14 @@ pub struct Stencil {
 /// The bits of the switches of a part that its vertex program reads for the color of a vertex.
 const HAS_COLOR: u16 = 0x40;
 const COLOR_SHINE: u16 = 0x08;
-const COLOR_EDGE: u16 = 0x10;
+const COLOR_RIM: u16 = 0x10;
 const COLOR_SKY: u16 = 0x20;
 
 /// The values of the vertex program of the bodies of the Pokémon: it does not read the colors of the vertices of the file,
 /// it makes one from the direction of the surface.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VertexColor {
-    /// The power and the strength of the light at the edge, then the ones of the shine.
+    /// The power and the strength of the light at the rim, then the ones of the shine.
     powers: [f32; 4],
     light: [f32; 3],
 }
@@ -108,7 +111,7 @@ impl VertexColor {
             return color;
         }
         let light = normalized(self.light);
-        let [edge_power, edge, shine_power, shine] = self.powers;
+        let [rim_power, rim, shine_power, shine] = self.powers;
         if switches & COLOR_SKY != 0 {
             color[1] = (-dot(normal, light)).max(0.0) * ((-light[2]).max(0.0) * 0.5 + 0.5);
         }
@@ -117,8 +120,8 @@ impl VertexColor {
             let half = normalized([light[0], light[1], light[2] + 1.0]);
             color[2] = (dot(normal, half).clamp(0.0, 1.0).powf(shine_power) * shine).clamp(0.0, 1.0);
         }
-        if switches & COLOR_EDGE != 0 {
-            color[3] = ((1.0 - normal[2].clamp(0.0, 1.0)).powf(edge_power) * edge).clamp(0.0, 1.0);
+        if switches & COLOR_RIM != 0 {
+            color[3] = ((1.0 - normal[2].clamp(0.0, 1.0)).powf(rim_power) * rim).clamp(0.0, 1.0);
         }
         color
     }
@@ -221,7 +224,7 @@ impl Gpu {
             }
             let get = |register: u32| config.get(&register).copied().unwrap_or(0);
             let (absolute, select, scale) = (get(0x1d0), get(0x1d1), get(0x1d2));
-            // The order of the registers: the two distributions at 0 and 4, the edge at 12, then blue, green and red.
+            // The order of the registers: the two distributions at 0 and 4, the rim at 12, then blue, green and red.
             let shifts = [0, 4, 12, 24, 20, 16];
             let table = std::array::from_fn(|k| {
                 let (set, name) = (file.name(word(params + 0xd4 + 4 * k)), file.name(word(params + 0xec + 4 * k)));
@@ -341,7 +344,7 @@ impl Lighting {
             // A table of green or blue that is missing takes the red one.
             let other = |place: usize| if self.tables[place].is_some() { sample(place, 0) } else { red };
             // The places are red, green, blue; the registers hold them the other way round.
-            [red, other(REFLECT_RED + 1), other(REFLECT_RED + 2)]
+            [red, other(REFLECT_RED + 1) * REFLECTION_GREEN, other(REFLECT_RED + 2)]
         } else {
             self.specular1
         };
@@ -350,8 +353,8 @@ impl Lighting {
         let clamp = if self.flags & CLAMP_HIGHLIGHTS != 0 && facing < 0.0 { 0.0 } else { 1.0 };
         let secondary: [f32; 3] = std::array::from_fn(|k| ((self.specular0[k] * first + reflection[k] * second) * clamp).clamp(0.0, 1.0));
 
-        let edge = if self.fresnel != 0 { sample(FRESNEL, 0) } else { 1.0 };
-        let opacity = |bit: u8| if self.fresnel & bit != 0 { edge } else { 1.0 };
+        let rim = if self.fresnel != 0 { sample(FRESNEL, 0) } else { 1.0 };
+        let opacity = |bit: u8| if self.fresnel & bit != 0 { rim } else { 1.0 };
         ([primary[0], primary[1], primary[2], opacity(1)], [secondary[0], secondary[1], secondary[2], opacity(2)])
     }
 }

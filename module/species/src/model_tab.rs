@@ -263,8 +263,10 @@ pub struct ModelTab {
     last_tick: Option<std::time::Instant>,
     /// The frame of the picture, from all the poses of the motion: the view does not move while the motion plays.
     focus: Option<([f32; 3], f32)>,
-    /// True when the last picture took too long: the pictures are then drawn without the smoothing of the edges.
+    /// True when the last picture took too long: the pictures of a motion are then drawn without the smoothing.
     slow: bool,
+    /// True when the picture on the screen has no smoothing: it is drawn again when the motion stops.
+    rough: bool,
     /// The models of the species that the tab shows, and the species.
     variants: Vec<Variant>,
     /// True when the female model of the normal form is shown.
@@ -343,7 +345,7 @@ fn pick_model_file() -> Option<PathBuf> {
 
 impl Default for ModelTab {
     fn default() -> Self {
-        ModelTab { archive: None, sd_folder: None, sd_models: None, form: 0, shiny: false, show_box: false, camera: Camera::default(), loaded: None, error: None, picture: None, dirty: true, thumbnails: HashMap::new(), retired: Default::default(), status: None, playing: None, running: false, frame: 0.0, clock: 0.0, last_tick: None, focus: None, slow: false, female: false, shows_own_model: true, top_form: 0, variants: Vec::new(), variants_of: None, job: None, sd_root: None, dump_root: None, import_scale: 1.0, import_for: None, imported: None, pick_model_file, idle_list: None, idle_played: None, idle_time: 0.0, idle_tick: None, idle_status: None, egg_list: None, egg_status: None, glow: None, glow_plan: None, settings: None, shown_species: 0 }
+        ModelTab { archive: None, sd_folder: None, sd_models: None, form: 0, shiny: false, show_box: false, camera: Camera::default(), loaded: None, error: None, picture: None, dirty: true, rough: false, thumbnails: HashMap::new(), retired: Default::default(), status: None, playing: None, running: false, frame: 0.0, clock: 0.0, last_tick: None, focus: None, slow: false, female: false, shows_own_model: true, top_form: 0, variants: Vec::new(), variants_of: None, job: None, sd_root: None, dump_root: None, import_scale: 1.0, import_for: None, imported: None, pick_model_file, idle_list: None, idle_played: None, idle_time: 0.0, idle_tick: None, idle_status: None, egg_list: None, egg_status: None, glow: None, glow_plan: None, settings: None, shown_species: 0 }
     }
 }
 
@@ -823,7 +825,11 @@ impl ModelTab {
         }
         self.last_tick = Some(now);
         let idle = self.advance_idle(ui, now);
-        if self.dirty || self.picture.is_none() {
+        // The picture has one pixel for each pixel of the screen: a picture that the screen makes bigger shows steps.
+        let scale = ui.ctx().pixels_per_point();
+        let size = (VIEW_SIZE as f32 * scale).round() as usize;
+        if self.dirty || self.picture.as_ref().map_or(true, |picture| picture.size()[0] != size) || (self.rough && !self.running) {
+            self.rough = false;
             if let Some(loaded) = &self.loaded {
                 let mut moved = self.playing.as_ref().and_then(|playing| loaded.at(playing, self.frame, self.clock));
                 // The glow that stays on is shown when the Pokémon waits: on the waiting motions and when no motion plays.
@@ -844,29 +850,33 @@ impl ModelTab {
                     Some(moved) => {
                         let start = std::time::Instant::now();
                         let frame = self.focus.unwrap_or_else(|| frame_of(std::slice::from_ref(&moved)));
-                        let pixels = render_framed_at(&moved, &loaded.by_name, &self.camera, frame, VIEW_SIZE, VIEW_SIZE, if self.slow { 1 } else { 2 });
-                        // A picture that takes more than 90 ms (the gas of Gastly and Koffing) is drawn without smoothing.
-                        let took = start.elapsed();
-                        self.slow = self.slow || took.as_millis() > 90;
+                        self.rough = self.slow && self.running;
+                        let pixels = render_framed_at(&moved, &loaded.by_name, &self.camera, frame, size, size, if self.rough { 1 } else { 2 });
+                        // A motion with pictures that take too long (the gas of Gastly and Koffing) loses the smoothing, and
+                        // gets it again when the pictures are fast enough for it (it costs about four times as much).
+                        let took = start.elapsed().as_millis();
+                        if self.running {
+                            self.slow = if self.rough { took > 40 } else { took > 160 };
+                        }
                         (pixels, frame, idle_effect::model_height(&moved))
                     }
-                    _ => (render(&loaded.model, &loaded.by_name, &self.camera, VIEW_SIZE, VIEW_SIZE), frame_of(std::slice::from_ref(&loaded.model)), idle_effect::model_height(&loaded.model)),
+                    _ => (render(&loaded.model, &loaded.by_name, &self.camera, size, size), frame_of(std::slice::from_ref(&loaded.model)), idle_effect::model_height(&loaded.model)),
                 };
                 // The idle effect plays with the model.
                 let pixels = match (&self.idle_played, idle) {
                     (Some(played), Some(entry)) => {
                         let at = idle_effect::frame_at(self.idle_time, entry.frames, played.length);
                         let surface = color::SURFACE;
-                        idle_effect::over_model(&pixels, VIEW_SIZE, &self.camera, frame, height, played, &entry, at, [surface.r(), surface.g(), surface.b()])
+                        idle_effect::over_model(&pixels, size, &self.camera, frame, height, played, &entry, at, [surface.r(), surface.g(), surface.b()])
                     }
                     _ => pixels,
                 };
                 let mut pixels = pixels;
                 if let (true, Some(card)) = (self.show_box, &self.settings) {
                     let numbers = card.numbers();
-                    sango_core::render::draw_box(&mut pixels, VIEW_SIZE, &self.camera, frame, numbers.box_min, numbers.box_max, [230, 30, 30]);
+                    sango_core::render::draw_box(&mut pixels, size, &self.camera, frame, numbers.box_min, numbers.box_max, [230, 30, 30]);
                 }
-                let image = egui::ColorImage::from_rgba_unmultiplied([VIEW_SIZE, VIEW_SIZE], &pixels);
+                let image = egui::ColorImage::from_rgba_unmultiplied([size, size], &pixels);
                 if let Some(old) = self.picture.take() {
                     self.retired.keep(old);
                 }
@@ -879,7 +889,9 @@ impl ModelTab {
         painter.rect_stroke(rect, egui::Rounding::same(10.0), egui::Stroke::new(1.0_f32, color::BORDER));
         if let (Some(texture), Some(_)) = (&self.picture, &self.loaded) {
             let full = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-            painter.image(texture.id(), rect, full, egui::Color32::WHITE);
+            // On whole pixels of the screen, so that no pixel is mixed with its neighbor.
+            let corner = ((rect.min.to_vec2() * scale).round() / scale).to_pos2();
+            painter.image(texture.id(), egui::Rect::from_min_size(corner, egui::Vec2::splat(size as f32 / scale)), full, egui::Color32::WHITE);
         }
         if let Some(message) = &self.error {
             painter.text(rect.center(), egui::Align2::CENTER_CENTER, message, egui::FontId::proportional(14.0), color::ROSE);
