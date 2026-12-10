@@ -30,7 +30,7 @@ pub fn parts(file: &[u8]) -> Option<Vec<(usize, usize)>> {
     let in_order = ranges.iter().all(|&(start, end)| start >= table && end >= start && end <= file.len());
     let follow = ranges.windows(2).all(|pair| pair[0].1 == pair[1].0);
     // The last part ends at the end of the file (some files have a padding after it).
-    let whole = ranges.last().is_some_and(|&(_, end)| file.len() - end < bundle::ALIGNMENT);
+    let whole = ranges.last().is_some_and(|&(_, end)| file.len().checked_sub(end).is_some_and(|rest| rest < bundle::ALIGNMENT));
     (!ranges.is_empty() && in_order && follow && whole).then_some(ranges)
 }
 
@@ -134,6 +134,12 @@ mod test {
         assert!(lz::is_compressed(&new_file(&packed, None, vec![9; 32]).unwrap()));
         assert_eq!(new_file(&old, None, lz::compress_lz11(&[9; 32])).unwrap(), [9u8; 32]);
         assert_eq!(new_file(&old, None, vec![9; 32]).unwrap(), [9u8; 32]);
+    }
+
+    #[test]
+    fn a_table_that_ends_after_the_file_is_not_a_bundle() {
+        // Two letters and one part that would end far after the file, as some files of the game look.
+        assert!(parts(b"AB\x01\x00\x0c\x00\x00\x00\xff\xff\x00\x00data").is_none());
     }
 
     #[test]
