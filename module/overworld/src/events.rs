@@ -623,6 +623,97 @@ pub fn write_zone_pack(arc_dir: &str, sd_dir: &str, map: usize, template: usize,
     Ok(format!("{} ({} bytes)", path.display(), bytes.len()))
 }
 
+/// The file of the texts that has the names of the places: a name, then its second text, for each place.
+const PLACE_NAMES: usize = 90;
+
+/// The line of a place name, in the files of all the languages: the line that has this text in one of them, else two new
+/// lines after the last one (the name and its second text). A name of the game is never changed: other maps use it.
+pub(crate) fn place_name_line(files: &mut [sango_core::text::TextFile], name: &str) -> Result<usize, String> {
+    for file in files.iter() {
+        if let Some(line) = (0..file.len()).step_by(2).find(|&line| file.text(line).as_deref() == Some(name)) {
+            return Ok(line);
+        }
+    }
+    // The same place in every language, also when a file is shorter than the others.
+    let line = files.iter().map(|file| file.len()).max().ok_or("the game has no file of place names")?.next_multiple_of(2);
+    // The number of the name has 10 bits in the settings of a map.
+    if line + 1 > 1023 {
+        return Err("there is no room for one more place name".into());
+    }
+    for file in files {
+        file.set_text_growing(line, name)?;
+        file.set_text_growing(line + 1, "")?;
+    }
+    Ok(line)
+}
+
+/// Gives a map of the SD card a place name. A name that the game does not have is added to the texts of the eight
+/// languages. Call it before [`write_zone_table`].
+pub fn set_place_name(arc_dir: &str, sd_dir: &str, map: usize, name: &str) -> Result<(), String> {
+    use sango_core::text::{sd_path, TextFile, LANGUAGES};
+    let dump = sango_core::Dump::open(arc_dir)?;
+    let sd = sango_core::SdCard::open(sd_dir)?;
+    let mut languages = Vec::new();
+    let mut files = Vec::new();
+    for (language, entry) in LANGUAGES.iter().enumerate() {
+        let Ok(garc) = sango_core::Garc::open(&dump.archive(entry.archive)) else { continue };
+        let bytes = sd.read(&sd_path(language, PLACE_NAMES)).or_else(|| garc.first_file(PLACE_NAMES).map(<[u8]>::to_vec)).ok_or("the file of the place names is missing")?;
+        files.push(TextFile::from_bytes(&bytes)?);
+        languages.push(language);
+    }
+    let before: Vec<Vec<u8>> = files.iter().map(TextFile::to_bytes).collect();
+    let line = place_name_line(&mut files, name)?;
+    for ((language, file), old) in languages.into_iter().zip(&files).zip(before) {
+        let bytes = file.to_bytes();
+        if bytes != old {
+            let path = sd_path(language, PLACE_NAMES);
+            sd.write(&path, &bytes)?;
+            sd.mark_changed(&path)?;
+        }
+    }
+    // The settings of the map: the number of the name is in the low 10 bits of the half word at 28.
+    let folder = crate::plugin_dir::maps(sd_dir, "zone");
+    let path = folder.join(format!("{map}.bin"));
+    let raw = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let pack = unpack(&raw)?;
+    let (_, parts) = sango_core::bundle::split(&pack)?;
+    let mut settings = parts.first().filter(|part| part.len() >= 30).ok_or("the settings of the map are too short")?.to_vec();
+    let value = (u16_at(&settings, 28) & !0x3ff) | line as u16;
+    put16(&mut settings, 28, value);
+    let pack = sango_core::bundle::replace_part_with(&pack, 0, &settings, 4)?;
+    let bytes = if raw.first() == Some(&0x11) { sango_core::lz::compress_lz11(&pack) } else { pack };
+    sango_core::write_whole(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    crate::edit::write_index(&folder, map, bytes.len())
+}
+
+/// Writes the settings of a map of the SD card in the table of all the maps (the file before the last one of the
+/// archive). The game reads the settings of a map (its world, its scenery, its name...) from this table when it starts, not
+/// from the file of the map: without it, a new map keeps the world of the map of the game that had its number.
+pub fn write_zone_table(arc_dir: &str, sd_dir: &str, map: usize) -> Result<(), String> {
+    const SIZE: usize = 56;
+    let maps = garc::read(&crate::garc::locate(arc_dir, crate::garc::Archive::Maps))?;
+    let number = maps.len().checked_sub(2).ok_or("the archive of the maps has no table")?;
+    let game = maps[number].first().ok_or("the table of the maps is empty")?;
+    let folder = crate::plugin_dir::maps(sd_dir, "zone");
+    let pack = std::fs::read(folder.join(format!("{map}.bin"))).map_err(|e| format!("the file of the map {map}: {e}"))?;
+    let pack = unpack(&pack)?;
+    let (_, parts) = sango_core::bundle::split(&pack)?;
+    let settings = parts.first().and_then(|part| part.get(..SIZE)).ok_or("the settings of the map are too short")?;
+    // The table that was already changed (the page Map Data writes it too), else the one of the game.
+    let compressed = game.first() == Some(&0x11);
+    let mut table = match std::fs::read(folder.join(format!("{number}.bin"))) {
+        Ok(bytes) if compressed => unpack(&bytes)?,
+        Ok(bytes) => bytes,
+        Err(_) if compressed => unpack(game)?,
+        Err(_) => game.clone(),
+    };
+    table.get_mut(map * SIZE..(map + 1) * SIZE).ok_or("the table of the maps is too short")?.copy_from_slice(settings);
+    let bytes = if compressed { sango_core::lz::compress_lz11(&table) } else { table };
+    let path = folder.join(format!("{number}.bin"));
+    sango_core::write_whole(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    crate::edit::write_index(&folder, number, bytes.len())
+}
+
 /// Gives a matrix its blocks of the game again.
 pub fn reset_matrix(sd_dir: &str, matrix: usize) -> Result<(), String> {
     let folder = crate::plugin_dir::maps(sd_dir, "matrix");
@@ -1149,5 +1240,24 @@ mod new_block_test {
         assert_eq!(again.to_bytes().unwrap(), copy.to_bytes().unwrap());
         assert!(!new_block_numbers(&dir, sd.to_str().unwrap()).contains(&GAME_BLOCKS));
         std::fs::remove_dir_all(sd).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod place_name_tests {
+    use sango_core::text::TextFile;
+
+    #[test]
+    fn a_new_place_name_goes_after_the_last_line_of_every_language() {
+        let mut files = vec![TextFile::with_empty_lines(4), TextFile::with_empty_lines(4)];
+        files[0].set_text(2, "Route 101").unwrap();
+        // A name of the game keeps its line.
+        assert_eq!(super::place_name_line(&mut files, "Route 101").unwrap(), 2);
+        let line = super::place_name_line(&mut files, "Route 1").unwrap();
+        assert_eq!(line, 4);
+        for file in &files {
+            assert_eq!((file.len(), file.text(line).as_deref()), (6, Some("Route 1")));
+        }
+        assert_eq!(super::place_name_line(&mut files, "Route 1").unwrap(), 4);
     }
 }

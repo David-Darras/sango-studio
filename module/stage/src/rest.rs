@@ -120,7 +120,7 @@ impl CameraPreview {
             let rgba = canvas.rgba();
             self.hash = rgba.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, &v| (h ^ u64::from(v)).wrapping_mul(0x0100_0000_01b3));
             let image = egui::ColorImage::from_rgba_unmultiplied([canvas.width, canvas.height], &rgba);
-            let texture = ui.ctx().load_texture("rest_camera/stage", image, egui::TextureOptions::LINEAR);
+            let texture = sango_ui::textures::load(ui.ctx(), "rest_camera/stage", image, egui::TextureOptions::LINEAR);
             if let Some(old) = self.texture.replace(texture) {
                 self.retired.keep(old);
             }

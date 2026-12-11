@@ -245,7 +245,7 @@ impl StageViewer {
         let surroundings: Surroundings = PLACES[self.place.min(PLACES.len() - 1)];
         let canvas = picture(run, &mut self.library, session.sd.as_ref(), &surroundings, width, width * SCREEN.1 / SCREEN.0);
         let image = egui::ColorImage::from_rgba_unmultiplied([canvas.width, canvas.height], &canvas.rgba());
-        let texture = ctx.load_texture("choreography/stage", image, egui::TextureOptions::LINEAR);
+        let texture = sango_ui::textures::load(ctx, "choreography/stage", image, egui::TextureOptions::LINEAR);
         if let Some(old) = self.texture.replace(texture) {
             self.retired.keep(old);
         }

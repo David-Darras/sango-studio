@@ -200,15 +200,6 @@ impl Pokemon {
         self.data[0x1C] = nature;
     }
 
-    /// True for a Pokémon that an event gave ("fateful encounter").
-    pub fn from_event(&self) -> bool {
-        self.data[0x1D] & 1 != 0
-    }
-
-    pub fn set_from_event(&mut self, on: bool) {
-        self.data[0x1D] = (self.data[0x1D] & !1) | u8::from(on);
-    }
-
     /// 0 male, 1 female, 2 no gender.
     pub fn gender(&self) -> u8 {
         (self.data[0x1D] >> 1) & 3
@@ -321,17 +312,8 @@ impl Pokemon {
         self.data[at] = value;
     }
 
-    pub fn trainer_name(&self) -> String {
-        read_text(&self.data[0xB0..0xCA])
-    }
-
     pub fn set_trainer_name(&mut self, name: &str) {
         write_text(&mut self.data[0xB0..0xCA], name);
-    }
-
-    /// The year (from 2000), the month and the day of the meeting.
-    pub fn met_date(&self) -> (u8, u8, u8) {
-        (self.data[0xD4], self.data[0xD5], self.data[0xD6])
     }
 
     pub fn set_met_date(&mut self, date: (u8, u8, u8)) {
@@ -344,10 +326,6 @@ impl Pokemon {
 
     pub fn set_ball(&mut self, ball: u8) {
         self.data[0xDC] = ball;
-    }
-
-    pub fn met_level(&self) -> u8 {
-        self.data[0xDD] & 0x7F
     }
 
     pub fn set_met_level(&mut self, level: u8) {
@@ -491,11 +469,10 @@ mod test {
         pokemon.set_has_nickname(true);
         pokemon.set_form(7);
         pokemon.set_gender(1);
-        pokemon.set_from_event(true);
         for stat in 0..6 {
             assert_eq!((pokemon.iv(stat), pokemon.ev(stat)), (10 + stat as u8, 20 + stat as u8));
         }
-        assert!(pokemon.is_egg() && pokemon.has_nickname() && pokemon.from_event());
+        assert!(pokemon.is_egg() && pokemon.has_nickname());
         assert_eq!((pokemon.form(), pokemon.gender()), (7, 1));
     }
 

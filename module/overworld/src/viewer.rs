@@ -1158,6 +1158,8 @@ pub struct Viewer {
     newmap_cell: (usize, usize),
     /// The new map uses the block that is open (the same ground, shared), not its own copy.
     newmap_share: bool,
+    /// The place name that the new map gets (empty: the one of the map that it copies).
+    newmap_name: String,
     /// The map whose settings and scripts the new map copies (a place in the list of the maps of the open block).
     newmap_template: Option<usize>,
     /// The grid and the maps of the world that is open, kept while another block of it opens.
@@ -1412,6 +1414,7 @@ impl Viewer {
             plugin_folder_text: plugin_folder.to_string_lossy().to_string(),
             newmap_cell: (0, 0),
             newmap_share: false,
+            newmap_name: String::new(),
             newmap_template: None,
             keep_world: None,
             fit_map: None,
@@ -2030,6 +2033,10 @@ impl Viewer {
             self.newmap_template = Some(template);
             self.follow_ground(template, here.1, &matrix);
         }
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.newmap_name).desired_width(260.0).char_limit(30).hint_text("The name of the copied map"));
+            ui.label("Name of the place");
+        });
         egui::CollapsingHeader::new("Ground and options").default_open(false).show(ui, |ui| {
             // The ground can come from any world: the blocks are the same files for all of them.
             if self.worlds.is_empty() {
@@ -2134,6 +2141,13 @@ impl Viewer {
                 } else {
                     Editor::new(&self.arc_dir, source)?.export_as(&sd, block)?;
                 }
+                // A block of this number that was open before (the empty block of the test world) is not the new one: it
+                // would be drawn in its place, and a change of it would write over the copy.
+                self.world.remove(&block);
+                self.neigh_heights.remove(&block);
+                if block != source && block == self.editor.block_id() {
+                    self.editor = Editor::new(&self.arc_dir, block)?;
+                }
             }
             // The pictures of the block that this world does not have.
             let pictures = self.bring_pictures(source, at.map)?;
@@ -2147,7 +2161,14 @@ impl Viewer {
             events::write_matrix_override(&self.arc_dir, &sd, at.matrix, &layout)?;
             // 3. The file of the map: a copy of the file of the chosen map, in this world, with no event.
             events::write_zone_pack(&self.arc_dir, &sd, zone, template, at.map, &MapEvents::default())?;
-            Ok(format!("The map {zone} is made in the cell ({c}, {r}) of the world {}, with the block {block}{}. It has no name yet (the game calls it as the map {zone} of the test world). {pictures} Start the game again.", at.matrix, if self.newmap_share { format!(" (shared with the block {source})") } else { format!(", a copy of the block {source}") }))
+            // 4. Its name, when the user gave one.
+            let name = self.newmap_name.trim();
+            if !name.is_empty() {
+                events::set_place_name(&self.arc_dir, &sd, zone, name)?;
+            }
+            // 5. Its settings in the table of all the maps, which the game reads.
+            events::write_zone_table(&self.arc_dir, &sd, zone)?;
+            Ok(format!("The map {zone} is made in the cell ({c}, {r}) of the world {}, with the block {block}{}. {} {pictures} Start the game again.", at.matrix, if self.newmap_share { format!(" (shared with the block {source})") } else { format!(", a copy of the block {source}") }, if name.is_empty() { "Its place name is the one of the copied map.".to_string() } else { format!("Its place name is {name}.") }))
         })();
         match result {
             Ok(message) => {
@@ -4342,7 +4363,7 @@ impl Viewer {
                                 };
                                 let pixels = crate::thumb::render(&entry.preview, textures, THUMB);
                                 let image = egui::ColorImage::from_rgba_unmultiplied([THUMB, THUMB], &pixels);
-                                let handle = ctx.load_texture(format!("thumb{index}"), image, egui::TextureOptions::LINEAR);
+                                let handle = sango_ui::textures::load(ctx, format!("thumb{index}"), image, egui::TextureOptions::LINEAR);
                                 panel.thumbs.insert(index, handle.clone());
                                 Some(handle)
                             }

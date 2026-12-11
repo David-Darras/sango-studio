@@ -120,4 +120,29 @@ mod test {
         }
         assert!(ctx.tex_manager().read().meta(handle.id()).is_some());
     }
+
+    #[test]
+    fn no_page_makes_a_texture_without_this_module() {
+        fn scan(folder: &std::path::Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if entry.file_name() != "target" {
+                        scan(&path, found);
+                    }
+                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("ui/src/textures.rs") {
+                    // The call on a context, which is the one that frees the picture with its last handle.
+                    let text = std::fs::read_to_string(&path).unwrap_or_default();
+                    if text.contains(".load_texture(") {
+                        found.push(path.display().to_string());
+                    }
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut found = Vec::new();
+        scan(&root.join("module"), &mut found);
+        scan(&root.join("app/src"), &mut found);
+        assert!(found.is_empty(), "use sango_ui::textures::load in: {found:?}");
+    }
 }

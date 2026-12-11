@@ -72,7 +72,7 @@ fn glyph_texture(ctx: &egui::Context, font: &GameFont, code: u16) -> Option<egui
     let glyph = font.glyph(code)?;
     let pixels: Vec<egui::Color32> = glyph.alpha.iter().map(|&a| egui::Color32::from_rgba_unmultiplied(255, 255, 255, a)).collect();
     let image = egui::ColorImage { size: [glyph.width, glyph.height], pixels };
-    let texture = ctx.load_texture(format!("game_glyph_{code:04X}"), image, egui::TextureOptions::LINEAR);
+    let texture = crate::textures::load(ctx, format!("game_glyph_{code:04X}"), image, egui::TextureOptions::LINEAR);
     map.insert(code, texture.clone());
     Some(texture)
 }

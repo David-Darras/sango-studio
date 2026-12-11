@@ -625,7 +625,7 @@ impl TitlePage {
                     match store.picture(sd, picture) {
                         Ok((width, height, rgba)) => {
                             let image = egui::ColorImage::from_rgba_unmultiplied([width, height], &rgba);
-                            let texture = ui.ctx().load_texture("title_picture", image, egui::TextureOptions::NEAREST);
+                            let texture = sango_ui::textures::load(ui.ctx(), "title_picture", image, egui::TextureOptions::NEAREST);
                             self.shown = Some((self.picture, self.revision, texture));
                         }
                         Err(message) => {

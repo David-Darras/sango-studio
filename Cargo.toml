@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["app", "module/*"]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -82,3 +83,8 @@ opt-level = 3
 [profile.release]
 lto = "thin"
 codegen-units = 4
+
+# egui-wgpu 0.29.1 (MIT OR Apache-2.0) with one change: it destroyed a texture before the frame that draws it was sent,
+# which stopped the program. See free_texture in vendor/egui-wgpu/src/renderer.rs. Remove this with a newer eframe.
+[patch.crates-io]
+egui-wgpu = { path = "vendor/egui-wgpu" }

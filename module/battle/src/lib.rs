@@ -286,7 +286,7 @@ impl Open {
                     for t in list {
                         let rgba = flip_rows(&t.rgba, t.width);
                         let image = egui::ColorImage::from_rgba_unmultiplied([t.width, t.height], &rgba);
-                        let texture = ctx.load_texture(format!("battle/{}/{}", self.id, t.name), image, egui::TextureOptions::LINEAR);
+                        let texture = sango_ui::textures::load(ctx, format!("battle/{}/{}", self.id, t.name), image, egui::TextureOptions::LINEAR);
                         self.pictures.push(Picture { name: t.name, width: t.width, height: t.height, rgba, texture });
                     }
                 }
@@ -304,7 +304,7 @@ impl Open {
             if let (Some(kind), Some(place)) = (kind, &self.place) {
                 let pixels = sango_stage::piece_picture(place, kind, self.camera.yaw, self.camera.pitch, self.camera.zoom, 0, VIEW.0, VIEW.1);
                 let image = egui::ColorImage::from_rgba_unmultiplied([VIEW.0, VIEW.1], &pixels);
-                let handle = ctx.load_texture("battle/view", image, egui::TextureOptions::LINEAR);
+                let handle = sango_ui::textures::load(ctx, "battle/view", image, egui::TextureOptions::LINEAR);
                 if let Some((old, _)) = self.view.take() {
                     self.retired.push(old);
                 }
@@ -321,7 +321,7 @@ impl Open {
                         .collect();
                     let pixels = render(&model, &textures, &self.camera, VIEW.0, VIEW.1);
                     let image = egui::ColorImage::from_rgba_unmultiplied([VIEW.0, VIEW.1], &pixels);
-                    let handle = ctx.load_texture("battle/view", image, egui::TextureOptions::LINEAR);
+                    let handle = sango_ui::textures::load(ctx, "battle/view", image, egui::TextureOptions::LINEAR);
                     if let Some((old, _)) = self.view.take() {
                         self.retired.push(old);
                     }

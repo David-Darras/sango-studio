@@ -204,7 +204,7 @@ impl FontPage {
     fn make_atlas(ctx: &egui::Context, font: &Font) -> (egui::TextureHandle, (usize, usize), (usize, usize), usize) {
         let (image, stride, columns) = Self::atlas_image(font);
         let size = (image.size[0], image.size[1]);
-        (ctx.load_texture("font_atlas", image, egui::TextureOptions::NEAREST), stride, size, columns)
+        (sango_ui::textures::load(ctx, "font_atlas", image, egui::TextureOptions::NEAREST), stride, size, columns)
     }
 
     /// The picture of all the glyphs. In a font with a luminance, the white fill and the black outline keep their colors.

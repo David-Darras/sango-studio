@@ -52,7 +52,7 @@ impl Viewer {
         let picture = if picture.width().max(picture.height()) > MAX_SIDE { picture.thumbnail(MAX_SIDE, MAX_SIDE) } else { picture };
         let rgba = picture.to_rgba8();
         let pixels = egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw());
-        let texture = ctx.load_texture("plan_to_trace", pixels, egui::TextureOptions::NEAREST);
+        let texture = sango_ui::textures::load(ctx, "plan_to_trace", pixels, egui::TextureOptions::NEAREST);
         let before = self.draw.plan.as_ref().map(|plan| (plan.per_tile, plan.opacity));
         let (per_tile, opacity) = before.unwrap_or((16.0, 50));
         self.draw.plan = Some(Plan { texture, size, per_tile, origin: self.block_origin(), opacity, shown: true });

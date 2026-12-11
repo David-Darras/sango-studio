@@ -405,7 +405,7 @@ impl Open {
                     2 => egui::TextureWrapMode::MirroredRepeat,
                     _ => egui::TextureWrapMode::ClampToEdge,
                 };
-                ctx.load_texture(format!("layout/{key}"), image, egui::TextureOptions { wrap_mode, ..egui::TextureOptions::LINEAR })
+                sango_ui::textures::load(ctx, format!("layout/{key}"), image, egui::TextureOptions { wrap_mode, ..egui::TextureOptions::LINEAR })
             });
             self.textures.insert(key.clone(), handle);
         }
@@ -442,7 +442,7 @@ impl Open {
                     2 => egui::TextureWrapMode::MirroredRepeat,
                     _ => egui::TextureWrapMode::ClampToEdge,
                 };
-                ctx.load_texture(format!("layout/{key}"), image, egui::TextureOptions { wrap_mode, ..egui::TextureOptions::LINEAR })
+                sango_ui::textures::load(ctx, format!("layout/{key}"), image, egui::TextureOptions { wrap_mode, ..egui::TextureOptions::LINEAR })
             });
             self.textures.insert(key.clone(), handle);
         }

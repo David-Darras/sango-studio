@@ -60,7 +60,7 @@ fn tag_texture(ctx: &egui::Context, language: usize) -> Option<egui::TextureHand
     }
     let (width, height, pixels) = TAGS.lock().ok()?.as_ref()?.1.get(language)?.clone()?;
     let image = egui::ColorImage::from_rgba_unmultiplied([width, height], &pixels);
-    let texture = ctx.load_texture(format!("language_tag_{language}"), image, egui::TextureOptions::LINEAR);
+    let texture = crate::textures::load(ctx, format!("language_tag_{language}"), image, egui::TextureOptions::LINEAR);
     ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
     Some(texture)
 }

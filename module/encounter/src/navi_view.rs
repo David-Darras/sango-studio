@@ -216,7 +216,7 @@ impl NaviView {
         let image = egui::ColorImage::from_rgba_unmultiplied([picture.width(), picture.height()], &rgba);
         // A small picture keeps its square pixels; a big one is smoothed, so that a size between two whole sizes stays clean.
         let options = if picture.width() <= 64 { egui::TextureOptions::NEAREST } else { egui::TextureOptions::LINEAR };
-        let texture = ctx.load_texture(format!("dexnav_{at}"), image, options);
+        let texture = sango_ui::textures::load(ctx, format!("dexnav_{at}"), image, options);
         self.textures.insert(at, texture.clone());
         Some(texture)
     }
@@ -233,7 +233,7 @@ impl NaviView {
         let small = image::imageops::resize(&rgba, width, height, image::imageops::FilterType::Lanczos3);
         let big = image::imageops::resize(&small, width * 4, height * 4, image::imageops::FilterType::CatmullRom);
         let image = egui::ColorImage::from_rgba_unmultiplied([big.width() as usize, big.height() as usize], big.as_raw());
-        let texture = ctx.load_texture(format!("dexnav_smooth_{at}"), image, egui::TextureOptions::LINEAR);
+        let texture = sango_ui::textures::load(ctx, format!("dexnav_smooth_{at}"), image, egui::TextureOptions::LINEAR);
         self.smooth.insert(at, texture.clone());
         Some(texture)
     }

@@ -162,7 +162,7 @@ impl GameData {
             None => Vec::new(),
         };
         let mut known: Vec<u16> = Vec::new();
-        for &(id, at) in learned.iter().filter(|&&(_, at)| at <= u16::from(level)) {
+        for &(id, _) in learned.iter().filter(|&&(_, at)| at <= u16::from(level)) {
             known.retain(|&other| other != id);
             known.push(id);
         }

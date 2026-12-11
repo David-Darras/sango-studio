@@ -579,7 +579,7 @@ impl Viewer {
                                             .collect();
                                         let pixels = crate::thumb::render(&parts, &model.textures, THUMB);
                                         let image = egui::ColorImage::from_rgba_unmultiplied([THUMB, THUMB], &pixels);
-                                        let h = ctx.load_texture(format!("npc{id}"), image, egui::TextureOptions::LINEAR);
+                                        let h = sango_ui::textures::load(ctx, format!("npc{id}"), image, egui::TextureOptions::LINEAR);
                                         self.npcs.thumbs.insert(id, h.clone());
                                         Some(h)
                                     }

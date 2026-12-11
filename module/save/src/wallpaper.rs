@@ -76,7 +76,7 @@ impl Wallpapers {
         if !self.textures.contains_key(&number) {
             let picture = sango_layout::tex::decode(self.files.get(number)?).ok()?;
             let image = egui::ColorImage::from_rgba_unmultiplied([picture.width, picture.height], &picture.rgba);
-            self.textures.insert(number, ctx.load_texture(format!("box_wallpaper_{number}"), image, egui::TextureOptions::LINEAR));
+            self.textures.insert(number, sango_ui::textures::load(ctx, format!("box_wallpaper_{number}"), image, egui::TextureOptions::LINEAR));
         }
         self.textures.get(&number)
     }
