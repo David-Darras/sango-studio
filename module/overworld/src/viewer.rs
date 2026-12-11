@@ -253,6 +253,7 @@ pub(crate) struct Vertex {
 
 mod chrome;
 mod draw;
+mod plan;
 mod events_view;
 
 /// What the functions of the viewer need of the window: the graphics.
@@ -3954,6 +3955,7 @@ impl Viewer {
                 },
             ));
             if self.ground_mode {
+                self.plan_overlay(ui.painter(), rect);
                 self.draw_overlay(ui.painter(), rect);
             }
         });

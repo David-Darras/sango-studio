@@ -58,6 +58,8 @@ pub(super) struct DrawState {
     path_look: String,
     /// The strip of the border, once it was taken from the game.
     strip: Option<Portable>,
+    /// The picture that is traced on the map.
+    pub(super) plan: Option<super::plan::Plan>,
     /// True when the catalogue of the panel shows the objects.
     objects_tab: bool,
     /// The tiles of the drag that goes on, in the order in which the pointer met them.
@@ -139,7 +141,7 @@ impl Viewer {
         self.go_to_view(None, Some(std::f32::consts::FRAC_PI_2), Some(chrome::TOP_PITCH));
     }
 
-    fn draw_heights(&mut self) -> &[f32] {
+    pub(super) fn draw_heights(&mut self) -> &[f32] {
         let block = self.editor.block_id();
         if self.draw.heights.as_ref().map(|h| h.0) != Some(block) {
             let heights = self.ground_heights();
@@ -530,6 +532,8 @@ impl Viewer {
             ui.checkbox(&mut self.draw.borders, "Path with a border of grass").on_hover_text("The tiles that you draw are a path: strips of grass go along its sides, as in Oldale Town, and follow what you add or erase");
         }
         sango_ui::widget::help(ui, "Left button: draw. Right button: slide the view. Wheel: zoom. Ctrl+Z: undo.");
+        ui.separator();
+        self.plan_ui(ctx, ui);
         ui.separator();
         let mut tab = usize::from(self.draw.objects_tab);
         sango_ui::widget::tabs(ui, "draw_catalog", &["Ground tiles", "Objects"], &mut tab);

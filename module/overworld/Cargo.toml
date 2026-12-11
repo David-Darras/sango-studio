@@ -12,6 +12,8 @@ sango-ui.workspace = true
 sango-species-base.workspace = true
 bytemuck = { version = "1", features = ["derive"] }
 glam = "0.29"
+# To read the plan that one traces on the map.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 png = "0.17"
 rfd.workspace = true
 serde_json = "1"

@@ -3020,6 +3020,7 @@ dependencies = [
  "bytemuck",
  "eframe",
  "glam",
+ "image",
  "naga",
  "png 0.17.16",
  "rfd",
