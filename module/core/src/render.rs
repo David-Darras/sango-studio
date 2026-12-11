@@ -535,41 +535,47 @@ fn frame(tangent: [f32; 3], normal: [f32; 3]) -> [[f32; 3]; 3] {
     [t, across, normal]
 }
 
-/// The part of the color that stays under the line around a Pokémon.
+/// The part of the color that stays under the darkest line around a Pokémon.
 const OUTLINE_LIGHT: f32 = 0.38;
 
-/// The pixels of the line around a Pokémon, `thickness` pixels wide: half on each side of the border of the shape, and
-/// behind a part that is in front of another one. `depth` is as for `outline`.
-fn body_outline_pixels(depth: &[f32], width: usize, height: usize, radius: f32, thickness: usize) -> Vec<bool> {
-    let jump = radius * 0.02;
-    let half = (thickness / 2).max(1) as isize;
-    let at = |x: isize, y: isize| (x >= 0 && y >= 0 && x < width as isize && y < height as isize).then(|| depth[y as usize * width + x as usize]);
-    let marked = |index: usize| {
-        let (x, y) = ((index % width) as isize, (index / width) as isize);
-        let here = depth[index];
-        [(1isize, 0isize), (0, 1), (-1, 0), (0, -1)].into_iter().any(|(dx, dy)| {
-            (1..=thickness as isize).any(|step| {
-                let Some(other) = at(x + dx * step, y + dy * step) else { return false };
-                if (other < f32::MAX) != (here < f32::MAX) {
-                    return step <= half;
-                }
-                // A surface that goes away from the eye has no line: the step must be more than its own slope.
-                let slope = at(x - dx * step, y - dy * step).filter(|&behind| behind < f32::MAX).map_or(0.0, |behind| (here - behind).abs());
-                here < f32::MAX && here - other - slope > jump
-            })
-        })
+/// The part of the color of each pixel that stays under the line around a Pokémon (1: no line).
+///
+/// The game compares each pixel with the pixel `step` to its right and the pixel `step` below it. The line is dark where
+/// only some of the three are on the model, where the surface turns fast (`x` is the product of the two cosines, and the
+/// light is (x² + 0.1)⁴) and where the number of the part, the stencil, changes.
+fn body_outline_light(pixels: &[crate::gpu::Pixel], width: usize, step: usize) -> Vec<f32> {
+    let height = pixels.len() / width.max(1);
+    let light = |index: usize| -> f32 {
+        let (x, y) = (index % width, index / width);
+        // Out of the picture: the same pixel, so the border of the picture has no line.
+        let here = &pixels[index];
+        let right = if x + step < width { &pixels[index + step] } else { here };
+        let below = if y + step < height { &pixels[index + step * width] } else { here };
+        let covered = [here, right, below].map(|pixel| pixel.outlined < f32::MAX);
+        if covered == [false; 3] {
+            return 1.0;
+        }
+        if covered != [true; 3] {
+            return OUTLINE_LIGHT;
+        }
+        let cosine = |other: &crate::gpu::Pixel| (0..3).map(|a| here.normal[a] * other.normal[a]).sum::<f32>();
+        let turn = (cosine(right).clamp(0.0, 1.0) * cosine(below)).clamp(0.0, 1.0);
+        let shape = (turn * turn + 0.1).powi(4).min(1.0);
+        let same = |other: &crate::gpu::Pixel| 1.0 - (f32::from(here.stencil) - f32::from(other.stencil)).abs() / 255.0;
+        let parts = ((same(right) * same(below) - 0.6) * 4.0).clamp(0.0, 1.0);
+        OUTLINE_LIGHT + (1.0 - OUTLINE_LIGHT) * shape * parts
     };
     // The rows are shared between the cores: on one core, the line takes as long as the model.
-    let mut dark = vec![false; width * height];
+    let mut line = vec![1.0; pixels.len()];
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
     let band = height.div_ceil(cores).max(1) * width;
     std::thread::scope(|scope| {
-        for (number, rows) in dark.chunks_mut(band.max(1)).enumerate() {
-            let marked = &marked;
-            scope.spawn(move || rows.iter_mut().enumerate().for_each(|(at, mark)| *mark = marked(number * band + at)));
+        for (number, rows) in line.chunks_mut(band.max(1)).enumerate() {
+            let light = &light;
+            scope.spawn(move || rows.iter_mut().enumerate().for_each(|(at, value)| *value = light(number * band + at)));
         }
     });
-    dark
+    line
 }
 
 /// True for a material that the game draws with several steps and the opacity of its pictures: the iris of the eyes,
@@ -1137,6 +1143,8 @@ fn draw_chip(model: &Model, textures: &HashMap<String, Texture>, view: &View, pl
                         let mix2 = |read: &dyn Fn(&crate::model::Vertex) -> [f32; 2]| -> [f32; 2] { std::array::from_fn(|a| (0..3).map(|c| w[c] * read(vertices[c])[a]).sum()) };
                         let mix3 = |read: &dyn Fn(&Moved) -> [f32; 3]| -> [f32; 3] { std::array::from_fn(|a| (0..3).map(|c| w[c] * read(&moved[corners[c]])[a]).sum()) };
                         let mut normal = crate::gpu::normalized(mix3(&|m| m.normal));
+                        // The line reads the surface of the mesh, without the relief of its picture.
+                        let surface = normal;
                         let primary: [f32; 4] = match &gpu.vertex_color {
                             // The eye looks along z in this space, and the x of the screen goes the other way.
                             Some(program) => program.at([-normal[0], normal[1], -normal[2]], mesh.switches),
@@ -1195,6 +1203,7 @@ fn draw_chip(model: &Model, textures: &HashMap<String, Texture>, view: &View, pl
                         let level = gpu.stencil.test & 1 == 0 && (depth - pixel.depth).abs() <= tolerance;
                         if (drawn || level) && gpu.has_outline() && depth < pixel.outlined {
                             pixel.outlined = depth;
+                            pixel.normal = surface;
                         }
                     }
                 }
@@ -1221,12 +1230,12 @@ fn draw_chip(model: &Model, textures: &HashMap<String, Texture>, view: &View, pl
     };
     draw_list(&order[..cut], pixels);
     if let Some(thickness) = view.outline {
-        let depth: Vec<f32> = pixels.iter().map(|p| p.outlined).collect();
         // The line of the game is thinner than the one of the other models, and it only darkens what is under it.
-        for (pixel, mark) in pixels.iter_mut().zip(body_outline_pixels(&depth, width, height, view.radius, (thickness * 2 / 3).max(2))) {
-            if mark {
-                pixel.color = pixel.color.map(|value| value * OUTLINE_LIGHT);
-                pixel.coverage = 1.0 - (1.0 - pixel.coverage) * OUTLINE_LIGHT;
+        let line = body_outline_light(pixels, width, (thickness * 2 / 3).max(2));
+        for (pixel, light) in pixels.iter_mut().zip(line) {
+            if light < 1.0 {
+                pixel.color = pixel.color.map(|value| value * light);
+                pixel.coverage = 1.0 - (1.0 - pixel.coverage) * light;
             }
         }
     }

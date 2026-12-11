@@ -501,10 +501,12 @@ pub(crate) struct Pixel {
     pub stencil: u8,
     /// The depth of the nearest part that has a dark line around it.
     pub outlined: f32,
+    /// The direction of the surface of this part, for the line.
+    pub normal: [f32; 3],
 }
 
 impl Pixel {
-    pub const EMPTY: Pixel = Pixel { color: [0.0; 3], coverage: 0.0, depth: f32::MAX, stencil: 0, outlined: f32::MAX };
+    pub const EMPTY: Pixel = Pixel { color: [0.0; 3], coverage: 0.0, depth: f32::MAX, stencil: 0, outlined: f32::MAX, normal: [0.0; 3] };
 }
 
 impl Gpu {
