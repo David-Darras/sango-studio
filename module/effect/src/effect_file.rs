@@ -19,6 +19,8 @@
 //! emitter (how many particles, when, in which shape) with the set of particles that it makes (their color, their size, their life). The
 //! page changes numbers in place; only a layer that is added makes the file longer (see `layers`).
 
+pub mod describe;
+mod describe_model;
 mod layers;
 
 /// The signature at the start of the file.

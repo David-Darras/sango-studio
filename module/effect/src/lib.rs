@@ -23,6 +23,7 @@ mod effect_file;
 mod preview;
 
 /// What the viewer of the choreographies needs to draw the effects of the game in a battle.
+pub use effect_file::describe::Part;
 pub use effect_file::Effect;
 pub use preview::{length, looks, mix, seen, turned_axes, Look, Placed, Seen, View};
 

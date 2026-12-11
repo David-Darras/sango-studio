@@ -335,6 +335,57 @@ fn cgfx(r: &mut Reader) {
     if r.data.get(20..24) == Some(b"DATA") {
         r.text(20, 4, "Signature of the data block");
         r.shown(24, 4, "Size of the data block", "u32", |n, _| format!("{n} bytes"));
+        dictionaries(r);
+    }
+    // The emitters, the particles, the materials and the textures: the module of the effects reads them.
+    if let Ok(effect) = sango_effect::Effect::parse(r.data) {
+        for part in effect.describe() {
+            if part.at + part.len <= r.data.len() {
+                r.out.push(Field { start: r.base + part.at, end: r.base + part.at + part.len, name: part.name, kind: part.kind, value: part.value, swatch: part.swatch });
+            }
+        }
+    }
+}
+
+/// The lists of the things of a CGFX file: for each kind, its number of things and their names.
+fn dictionaries(r: &mut Reader) {
+    const KINDS: [&str; 16] = ["Models", "Textures", "Lookup tables", "Materials", "Shaders", "Cameras", "Lights", "Fogs", "Scenes", "Skeleton animations", "Material animations", "Visibility animations", "Camera animations", "Light animations", "Particle animations", "Emitters"];
+    // The offset at a place, from that place.
+    let target = |data: &[u8], at: usize| {
+        let bytes = data.get(at..at + 4)?;
+        let to = at as i64 + i64::from(i32::from_le_bytes(bytes.try_into().ok()?));
+        (to >= 0 && (to as usize) < data.len()).then_some(to as usize)
+    };
+    for (k, kind) in KINDS.iter().enumerate() {
+        let at = 28 + 8 * k;
+        let Some(count) = r.number(at, 4) else { return };
+        // The lists are there while their number is small; a file with fewer lists ends here with other data.
+        let dictionary = target(r.data, at + 4).filter(|&d| r.data.get(d..d + 4) == Some(b"DICT"));
+        if count != 0 && dictionary.is_none() {
+            return;
+        }
+        r.shown(at, 4, format!("{kind}: number"), "u32", |n, _| n.to_string());
+        r.shown(at + 4, 4, format!("{kind}: offset of the list"), "offset from here", move |n, _| if n == 0 { "0 (no list)".into() } else { format!("{n} bytes after this field") });
+        let Some(dictionary) = dictionary else { continue };
+        r.text(dictionary, 4, format!("{kind}: signature of the list"));
+        r.shown(dictionary + 4, 4, format!("{kind}: size of the list"), "u32", |n, _| format!("{n} bytes"));
+        r.shown(dictionary + 8, 4, format!("{kind}: things in the list"), "u32", |n, _| n.to_string());
+        // After the root node, one node of 16 bytes for each thing: the search bit, two neighbors, the name and the data.
+        for i in 0..count.min(4096) as usize {
+            let node = dictionary + 28 + 16 * i;
+            for (offset, label) in [(8, "name"), (12, "data")] {
+                let Some(to) = target(r.data, node + offset) else { continue };
+                let value = if offset == 8 {
+                    let text: Vec<u8> = r.data[to..].iter().take(128).take_while(|&&b| b != 0).copied().collect();
+                    format!("\"{}\"", String::from_utf8_lossy(&text))
+                } else {
+                    format!("to {to:#x}")
+                };
+                if r.data.len() >= node + offset + 4 {
+                    r.out.push(Field { start: r.base + node + offset, end: r.base + node + offset + 4, name: format!("{kind} {}: {label}", i + 1), kind: "offset from here", value, swatch: None });
+                }
+            }
+        }
     }
 }
 
@@ -547,7 +598,7 @@ mod test {
         let Ok(root) = std::env::var("SANGO_DUMP") else { return };
         let dump = Dump::open(&root).unwrap();
         let names = Names::read(&dump);
-        let cases: [(usize, usize, Option<usize>); 22] = [(3, 0, None), (8, 0, None), (13, 25, Some(0)), (13, 25, Some(1)), (13, 25, Some(2)), (13, 25, Some(3)), (13, 536, None), (34, 120, None), (162, 1, None), (36, 1, None), (37, 1, None), (38, 1, None), (40, 1, Some(0)), (132, 1, Some(1)), (135, 1, None), (192, 133, None), (193, 6, None), (194, 0, None), (195, 25, None), (196, 25, None), (198, 0, None), (262, 0, None)];
+        let cases: [(usize, usize, Option<usize>); 25] = [(101, 0, None), (31, 1, None), (31, 300, None), (3, 0, None), (8, 0, None), (13, 25, Some(0)), (13, 25, Some(1)), (13, 25, Some(2)), (13, 25, Some(3)), (13, 536, None), (34, 120, None), (162, 1, None), (36, 1, None), (37, 1, None), (38, 1, None), (40, 1, Some(0)), (132, 1, Some(1)), (135, 1, None), (192, 133, None), (193, 6, None), (194, 0, None), (195, 25, None), (196, 25, None), (198, 0, None), (262, 0, None)];
         for (archive, file, part) in cases {
             let garc = Garc::open(&dump.archive(archive)).unwrap();
             let mut bytes = garc.first_file(file).unwrap().to_vec();

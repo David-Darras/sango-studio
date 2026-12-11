@@ -8,6 +8,7 @@ description = "The archive page of Sango Studio: the tree of a GARC file and the
 [dependencies]
 sango-choreography.workspace = true
 sango-core.workspace = true
+sango-effect.workspace = true
 sango-encounter.workspace = true
 sango-item.workspace = true
 sango-move.workspace = true

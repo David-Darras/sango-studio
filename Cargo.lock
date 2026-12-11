@@ -2752,6 +2752,7 @@ dependencies = [
  "rfd",
  "sango-choreography",
  "sango-core",
+ "sango-effect",
  "sango-encounter",
  "sango-item",
  "sango-move",
