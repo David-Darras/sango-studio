@@ -10,7 +10,9 @@ use super::chrome::{self, Tool};
 use super::{tile_under, Viewer, BLOCK_HALF, TILE, TILE_LIFT};
 use crate::edit::Portable;
 
-const BRUSHES: [&str; 5] = ["Pencil", "Rectangle", "Fill", "Eraser", "Pick"];
+const BRUSHES: [&str; 6] = ["Pencil", "Rectangle", "Fill", "Eraser", "Pick", "Cliff"];
+/// The highest level of the cliffs.
+const MAX_LEVEL: usize = 4;
 
 /// An object lower than this, in game units, is part of the ground for the pipette.
 const FLAT: f32 = 6.0;
@@ -23,9 +25,10 @@ pub(super) enum Brush {
     Fill,
     Eraser,
     Pick,
+    Cliff,
 }
 
-const ALL_BRUSHES: [Brush; 5] = [Brush::Pencil, Brush::Rectangle, Brush::Fill, Brush::Eraser, Brush::Pick];
+const ALL_BRUSHES: [Brush; 6] = [Brush::Pencil, Brush::Rectangle, Brush::Fill, Brush::Eraser, Brush::Pick, Brush::Cliff];
 
 #[derive(Default)]
 pub(super) struct DrawState {
@@ -34,6 +37,10 @@ pub(super) struct DrawState {
     size: usize,
     /// The object of the catalogue that is drawn, with its name. Without it, the armed tile is drawn.
     pub(super) object: Option<(Portable, String)>,
+    /// The level that the cliff brush gives to the ground (None: not chosen yet, so 1).
+    level: Option<usize>,
+    /// The wall of the cliffs, once it was taken from the game.
+    wall: Option<Portable>,
     /// True when the drawn tiles are a path that gets a border of grass.
     borders: bool,
     /// What the tiles of the path look like: the last tile that was drawn with a border.
@@ -161,7 +168,7 @@ impl Viewer {
                         }
                     }
                 }
-                Brush::Rectangle if pointer.down && self.draw.dragging => {
+                Brush::Rectangle | Brush::Cliff if pointer.down && self.draw.dragging => {
                     let anchor = *self.draw.anchor.get_or_insert(cell);
                     self.draw.cells = rectangle(anchor, cell);
                 }
@@ -240,9 +247,48 @@ impl Viewer {
         Ok(strip)
     }
 
+    /// Takes the wall of the cliffs from the game, with its picture.
+    fn cliff_wall(&mut self) -> Result<Portable, String> {
+        let wall = match &self.draw.wall {
+            Some(wall) => wall.clone(),
+            None => {
+                let wall = crate::editor::wall_piece(&self.arc_dir)?;
+                let picture = crate::editor::WALL_PICTURE.to_string();
+                let tileset = crate::events::map_tileset(&self.arc_dir, crate::editor::BORDER_MAP).ok_or("the tileset of the wall is not found")?;
+                if let Some(texture) = crate::data::tileset_textures(&self.arc_dir, tileset)?.remove(&picture) {
+                    self.textures.entry(picture).or_insert(texture);
+                }
+                self.draw.wall = Some(wall.clone());
+                wall
+            }
+        };
+        self.provide_picture(crate::editor::WALL_PICTURE)?;
+        Ok(wall)
+    }
+
+    /// Puts the ground of the tiles at the level of the cliff brush.
+    fn draw_cliff(&mut self, cells: &[(usize, usize)]) -> Result<String, String> {
+        let wall = self.cliff_wall()?;
+        let wanted: HashSet<(usize, usize)> = cells.iter().copied().collect();
+        let level = self.draw.level.unwrap_or(1) as i32;
+        // The tile for a place where the ground has no tile of its own.
+        let fallback = self.stamp.and_then(|i| self.tile_catalog.entries.get(i)).map(|e| e.portable.clone()).filter(|_| self.draw.object.is_none());
+        let mut moved = 0;
+        self.editor.grouped(|editor| {
+            moved = editor.set_level(&wall, &wanted, level, fallback.as_ref())?;
+            Ok(())
+        })?;
+        Ok(format!("{moved} tiles are now at level {level}."))
+    }
+
     /// Gives to the block the picture of the strip when its tileset does not have it.
     fn provide_border_picture(&mut self) -> Result<(), String> {
-        let picture = crate::editor::BORDER_PICTURE.to_string();
+        self.provide_picture(crate::editor::BORDER_PICTURE)
+    }
+
+    /// Gives to the block a picture of the tileset of Oldale Town when its own tileset does not have it.
+    fn provide_picture(&mut self, name: &str) -> Result<(), String> {
+        let picture = name.to_string();
         if !self.tileset_pictures.contains(&picture) {
             let tileset = crate::events::map_tileset(&self.arc_dir, crate::editor::BORDER_MAP).ok_or("the tileset of the strip is not found")?;
             let blobs = crate::data::tileset_texture_blobs(&self.arc_dir, tileset, &[picture])?;
@@ -282,7 +328,9 @@ impl Viewer {
             let path: Vec<bool> = editor.tile_looks().iter().map(|l| l == look).collect();
             editor.redraw_borders(strip, &path, &around, corner).map(|_| ())
         };
-        let result: Result<String, String> = if self.draw.brush == Brush::Eraser {
+        let result: Result<String, String> = if self.draw.brush == Brush::Cliff {
+            self.draw_cliff(cells)
+        } else if self.draw.brush == Brush::Eraser {
             let wanted: HashSet<(usize, usize)> = cells.iter().copied().collect();
             let mut erased = 0;
             self.editor
@@ -378,6 +426,15 @@ impl Viewer {
             self.draw.cells.clear();
             self.draw.anchor = None;
         }
+        if self.draw.brush == Brush::Cliff {
+            ui.horizontal(|ui| {
+                ui.label("Level").on_hover_text("The height that the drag gives to the ground, in tiles. 0 is the plain ground.");
+                let mut level = self.draw.level.unwrap_or(1);
+                if chrome::spin_with(ui, &mut level, 0.0, MAX_LEVEL as f64, |d| d) {
+                    self.draw.level = Some(level);
+                }
+            });
+        }
         if matches!(self.draw.brush, Brush::Pencil | Brush::Eraser) {
             self.draw.size = self.draw.size.max(1);
             ui.horizontal(|ui| {
@@ -393,8 +450,11 @@ impl Viewer {
             (None, Some(entry)) => format!("Drawing the tile {}.", entry.name),
             (None, None) => "Choose a tile or an object below.".to_string(),
         };
-        ui.label(chosen);
-        ui.checkbox(&mut self.draw.borders, "Path with a border of grass").on_hover_text("The tiles that you draw are a path: strips of grass go along its sides, as in Oldale Town, and follow what you add or erase");
+        // The cliff brush keeps the ground of each tile, and its borders.
+        if self.draw.brush != Brush::Cliff {
+            ui.label(chosen);
+            ui.checkbox(&mut self.draw.borders, "Path with a border of grass").on_hover_text("The tiles that you draw are a path: strips of grass go along its sides, as in Oldale Town, and follow what you add or erase");
+        }
         sango_ui::widget::help(ui, "Left button: draw. Right button: slide the view. Wheel: zoom. Ctrl+Z: undo.");
         ui.separator();
         let mut tab = usize::from(self.draw.objects_tab);

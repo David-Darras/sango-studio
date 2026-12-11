@@ -22,6 +22,8 @@
 //! the window shows is what the export writes.
 
 mod border;
+mod cliff;
+pub use cliff::{wall_piece, WALL_PICTURE};
 pub use border::{border_piece, BORDER_MAP, BORDER_PICTURE};
 
 use std::path::Path;
@@ -299,7 +301,8 @@ impl Editor {
             bounds: ([f32; 3], [f32; 3]),
         }
         // A strip of a path border stays alone, so that it can be taken away when the path changes.
-        let strip = |g: &Group| border::is_strip(&original.meshes[g.mesh].1.material, g.bounds);
+        // So does one wall of a cliff.
+        let strip = |g: &Group| border::is_strip(&original.meshes[g.mesh].1.material, g.bounds) || cliff::is_wall(&original.meshes[g.mesh].1.material, g.bounds);
         let mut pieces: Vec<Piece> = Vec::new();
         for (list, groups) in by_mesh.iter().enumerate() {
             let mut current: Option<Piece> = None;
@@ -959,7 +962,7 @@ impl Editor {
                 }
             }
         }
-        if flatten || !lifts.is_empty() {
+        if flatten || !lifts.is_empty() || self.has_walls() {
             // The game walks on the collision model: it follows the ground that was changed.
             let mut triangles: Vec<[[f32; 3]; 3]> = Vec::new();
             for (mesh, (part, m)) in block.meshes.iter().enumerate() {
