@@ -23,6 +23,8 @@
 
 mod border;
 mod cliff;
+mod stairs;
+pub use stairs::{stair_piece, STAIR_PICTURE};
 pub use cliff::{wall_piece, WALL_PICTURE};
 pub use border::{border_piece, BORDER_MAP, BORDER_PICTURE};
 
@@ -302,7 +304,7 @@ impl Editor {
         }
         // A strip of a path border stays alone, so that it can be taken away when the path changes.
         // So does one wall of a cliff.
-        let strip = |g: &Group| border::is_strip(&original.meshes[g.mesh].1.material, g.bounds) || cliff::is_wall(&original.meshes[g.mesh].1.material, g.bounds);
+        let strip = |g: &Group| border::is_strip(&original.meshes[g.mesh].1.material, g.bounds) || cliff::is_wall(&original.meshes[g.mesh].1.material, g.bounds) || stairs::is_stair(&original.meshes[g.mesh].1.material, g.bounds);
         let mut pieces: Vec<Piece> = Vec::new();
         for (list, groups) in by_mesh.iter().enumerate() {
             let mut current: Option<Piece> = None;
@@ -986,6 +988,16 @@ impl Editor {
                         triangles.push([*a, *b, *c]);
                     }
                 }
+            }
+            // The tile of stairs is walked on as a ramp, not as the flat ground under the steps.
+            for stair in self.stairs() {
+                let (column, row) = stair.tile();
+                let (x0, z0) = (-360.0 + 18.0 * column as f32, -360.0 + 18.0 * row as f32);
+                triangles.retain(|t| {
+                    let (x, z) = ((t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][2] + t[1][2] + t[2][2]) / 3.0);
+                    !(x >= x0 && x < x0 + 18.0 && z >= z0 && z < z0 + 18.0)
+                });
+                triangles.extend(stair.ground());
             }
             block.set_collision(&triangles)?;
         }

@@ -138,7 +138,7 @@ fn covers_a_tile(object: &Portable) -> bool {
 }
 
 /// A side between two tiles: the tile before it, and the step to the tile after it (east or south).
-type Side = ((usize, usize), (usize, usize));
+pub(super) type Side = ((usize, usize), (usize, usize));
 
 fn sides_around(cells: &HashSet<(usize, usize)>, (width, height): (usize, usize)) -> BTreeSet<Side> {
     let mut sides = BTreeSet::new();
@@ -153,7 +153,7 @@ fn sides_around(cells: &HashSet<(usize, usize)>, (width, height): (usize, usize)
 }
 
 /// The place of the middle of a side, in tiles.
-fn middle(((c, r), (dx, dz)): Side) -> (f32, f32) {
+pub(super) fn middle(((c, r), (dx, dz)): Side) -> (f32, f32) {
     (c as f32 + if dx == 1 { 1.0 } else { 0.5 }, r as f32 + if dz == 1 { 1.0 } else { 0.5 })
 }
 
@@ -271,6 +271,7 @@ impl Editor {
                 ((c.low[0] + c.high[0]) / 2.0, (c.low[2] + c.high[2]) / 2.0, wall)
             })
             .collect();
+        let stairs: Vec<bool> = (0..self.clusters.len()).map(|c| self.cluster_is_stair(c)).collect();
         let grassy: Vec<bool> = self.clusters.iter().map(|c| c.parts.iter().any(|&(mesh, _)| self.original.meshes[mesh].0 == GRASS_PART)).collect();
         self.change(|v| {
             for i in v.iter_mut().filter(|i| !i.deleted && i.replaces.is_none()) {
@@ -278,7 +279,7 @@ impl Editor {
                 let tile = |v: f32| ((v + 360.0) / 18.0).floor();
                 let (column, row) = (tile(x + i.offset[0]), tile(z + i.offset[2]));
                 let cell = (column.max(0.0) as usize, row.max(0.0) as usize);
-                if !wall && !grassy[i.cluster] && column >= 0.0 && row >= 0.0 && cells.contains(&cell) {
+                if !wall && !stairs[i.cluster] && !grassy[i.cluster] && column >= 0.0 && row >= 0.0 && cells.contains(&cell) {
                     i.offset[1] += (level - before[cell.1 * width + cell.0]) as f32 * LEVEL;
                 }
             }
@@ -303,12 +304,14 @@ impl Editor {
     }
 
     /// Makes again the walls of the sides of some tiles, and blocks the low tiles at their feet.
-    fn redraw_walls(&mut self, piece: &Portable, levels: &[i32], cells: &HashSet<(usize, usize)>) -> Result<(), String> {
+    pub(super) fn redraw_walls(&mut self, piece: &Portable, levels: &[i32], cells: &HashSet<(usize, usize)>) -> Result<(), String> {
         // A corner also changes the ends of the walls next to the tiles that moved.
         let cells: HashSet<(usize, usize)> = cells.iter().flat_map(|&(c, r)| (0..9).map(move |i| ((c + i % 3).wrapping_sub(1), (r + i / 3).wrapping_sub(1)))).filter(|&(c, r)| c < self.grid.0 && r < self.grid.1).collect();
         let cells = &cells;
         let (width, _) = self.grid;
         let wanted = sides_around(cells, self.grid);
+        // The sides that have stairs get no wall.
+        let stairs = self.keep_stairs(levels, &wanted)?;
         // The cluster of the walls with some ends; it is made when it is needed.
         let cluster_of = |editor: &mut Self, ends: [i32; 2]| {
             let mark = wall_mark(ends);
@@ -326,6 +329,9 @@ impl Editor {
         let mut added = Vec::new();
         let mut blocked: BTreeSet<(usize, usize)> = Default::default();
         for &side in &wanted {
+            if stairs.iter().any(|&(taken, _)| taken == side) {
+                continue;
+            }
             let Some((out, range)) = walls_of(side, levels, width) else { continue };
             let (mx, mz) = middle(side);
             let (x, z) = (mx + out.0 as f32 * OUTWARD, mz + out.1 as f32 * OUTWARD);
@@ -385,6 +391,12 @@ impl Editor {
         }
         for &(column, row) in &blocked {
             self.paint(column, row, 1, BLOCKED);
+        }
+        // The tile of stairs stays free, also when another side of it has a wall.
+        for (_, (column, row)) in stairs {
+            if self.tiles.get(row * width + column).is_some_and(|&v| v == BLOCKED) {
+                self.paint(column, row, 1, plain);
+            }
         }
         Ok(())
     }

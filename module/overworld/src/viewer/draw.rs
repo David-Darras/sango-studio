@@ -10,9 +10,17 @@ use super::chrome::{self, Tool};
 use super::{tile_under, Viewer, BLOCK_HALF, TILE, TILE_LIFT};
 use crate::edit::Portable;
 
-const BRUSHES: [&str; 6] = ["Pencil", "Rectangle", "Fill", "Eraser", "Pick", "Cliff"];
+const BRUSHES: [&str; 7] = ["Pencil", "Rectangle", "Fill", "Eraser", "Pick", "Cliff", "Stairs"];
 /// The highest level of the cliffs.
 const MAX_LEVEL: usize = 4;
+
+/// A tileset that has a picture: the one of Oldale Town, else the first one of the maps of the game that has it.
+fn tileset_with(arc_dir: &str, picture: &str) -> Option<usize> {
+    let has = |tileset: &usize| crate::data::tileset_textures(arc_dir, *tileset).is_ok_and(|textures| textures.contains_key(picture));
+    let mut tried = HashSet::new();
+    let maps = crate::events::list_worlds(arc_dir).ok()?.into_iter().flat_map(|world| world.maps);
+    std::iter::once(crate::editor::BORDER_MAP).chain(maps).filter_map(|map| crate::events::map_tileset(arc_dir, map)).filter(|&t| tried.insert(t)).find(has)
+}
 
 /// An object lower than this, in game units, is part of the ground for the pipette.
 const FLAT: f32 = 6.0;
@@ -26,9 +34,10 @@ pub(super) enum Brush {
     Eraser,
     Pick,
     Cliff,
+    Stairs,
 }
 
-const ALL_BRUSHES: [Brush; 6] = [Brush::Pencil, Brush::Rectangle, Brush::Fill, Brush::Eraser, Brush::Pick, Brush::Cliff];
+const ALL_BRUSHES: [Brush; 7] = [Brush::Pencil, Brush::Rectangle, Brush::Fill, Brush::Eraser, Brush::Pick, Brush::Cliff, Brush::Stairs];
 
 #[derive(Default)]
 pub(super) struct DrawState {
@@ -41,6 +50,8 @@ pub(super) struct DrawState {
     level: Option<usize>,
     /// The wall of the cliffs, once it was taken from the game.
     wall: Option<Portable>,
+    /// The stairs, once they were taken from the game.
+    stairs: Option<Portable>,
     /// True when the drawn tiles are a path that gets a border of grass.
     borders: bool,
     /// What the tiles of the path look like: the last tile that was drawn with a border.
@@ -177,6 +188,14 @@ impl Viewer {
                     self.draw.cells = flood(&looks, grid, cell);
                 }
                 // The pipette takes a whole object (a tree, a house) when there is one under the pointer, else the tile.
+                Brush::Stairs if pointer.pressed => {
+                    if let Some((origin, direction)) = pointer.ray {
+                        self.draw_stairs(origin, direction, frame);
+                    }
+                    // One press, one stairway.
+                    self.draw.dragging = false;
+                    return;
+                }
                 Brush::Pick if pointer.pressed => {
                     if pointer.ray.is_some_and(|(origin, direction)| self.draw_pick_object(origin, direction)) {
                         // The press that took the object must not draw it.
@@ -266,6 +285,58 @@ impl Viewer {
         Ok(wall)
     }
 
+    /// Puts stairs against the cliff that is the nearest to the pointer in its tile, or takes them away.
+    fn draw_stairs(&mut self, origin: Vec3, direction: Vec3, frame: &super::Frame) {
+        let Some(point) = self.pick(origin, direction, false).map(|hit| hit.point) else { return };
+        let (fx, fz) = ((point.x + BLOCK_HALF) / TILE, (point.z + BLOCK_HALF) / TILE);
+        let grid = self.editor.grid();
+        if fx < 0.0 || fz < 0.0 || fx as usize >= grid.0 || fz as usize >= grid.1 {
+            return;
+        }
+        let (column, row) = (fx as usize, fz as usize);
+        let levels = self.editor.tile_levels();
+        let (dx, dz) = (fx - column as f32, fz - row as f32);
+        // The neighbours that are one level away, the nearest side first.
+        let mut sides = [(dx, (column.wrapping_sub(1), row)), (1.0 - dx, (column + 1, row)), (dz, (column, row.wrapping_sub(1))), (1.0 - dz, (column, row + 1))];
+        sides.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let level = levels[row * grid.0 + column];
+        let Some(&(_, other)) = sides.iter().find(|(_, (c, r))| *c < grid.0 && *r < grid.1 && levels[r * grid.0 + c].abs_diff(level) == 1) else {
+            self.status = "Click a tile next to a cliff of one level.".into();
+            return;
+        };
+        let result = self.cliff_wall().and_then(|wall| Ok((wall, self.cliff_stairs()?))).and_then(|(wall, stairs)| {
+            let mut put = false;
+            self.editor.grouped(|editor| {
+                put = editor.toggle_stairs(&stairs, &wall, (column, row), other)?;
+                Ok(())
+            })?;
+            Ok(if put { "Stairs put against the cliff.".to_string() } else { "Stairs taken away.".to_string() })
+        });
+        self.status = result.unwrap_or_else(|message| format!("Cannot draw the stairs: {message}"));
+        self.draw.heights = None;
+        self.selected.clear();
+        self.refresh(frame);
+    }
+
+    /// Takes the stairs from the game, with their picture.
+    fn cliff_stairs(&mut self) -> Result<Portable, String> {
+        let stairs = match &self.draw.stairs {
+            Some(stairs) => stairs.clone(),
+            None => {
+                let stairs = crate::editor::stair_piece(&self.arc_dir)?;
+                let picture = crate::editor::STAIR_PICTURE.to_string();
+                let tileset = tileset_with(&self.arc_dir, &picture).ok_or("the picture of the stairs is not found")?;
+                if let Some(texture) = crate::data::tileset_textures(&self.arc_dir, tileset)?.remove(&picture) {
+                    self.textures.entry(picture).or_insert(texture);
+                }
+                self.draw.stairs = Some(stairs.clone());
+                stairs
+            }
+        };
+        self.provide_picture(crate::editor::STAIR_PICTURE)?;
+        Ok(stairs)
+    }
+
     /// Puts the ground of the tiles at the level of the cliff brush.
     fn draw_cliff(&mut self, cells: &[(usize, usize)]) -> Result<String, String> {
         let wall = self.cliff_wall()?;
@@ -290,7 +361,7 @@ impl Viewer {
     fn provide_picture(&mut self, name: &str) -> Result<(), String> {
         let picture = name.to_string();
         if !self.tileset_pictures.contains(&picture) {
-            let tileset = crate::events::map_tileset(&self.arc_dir, crate::editor::BORDER_MAP).ok_or("the tileset of the strip is not found")?;
+            let tileset = tileset_with(&self.arc_dir, &picture).ok_or("the picture is not found in the tilesets of the game")?;
             let blobs = crate::data::tileset_texture_blobs(&self.arc_dir, tileset, &[picture])?;
             self.editor.provide_pictures(blobs);
         }
@@ -450,8 +521,11 @@ impl Viewer {
             (None, Some(entry)) => format!("Drawing the tile {}.", entry.name),
             (None, None) => "Choose a tile or an object below.".to_string(),
         };
+        if self.draw.brush == Brush::Stairs {
+            ui.label("Click a tile next to a cliff of one level. Click it again to take the stairs away.");
+        }
         // The cliff brush keeps the ground of each tile, and its borders.
-        if self.draw.brush != Brush::Cliff {
+        if !matches!(self.draw.brush, Brush::Cliff | Brush::Stairs) {
             ui.label(chosen);
             ui.checkbox(&mut self.draw.borders, "Path with a border of grass").on_hover_text("The tiles that you draw are a path: strips of grass go along its sides, as in Oldale Town, and follow what you add or erase");
         }
