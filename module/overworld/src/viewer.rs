@@ -1204,6 +1204,8 @@ pub struct Viewer {
     world_filter: String,
     /// The block or the world that the user asked for: the viewer changes at the end of the frame.
     pending_block: Option<usize>,
+    /// The map that was chosen in the list of the maps: the camera shows it all when it is open.
+    fit_map: Option<usize>,
     pending_world: Option<usize>,
     /// The map that another page asked for, and the map to edit once the block that was opened for it is read.
     pending_map: Option<usize>,
@@ -1408,6 +1410,7 @@ impl Viewer {
             newmap_share: false,
             newmap_template: 0,
             keep_world: None,
+            fit_map: None,
             newmap_world: None,
             newmap_other: None,
             newmap_block: None,
@@ -2663,7 +2666,9 @@ impl Viewer {
         let Ok(layout) = crate::events::read_matrix(&self.arc_dir, &self.export_dir, matrix) else { return };
         let usable = |slot: &usize| usize::from(layout.ids[*slot]) < 857;
         let slots = 0..layout.ids.len();
+        // The first block that the map has most of, else the first one where it has a part.
         let owned = slots.clone().filter(usable).find(|&slot| events_view::map_of_cell(&layout, slot % layout.width, slot / layout.width) == Some(map));
+        let owned = owned.or_else(|| events_view::map_extent(&layout, map).map(|((column, row), _)| row * layout.width + column).filter(usable));
         let Some(slot) = owned.or_else(|| slots.clone().find(usable)) else { return };
         let block = usize::from(layout.ids[slot]);
         if block == self.editor.block_id() {
@@ -4100,6 +4105,16 @@ impl Viewer {
         }
         if let Some(map) = self.pending_map.take() {
             self.go_to_map(map, frame);
+            ctx.request_repaint();
+        }
+        // The map that was chosen in the list is open: show it all. (Its events are read at the next frame.)
+        if let Some(map) = self.fit_map {
+            if self.ev.loaded && self.wanted_map.is_none() {
+                self.fit_map = None;
+                if self.current_map() == Some(map) {
+                    self.fit_map_iso();
+                }
+            }
             ctx.request_repaint();
         }
         self.refresh_neighbours(frame);

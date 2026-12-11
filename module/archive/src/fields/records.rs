@@ -572,7 +572,8 @@ fn matrix(r: &mut Reader) -> bool {
     }
     let from = 8 + 2 * width * height;
     let cells = width * 4 * height * 4;
-    if r.data.len() >= from + 2 * cells {
+    // A world of one map has no grid of maps.
+    if r.number(0, 4) != Some(0) && r.data.len() >= from + 2 * cells {
         for i in 0..cells {
             r.shown(from + 2 * i, 2, format!("Map of the cell {}, {}", i % (width * 4), i / (width * 4)), "u16, map", |n, _| if n == 0xFFFF { "65535 (none)".into() } else { format!("map {n}") });
         }

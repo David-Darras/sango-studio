@@ -683,6 +683,23 @@ impl Viewer {
         self.go_to_view(Some((Vec3::new(0.0, height, 0.0), distance)), None, None);
     }
 
+    /// Shows the whole open map, seen in the isometric way.
+    pub(super) fn fit_map_iso(&mut self) {
+        let extent = self.ev.at().zip(self.ev.matrix.as_ref()).and_then(|(at, matrix)| {
+            let ((low_c, low_r), (high_c, high_r)) = super::events_view::map_extent(matrix, at.map)?;
+            Some((at.column as f32, at.row as f32, low_c as f32, low_r as f32, high_c as f32, high_r as f32))
+        });
+        let Some((column, row, low_c, low_r, high_c, high_r)) = extent else {
+            self.fit_block();
+            self.go_to_view(None, Some(ISO_YAW), Some(ISO_PITCH));
+            return;
+        };
+        let size = 2.0 * BLOCK_HALF;
+        let centre = Vec3::new(((low_c + high_c) / 2.0 - column) * size, 0.0, ((low_r + high_r) / 2.0 - row) * size);
+        let distance = self.distance_for((high_c - low_c + 1.0) * size, (high_r - low_r + 1.0) * size);
+        self.go_to_view(Some((centre, distance)), Some(ISO_YAW), Some(ISO_PITCH));
+    }
+
     pub(super) fn fit_world(&mut self) {
         let (Some(at), Some(matrix)) = (self.ev.at().cloned(), self.ev.matrix.clone()) else {
             self.fit_block();

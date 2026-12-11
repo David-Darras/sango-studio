@@ -480,11 +480,13 @@ pub fn read_matrix(arc_dir: &str, sd_dir: &str, matrix: usize) -> Result<MatrixL
         }
     };
     let (width, height, ids) = matrix_blocks(&raw)?;
-    // After the blocks: the map of each cell (4 x 4 for each block).
+    // After the blocks: the map of each cell (4 x 4 for each block), when the number at the start of the grid says that the file
+    // has one. A world of one map has none: the bytes there are something else.
     let data = unpack(&raw)?;
+    let has_zones = u16_at(&data, 16) != 0;
     let cells = width * 4 * height * 4;
     let from = 24 + 2 * width * height;
-    let zones = if data.len() >= from + 2 * cells { (0..cells).map(|i| u16_at(&data, from + 2 * i)).collect() } else { Vec::new() };
+    let zones = if has_zones && data.len() >= from + 2 * cells { (0..cells).map(|i| u16_at(&data, from + 2 * i)).collect() } else { Vec::new() };
     Ok(MatrixLayout { width, height, ids, zones })
 }
 
@@ -1067,4 +1069,18 @@ pub fn tile_to_local(tile: f32, block_index: usize) -> f32 {
 /// The tile of the map that is at a place of the block.
 pub fn local_to_tile(local: f32, block_index: usize) -> f32 {
     (local + 360.0) / TILE + (block_index * BLOCK_TILES) as f32
+}
+
+#[cfg(test)]
+mod matrix_test {
+    /// With the dump of the game: the world of Slateport City has one map and no grid of maps; the one of the region has one.
+    #[test]
+    fn only_a_world_of_several_maps_has_a_grid_of_maps() {
+        let Ok(dir) = std::env::var("SANGO_DUMP") else { return };
+        let city = super::read_matrix(&dir, "", 13).unwrap();
+        assert_eq!((city.width, city.height, city.zones.len()), (2, 2, 0));
+        let worlds = super::list_worlds(&dir).unwrap();
+        let grids = (0..worlds.len().min(40)).filter_map(|m| super::read_matrix(&dir, "", m).ok()).filter(|m| !m.zones.is_empty()).count();
+        assert!(grids > 0);
+    }
 }

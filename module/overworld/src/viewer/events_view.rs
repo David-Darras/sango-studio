@@ -129,6 +129,19 @@ pub(super) fn map_of_cell(matrix: &events::MatrixLayout, column: usize, row: usi
     parts.into_iter().max_by_key(|&(_, count)| count).map(|(zone, _)| usize::from(zone))
 }
 
+/// The first and the last column and row of the blocks that are drawn for a map alone: the ones that the map has most of,
+/// else the ones that it has a part of. None when the world has no block of the map.
+pub(super) fn map_extent(matrix: &events::MatrixLayout, map: usize) -> Option<((usize, usize), (usize, usize))> {
+    let cells = || (0..matrix.height).flat_map(|row| (0..matrix.width).map(move |column| (column, row))).filter(|&(column, row)| matrix.ids.get(row * matrix.width + column).is_some_and(|&id| id < 857));
+    let mut found: Vec<(usize, usize)> = cells().filter(|&(column, row)| block_mostly_of_map(matrix, column, row, map)).collect();
+    if found.is_empty() {
+        found = cells().filter(|&(column, row)| block_of_map(matrix, column, row, map)).collect();
+    }
+    let low = (found.iter().map(|c| c.0).min()?, found.iter().map(|c| c.1).min()?);
+    let high = (found.iter().map(|c| c.0).max()?, found.iter().map(|c| c.1).max()?);
+    Some((low, high))
+}
+
 /// True when a block of a world has a part of a map. A world without the grid of the maps has one map: every block is its own.
 fn block_of_map(matrix: &events::MatrixLayout, column: usize, row: usize, map: usize) -> bool {
     // The grid has 4 x 4 cells for each block.
@@ -1866,7 +1879,10 @@ impl Viewer {
             if self.ev.map != before {
                 let target = self.ev.map;
                 self.ev.map = before;
-                self.switch_map(target);
+                // The ground changes too: a block of the new map opens, and the camera shows the whole map.
+                let map = self.ev.maps[target].map;
+                self.pending_map = Some(map);
+                self.fit_map = Some(map);
                 changed = true;
             }
         } else if let Some(z) = self.ev.at() {
@@ -2291,5 +2307,23 @@ mod test_maps {
         // A world without the grid has one map.
         let alone = events::MatrixLayout { zones: Vec::new(), ..layout };
         assert!(block_mostly_of_map(&alone, 1, 0, 7) && block_of_map(&alone, 1, 0, 7) && map_of_cell(&alone, 0, 0).is_none());
+    }
+}
+
+#[cfg(test)]
+mod extent_test {
+    use super::*;
+
+    #[test]
+    fn the_extent_of_a_map_is_the_blocks_that_it_has_most_of() {
+        // Two blocks side by side: the map 7 has the left one and a corner of the right one, the map 9 the rest.
+        let zones = (0..32).map(|cell| if cell % 8 < 4 || cell == 4 { 7 } else { 9 }).collect();
+        let matrix = events::MatrixLayout { width: 2, height: 1, ids: vec![1, 2], zones };
+        assert_eq!(map_extent(&matrix, 7), Some(((0, 0), (0, 0))));
+        assert_eq!(map_extent(&matrix, 9), Some(((1, 0), (1, 0))));
+        assert_eq!(map_extent(&matrix, 3), None);
+        // A world of one map has no grid: all its blocks.
+        let city = events::MatrixLayout { width: 2, height: 2, ids: vec![1, 2, 3, 4], zones: Vec::new() };
+        assert_eq!(map_extent(&city, 14), Some(((0, 0), (1, 1))));
     }
 }
