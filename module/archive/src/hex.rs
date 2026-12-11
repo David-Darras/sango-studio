@@ -14,7 +14,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 //! A view of bytes in hexadecimal: the offset, sixteen bytes, and the same bytes as text. Each field that Studio knows (see
-//! [`crate::fields`]) has a color: the pointer on a byte, or the arrows, tell its name, its type and its value.
+//! [`crate::fields`]) has a color, and a list below the bytes gives its name and its value. A click, or the arrows, choose a byte.
 
 use crate::fields::{Field, Layout};
 use sango_ui::egui::{self, TextStyle};
@@ -79,8 +79,6 @@ fn field_color(index: usize, strong: bool) -> egui::Color32 {
 #[derive(Default)]
 pub struct State {
     pub selected: Option<usize>,
-    /// The byte under the pointer at the last frame.
-    hovered: Option<usize>,
     visible: std::ops::Range<usize>,
     /// The line to bring on the screen.
     scroll_to: Option<usize>,
@@ -129,26 +127,26 @@ pub fn show(ui: &mut egui::Ui, bytes: &[u8], layout: &Layout, state: &mut State)
     if state.selected.is_some_and(|b| b >= bytes.len()) {
         state.selected = None;
     }
-    // The field under the pointer, else the chosen one.
-    let shown = state.hovered.or(state.selected).and_then(|byte| layout.field_at(byte));
+    // The chosen field: its whole value is above the bytes (a line of the list cuts a long one).
+    let shown = state.selected.and_then(|byte| layout.field_at(byte));
     ui.horizontal(|ui| {
         ui.label(widget::title(if layout.format.is_empty() { "Unknown format" } else { &layout.format }));
-        widget::help(ui, "Each color is a field of the file. Put the pointer on a byte to read its name, its type and its value. Click a byte, then move with the arrows.");
+        widget::help(ui, "Each color is a field of the file. Click a byte or a line of the list, then move with the arrows.");
     });
     ui.allocate_ui(egui::vec2(ui.available_width(), 56.0), |ui| {
         ui.set_min_height(56.0);
         match shown.map(|i| &layout.fields[i]) {
             Some(field) => {
                 describe(ui, field);
-                ui.add(egui::Label::new(egui::RichText::new(short(&field.value)).monospace()).wrap()).on_hover_text(&field.value);
+                ui.add(egui::Label::new(egui::RichText::new(short(&field.value)).monospace()).wrap());
             }
             None => {
                 let help = if layout.fields.is_empty() {
                     "Studio does not know the fields of this file."
-                } else if state.hovered.or(state.selected).is_some() {
+                } else if state.selected.is_some() {
                     "Studio does not know what this byte is."
                 } else {
-                    "Put the pointer on a colored byte to see what it is."
+                    "Click a byte or a field to read its whole value."
                 };
                 ui.label(widget::hint(help));
             }
@@ -169,7 +167,6 @@ pub fn show(ui: &mut egui::Ui, bytes: &[u8], layout: &Layout, state: &mut State)
             }
         }
     }
-    let mut hovered = None;
     // The bytes take at most half of the room when there are fields: the list of the fields is below them.
     let room = ui.available_height();
     let hex_height = if layout.fields.is_empty() { room } else { (line_count(bytes) as f32 * (height + 2.0) + 12.0).min((room * 0.5).max(100.0)) };
@@ -209,25 +206,12 @@ pub fn show(ui: &mut egui::Ui, bytes: &[u8], layout: &Layout, state: &mut State)
             }
             ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, line(bytes, row), font.clone(), color::TEXT);
             let under = |pos: egui::Pos2| byte_of_column((pos.x - rect.left()) / char_width).map(|place| start + place).filter(|&b| b < end);
-            if let Some(byte) = response.hover_pos().and_then(under) {
-                hovered = Some(byte);
-                if let Some(field) = layout.field_at(byte).map(|i| &layout.fields[i]) {
-                    response.clone().on_hover_ui_at_pointer(|ui| {
-                        describe(ui, field);
-                        ui.label(egui::RichText::new(&field.value).monospace());
-                    });
-                }
-            }
             if let Some(byte) = response.clicked().then(|| response.interact_pointer_pos()).flatten().and_then(under) {
                 state.selected = Some(byte);
                 widget::set_active_id(ui, id);
             }
         }
     });
-    if hovered != state.hovered {
-        state.hovered = hovered;
-        ui.ctx().request_repaint();
-    }
     if !layout.fields.is_empty() {
         list(ui, layout, state);
     }
@@ -272,10 +256,6 @@ fn list(ui: &mut egui::Ui, layout: &Layout, state: &mut State) {
                 state.scroll_to = Some(field.start / WIDTH);
                 widget::set_active_id(ui, egui::Id::new("archive_hex"));
             }
-            response.on_hover_ui_at_pointer(|ui| {
-                describe(ui, field);
-                ui.label(egui::RichText::new(&field.value).monospace());
-            });
         }
     });
 }
