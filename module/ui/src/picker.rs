@@ -32,14 +32,11 @@ pub struct Group {
     pub entries: Vec<(u16, String)>,
 }
 
-/// A menu with a search box and titled groups. `build` makes the groups when the list opens. Gives true when the value changed.
-pub fn picker(ui: &mut egui::Ui, id: &str, shown: &str, width: f32, value: &mut u16, none: Option<&str>, build: impl Fn() -> Vec<Group>) -> bool {
-    let picker_id = ui.make_persistent_id(id);
-    let popup_id = picker_id.with("popup");
-    let open = ui.memory(|m| m.is_popup_open(popup_id));
+/// The closed menu: a button that shows the choice, with an arrow. `open` is true while its list is open.
+pub fn menu_button(ui: &mut egui::Ui, id: egui::Id, shown: &str, width: f32, open: bool) -> egui::Response {
     let height = ui.spacing().interact_size.y;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
-    let button = ui.interact(rect, picker_id, egui::Sense::click());
+    let button = ui.interact(rect, id, egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let visuals = if open { ui.visuals().widgets.open } else { *ui.style().interact(&button) };
         ui.painter().rect(rect.expand(visuals.expansion), visuals.rounding, visuals.weak_bg_fill, visuals.bg_stroke);
@@ -50,6 +47,16 @@ pub fn picker(ui: &mut egui::Ui, id: &str, shown: &str, width: f32, value: &mut 
         let arrow = egui::Rect::from_center_size(egui::pos2(rect.right() - 12.0, rect.center().y), egui::vec2(7.0, 4.0));
         ui.painter().add(egui::Shape::convex_polygon(vec![arrow.left_top(), arrow.right_top(), arrow.center_bottom()], visuals.fg_stroke.color, egui::Stroke::NONE));
     }
+    button
+}
+
+/// A menu with a search box and titled groups. `build` makes the groups when the list opens. Gives true when the value changed.
+pub fn picker(ui: &mut egui::Ui, id: &str, shown: &str, width: f32, value: &mut u16, none: Option<&str>, build: impl Fn() -> Vec<Group>) -> bool {
+    let picker_id = ui.make_persistent_id(id);
+    let popup_id = picker_id.with("popup");
+    let open = ui.memory(|m| m.is_popup_open(popup_id));
+    let button = menu_button(ui, picker_id, shown, width, open);
+    let rect = button.rect;
     if button.clicked() {
         ui.memory_mut(|m| m.toggle_popup(popup_id));
     }

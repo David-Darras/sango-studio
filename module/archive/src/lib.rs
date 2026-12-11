@@ -94,6 +94,10 @@ pub struct Archive {
     error: Option<String>,
     /// While the list of the archives is open: the archive that the keyboard cursor is on.
     cursor: Option<usize>,
+    /// The text of the search box of the list of the archives.
+    search: String,
+    /// True while the list is open, once the search box has taken the keyboard.
+    searching: bool,
     /// True when the compressed files show their bytes after decompression.
     decompress: bool,
     /// What the last Export, Import or Reset did: true when it worked.
@@ -105,7 +109,7 @@ pub struct Archive {
 impl Default for Archive {
     /// The page starts with the compressed files decompressed: their fields show at once.
     fn default() -> Archive {
-        Archive { dump_root: None, numbers: Vec::new(), input: String::new(), loaded: None, error: None, cursor: None, decompress: true, status: None, names: Default::default() }
+        Archive { dump_root: None, numbers: Vec::new(), input: String::new(), loaded: None, error: None, cursor: None, search: String::new(), searching: false, decompress: true, status: None, names: Default::default() }
     }
 }
 
@@ -166,6 +170,39 @@ fn archive_label(number: usize) -> String {
     format!("{number:>3}   {}   {}", short_path(number), archives::name(number))
 }
 
+/// A text as the search compares it: no capitals, accents or signs, one space between the words (a word never goes into the next).
+fn folded(text: &str) -> String {
+    text.split_whitespace().map(|word| sango_ui::picker::simple(word).replace('é', "e")).collect::<Vec<_>>().join(" ")
+}
+
+/// The archives that a search finds: all the words are in the line of the archive or in what it holds. The archive whose number
+/// is the text comes first, then the ones whose line has the words, then the ones that only the description has.
+fn search(numbers: &[usize], query: &str) -> Vec<usize> {
+    let words: Vec<String> = query.split_whitespace().map(folded).filter(|word| !word.is_empty()).collect();
+    let has = |text: &str| words.iter().all(|word| text.contains(word.as_str()));
+    let exact = query.trim().parse::<usize>().ok();
+    let mut found: Vec<(u8, usize)> = numbers
+        .iter()
+        .filter_map(|&n| {
+            let line = folded(&archive_label(n));
+            let rank = if words.is_empty() {
+                1
+            } else if exact == Some(n) {
+                0
+            } else if has(&line) {
+                1
+            } else if has(&format!("{line} {}", folded(archives::description(n)))) {
+                2
+            } else {
+                return None;
+            };
+            Some((rank, n))
+        })
+        .collect();
+    found.sort_by_key(|&(rank, _)| rank);
+    found.into_iter().map(|(_, n)| n).collect()
+}
+
 /// The path of an archive as the game writes it: `a/2/7/7`.
 fn short_path(number: usize) -> String {
     format!("a/{}/{}/{}", number / 100, number / 10 % 10, number % 10)
@@ -222,18 +259,26 @@ impl Archive {
                 let position = current.and_then(|n| self.numbers.iter().position(|&x| x == n));
                 let label = current.map_or("choose".to_string(), archive_label);
                 // While the list is open, the arrows move a cursor in it, Enter chooses and Escape closes (egui does that).
-                let combo_id = ui.make_persistent_id(egui::Id::new("archive_list"));
+                let list_id = ui.make_persistent_id("archive_list");
+                let popup_id = list_id.with("popup");
                 let mut cursor_moved = false;
-                if egui::ComboBox::is_open(ui.ctx(), combo_id) && !self.numbers.is_empty() {
-                    let at = self.cursor.or(current).and_then(|n| self.numbers.iter().position(|&x| x == n)).unwrap_or(0);
+                let open = ui.memory(|m| m.is_popup_open(popup_id));
+                if !open {
+                    self.search.clear();
+                    self.searching = false;
+                }
+                let found = if open { search(&self.numbers, &self.search) } else { Vec::new() };
+                if open && !found.is_empty() {
+                    let place = self.cursor.or(current).and_then(|n| found.iter().position(|&x| x == n));
+                    let at = place.unwrap_or(0);
                     let (step, home, end, enter) = ui.input_mut(|i| {
                         let none = egui::Modifiers::NONE;
                         let step = if i.consume_key(none, egui::Key::ArrowDown) { 1 } else if i.consume_key(none, egui::Key::ArrowUp) { -1 } else if i.consume_key(none, egui::Key::PageDown) { 10 } else if i.consume_key(none, egui::Key::PageUp) { -10 } else { 0 };
                         (step, i.consume_key(none, egui::Key::Home), i.consume_key(none, egui::Key::End), i.consume_key(none, egui::Key::Enter))
                     });
-                    let to = if home { 0 } else if end { self.numbers.len() - 1 } else { (at as isize + step).clamp(0, self.numbers.len() as isize - 1) as usize };
-                    cursor_moved = to != at || self.cursor.is_none() || step != 0 || home || end;
-                    self.cursor = Some(self.numbers[to]);
+                    let to = if home { 0 } else if end { found.len() - 1 } else { (at as isize + step).clamp(0, found.len() as isize - 1) as usize };
+                    cursor_moved = to != at || place.is_none() || self.cursor.is_none() || step != 0 || home || end;
+                    self.cursor = Some(found[to]);
                     if enter {
                         go = self.cursor;
                         ui.memory_mut(|m| m.close_popup());
@@ -242,28 +287,63 @@ impl Archive {
                     self.cursor = None;
                 }
                 let cursor = self.cursor;
-                let combo = egui::ComboBox::from_id_salt("archive_list").selected_text(label).width(430.0).height(420.0).show_ui(ui, |ui| {
-                    for &n in &self.numbers {
-                        let response = ui.selectable_label(current == Some(n) || cursor == Some(n), archive_label(n)).on_hover_text(archives::description(n));
-                        if cursor_moved && cursor == Some(n) {
-                            response.scroll_to_me(None);
-                        }
-                        if response.clicked() {
-                            go = Some(n);
-                        }
+                let list = sango_ui::picker::menu_button(ui, list_id, &label, 430.0, open);
+                if list.clicked() {
+                    ui.memory_mut(|m| m.toggle_popup(popup_id));
+                }
+                // While the list is open it is the active box: else the number field would take the keyboard from the search.
+                if open {
+                    widget::set_active_id(ui, list_id);
+                }
+                // A click in the search box must not close the list: only a click outside it does.
+                egui::popup::popup_below_widget(ui, popup_id, &list, egui::popup::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+                    ui.set_width(430.0);
+                    // The list keeps its height when the search finds a few archives.
+                    ui.set_min_height(430.0);
+                    let edit = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search: name, number or content").desired_width(f32::INFINITY));
+                    // The first frame of a list only measures it: ask until the box has the keyboard.
+                    self.searching |= edit.has_focus();
+                    if !self.searching {
+                        edit.request_focus();
                     }
+                    ui.separator();
+                    // Another text: the cursor goes to the first archive that it finds, so that Enter opens it.
+                    let typed = edit.changed();
+                    let found = if typed { search(&self.numbers, &self.search) } else { found };
+                    let cursor = if typed { found.first().copied() } else { cursor };
+                    if typed {
+                        self.cursor = cursor;
+                    }
+                    let mut rows = egui::ScrollArea::vertical().id_salt("archive_found").max_height(390.0).auto_shrink([false, false]).animated(false);
+                    if typed {
+                        rows = rows.vertical_scroll_offset(0.0);
+                    }
+                    rows.show(ui, |ui| {
+                        if found.is_empty() && open {
+                            ui.label(widget::hint("No archive matches."));
+                        }
+                        for &n in &found {
+                            let response = ui.selectable_label(current == Some(n) || cursor == Some(n), archive_label(n)).on_hover_text(archives::description(n));
+                            if cursor_moved && cursor == Some(n) {
+                                response.scroll_to_me(None);
+                            }
+                            if response.clicked() {
+                                go = Some(n);
+                                ui.memory_mut(|m| m.close_popup());
+                            }
+                        }
+                    });
                 });
                 // The list is a stop of the keyboard navigation too: a click chooses it, it glows, and Enter opens it.
-                let list = combo.response;
                 widget::register_focusable(ui, list.id, list.rect);
                 if list.clicked() {
                     widget::set_active_id(ui, list.id);
                 }
                 if widget::is_active(ui, list.id) && widget::page_has_focus(ui) {
                     widget::glow(ui, list.rect, 6.0);
-                    let open = egui::ComboBox::is_open(ui.ctx(), list.id);
+                    let open = ui.memory(|m| m.is_popup_open(popup_id));
                     if ui.input(|i| i.key_pressed(egui::Key::Enter)) && !open {
-                        ui.memory_mut(|m| m.open_popup(list.id.with("popup")));
+                        ui.memory_mut(|m| m.open_popup(popup_id));
                     }
                     // The arrows go to the archive before or after the one that is open.
                     if !open {
@@ -949,6 +1029,21 @@ mod test {
     }
 
     #[test]
+    fn the_search_finds_an_archive_by_its_number_its_name_and_its_content() {
+        let all: Vec<usize> = (0..299).collect();
+        assert_eq!(search(&all, ""), all);
+        assert_eq!(search(&all, "13")[0], 13);
+        assert_eq!(search(&all, "a/1/9/5"), vec![195]);
+        assert_eq!(search(&all, "egg MOVES")[0], 190);
+        // "Evolution screen" is not "evolutions".
+        assert_eq!(search(&all, "evolutions")[0], 192);
+        // Without the accent, and a word that only the description has.
+        assert!(search(&all, "pokemon icons").contains(&91));
+        assert!(search(&all, "catch rate").contains(&195));
+        assert!(search(&all, "zzzz").is_empty());
+    }
+
+    #[test]
     fn every_archive_of_the_game_has_a_name_and_a_description() {
         for number in 0..299 {
             assert!(!archives::name(number).is_empty() && !archives::description(number).is_empty(), "{number}");
@@ -1070,6 +1165,15 @@ mod test {
         assert_eq!(page.loaded.as_ref().map(|l| l.number), Some(page.numbers[place - 1]), "Enter opens the archive of the cursor");
         frame(&mut page, &mut session, Vec::new());
         assert_eq!(page.cursor, None, "the cursor goes away with the list");
+        // The search box has the keyboard as soon as the list opens: type a name, then Enter.
+        ctx.memory_mut(|m| m.open_popup(list.with("popup")));
+        frame(&mut page, &mut session, Vec::new());
+        frame(&mut page, &mut session, Vec::new());
+        frame(&mut page, &mut session, vec![egui::Event::Text("evolutions".to_string())]);
+        frame(&mut page, &mut session, Vec::new());
+        assert_eq!(page.search, "evolutions");
+        frame(&mut page, &mut session, key(egui::Key::Enter));
+        assert_eq!(page.loaded.as_ref().map(|l| l.number), Some(192), "Enter opens the first archive that the search finds");
         let _ = std::fs::remove_dir_all(&folder);
     }
 
