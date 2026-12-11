@@ -36,6 +36,12 @@ pub fn parse_cutscene(bytes: &[u8]) -> Result<MoveChoreography, String> {
     MoveChoreography::parse(bytes)
 }
 
+/// The types of steps of the choreographies of the moves, or of the cutscenes.
+pub fn kinds_of(cutscene: bool) -> &'static [StepKind] {
+    let _mode = demo::Mode::enter(cutscene);
+    move_choreography::kinds()
+}
+
 /// The names of the cutscenes of the game (the files of the archive 162).
 pub use demo::FILE_NAMES as SEQUENCE_NAMES;
 

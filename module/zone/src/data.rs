@@ -68,6 +68,11 @@ const fn position(key: &'static str, at: usize) -> Field {
 }
 
 impl Field {
+    /// Where the value is: the first byte, the number of bytes, the first bit, the number of bits, and whether it has a sign.
+    pub fn place(self) -> (usize, usize, u32, u32, bool) {
+        (self.at, self.bytes, self.shift, self.bits, self.signed)
+    }
+
     /// The least and the most value that the field can have.
     pub fn range(self) -> (i64, i64) {
         if self.signed {

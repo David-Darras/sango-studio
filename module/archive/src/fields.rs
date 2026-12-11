@@ -18,6 +18,8 @@
 //! known by its signature, or by the archive that holds it.
 
 mod interface;
+mod records;
+pub use records::part_name;
 
 use sango_core::bch_map::{self, Content};
 use sango_core::{bundle, lz, text, Dump, Garc};
@@ -66,6 +68,13 @@ pub struct Names {
     species: Vec<String>,
     moves: Vec<String>,
     items: Vec<String>,
+    abilities: Vec<String>,
+    places: Vec<String>,
+    classes: Vec<String>,
+    trainers: Vec<String>,
+    messages: Vec<String>,
+    /// For each trainer: what the Pokémon of the team hold (0 to 3) and their number.
+    teams: Vec<(u8, u8)>,
 }
 
 impl Names {
@@ -75,12 +84,21 @@ impl Names {
             let found = archive.as_ref().and_then(|g| g.first_file(file)).and_then(|b| text::TextFile::from_bytes(b).ok());
             found.map_or_else(Vec::new, |f| (0..f.len()).map(|i| f.text(i).unwrap_or_default()).collect())
         };
-        Names { species: lines(98), moves: lines(15), items: lines(116) }
+        let trainers = Garc::open(&dump.archive(sango_core::trainer::DATA_ARCHIVE)).ok();
+        let teams = trainers.map_or_else(Vec::new, |g| (0..g.file_count()).map(|i| g.first_file(i).filter(|b| b.len() >= 8).map_or((0, 0), |b| (b[0], b[7]))).collect());
+        Names { species: lines(98), moves: lines(15), items: lines(116), abilities: lines(37), places: lines(90), classes: lines(21), trainers: lines(22), messages: lines(sango_core::trainer::MESSAGE_TEXT), teams }
+    }
+
+    /// The name of a number, or the number when it has none.
+    fn plain(list: &[String], number: usize) -> &str {
+        list.get(number).map_or("?", String::as_str)
     }
 
     fn named(list: &[String], number: usize) -> String {
         match list.get(number).filter(|name| !name.is_empty() && number > 0) {
             Some(name) => format!("{number} ({name})"),
+            // The number 0 is no species, no move, no item and no ability.
+            None if number == 0 => "0 (none)".to_string(),
             None => number.to_string(),
         }
     }
@@ -96,6 +114,7 @@ enum Value {
     Move,
     Item,
     Type,
+    Ability,
 }
 
 fn type_name(number: u32) -> String {
@@ -130,6 +149,7 @@ impl Reader<'_> {
             Value::Species => (2, "u16, species"),
             Value::Move => (2, "u16, move"),
             Value::Item => (2, "u16, item"),
+            Value::Ability => (1, "u8, ability"),
             Value::U32 => (4, "u32"),
         };
         let Some(number) = self.number(at, width) else { return };
@@ -138,6 +158,7 @@ impl Reader<'_> {
             Value::Move => Names::named(&self.names.moves, number as usize),
             Value::Item => Names::named(&self.names.items, number as usize),
             Value::Type => type_name(number),
+            Value::Ability => Names::named(&self.names.abilities, number as usize),
             Value::U32 => format!("{number} ({number:#x})"),
             _ => number.to_string(),
         };
@@ -176,39 +197,34 @@ impl Reader<'_> {
     }
 }
 
-/// The species data: one file of 80 bytes.
-fn species_data(r: &mut Reader) {
-    use Value::*;
-    const STATS: [&str; 6] = ["HP", "Attack", "Defense", "Speed", "Special Attack", "Special Defense"];
-    for (i, stat) in STATS.iter().enumerate() {
-        r.field(i, format!("Base {stat}"), U8);
+/// What a value of the data of an item means.
+fn item_value(def: &sango_item::data::Def, value: i64, _: &Names) -> String {
+    use sango_item::data::Kind;
+    match def.kind {
+        Kind::Flag if def.bits == 1 || value <= 1 => format!("{value} ({})", if value != 0 { "yes" } else { "no" }),
+        Kind::Choice(list) => list.get(value as usize).map_or_else(|| value.to_string(), |name| format!("{value} ({name})")),
+        Kind::Type => type_name(value as u32),
+        Kind::Number { scale } if def.key == "price" => format!("{value} ({} Poké Dollars)", value * i64::from(scale)),
+        Kind::Number { scale } if scale > 1 => format!("{value} (shown {})", value * i64::from(scale)),
+        _ => value.to_string(),
     }
-    r.field(6, "Type 1", Type);
-    r.field(7, "Type 2", Type);
-    r.field(8, "Catch rate", U8);
-    r.field(10, "Effort values given (2 bits for each stat)", U16);
-    r.field(12, "Held item (50 %)", Item);
-    r.field(14, "Held item (5 %)", Item);
-    for (at, name) in [(18, "Gender ratio (0 male only, 254 female only, 255 none)"), (19, "Egg cycles"), (20, "Base friendship"), (21, "Leveling rate"), (22, "Egg group 1"), (23, "Egg group 2"), (24, "Ability 1"), (25, "Ability 2"), (26, "Hidden ability")] {
-        r.field(at, name, U8);
+}
+
+/// What a value of the data of a move means.
+fn move_value(def: &sango_move::data::Def, value: i64, _: &Names) -> String {
+    use sango_move::data::Kind;
+    match def.kind {
+        Kind::Flag => format!("{value} ({})", if value != 0 { "yes" } else { "no" }),
+        Kind::Choice(list) => list.get(value as usize).map_or_else(|| value.to_string(), |name| format!("{value} ({name})")),
+        Kind::Named(list) => list.iter().find(|(number, _)| i64::from(*number) == value).map_or_else(|| value.to_string(), |(_, name)| format!("{value} ({name})")),
+        Kind::Type => type_name(value as u32),
+        _ => value.to_string(),
     }
-    r.field(28, "File of the first alternate form", U16);
-    r.field(30, "Model of the first alternate form", U16);
-    r.field(32, "Number of forms", U8);
-    r.field(33, "Pokédex color", U8);
-    r.field(34, "Base experience", U16);
-    r.field(36, "Height (cm)", U16);
-    r.field(38, "Weight (hg)", U16);
-    for k in 0..4 {
-        r.field(40 + 4 * k, format!("TMs and HMs, bits {} to {}", 32 * k, 32 * k + 31), U32);
-        r.field(64 + 4 * k, format!("Battle Point tutor {} (one bit for each move)", k + 1), U32);
-    }
-    r.field(56, "Special tutor moves (one bit for each move)", U32);
 }
 
 /// The fields of an item or of a move, from the table of the editor.
 macro_rules! definitions {
-    ($r:ident, $base:expr, $defs:expr) => {
+    ($r:ident, $base:expr, $defs:expr, $shown:ident) => {
         for def in $defs.iter() {
             let Some(raw) = $r.number($base + def.offset, usize::from(def.width)) else { continue };
             let bits = (raw >> def.shift) & ((1u32 << def.bits) - 1);
@@ -216,6 +232,7 @@ macro_rules! definitions {
             let part = def.bits < 8 * def.width;
             // Several fields can share the bytes: one field of the view holds them all.
             let (start, end) = ($r.base + $base + def.offset, $r.base + $base + def.offset + usize::from(def.width));
+            let value = $shown(def, value, $r.names);
             let line = format!("{}: {value}", def.label);
             match $r.out.iter_mut().find(|f| f.start == start) {
                 Some(field) => {
@@ -224,20 +241,12 @@ macro_rules! definitions {
                     field.value = format!("{}\n{line}", field.value);
                 }
                 None => {
-                    let (name, value) = if part { (def.label.to_string(), line) } else { (def.label.to_string(), value.to_string()) };
+                    let (name, value) = if part { (def.label.to_string(), line) } else { (def.label.to_string(), value) };
                     $r.out.push(Field { start, end, name, kind: if part { "bits" } else if def.width == 2 { "u16" } else if def.signed { "i8" } else { "u8" }, value, swatch: None });
                 }
             }
         }
     };
-}
-
-fn evolutions(r: &mut Reader) {
-    for k in 0..8 {
-        r.field(6 * k, format!("Evolution {}: method", k + 1), Value::U16);
-        r.field(6 * k + 2, format!("Evolution {}: argument (level, item...)", k + 1), Value::U16);
-        r.field(6 * k + 4, format!("Evolution {}: becomes", k + 1), Value::Species);
-    }
 }
 
 fn level_up_moves(r: &mut Reader) {
@@ -247,7 +256,7 @@ fn level_up_moves(r: &mut Reader) {
             break;
         }
         r.field(4 * k, format!("Move {}", k + 1), Value::Move);
-        r.field(4 * k + 2, format!("Level of the move {}", k + 1), Value::U16);
+        r.shown(4 * k + 2, 2, format!("Level of the move {}", k + 1), "u16, level", |n, _| format!("level {n}"));
     }
 }
 
@@ -263,10 +272,10 @@ fn texts(r: &mut Reader) -> bool {
     let Ok(file) = text::TextFile::from_bytes(r.data) else { return false };
     r.field(0, "Number of sections", Value::U16);
     r.field(2, "Number of lines", Value::U16);
-    r.field(4, "Size of the section", Value::U32);
+    r.shown(4, 4, "Size of the section", "u32", |n, _| format!("{n} bytes"));
     r.field(8, "Always 0", Value::U32);
     r.field(12, "Offset of the section", Value::U32);
-    r.field(16, "Size of the section", Value::U32);
+    r.shown(16, 4, "Size of the section", "u32", |n, _| format!("{n} bytes"));
     for line in 0..file.len() {
         let entry = 20 + 8 * line;
         r.field(entry, format!("Line {line}: offset in the section"), Value::U32);
@@ -319,13 +328,13 @@ fn model(r: &mut Reader) -> bool {
 fn cgfx(r: &mut Reader) {
     r.text(0, 4, "Signature");
     r.field(4, "Byte order mark", Value::U16);
-    r.field(6, "Size of the header", Value::U16);
+    r.shown(6, 2, "Size of the header", "u16", |n, _| format!("{n} bytes"));
     r.field(8, "Version", Value::U32);
-    r.field(12, "Size of the file", Value::U32);
+    r.shown(12, 4, "Size of the file", "u32", |n, _| format!("{n} bytes"));
     r.field(16, "Number of blocks", Value::U32);
     if r.data.get(20..24) == Some(b"DATA") {
         r.text(20, 4, "Signature of the data block");
-        r.field(24, "Size of the data block", Value::U32);
+        r.shown(24, 4, "Size of the data block", "u32", |n, _| format!("{n} bytes"));
     }
 }
 
@@ -338,17 +347,17 @@ fn picture(r: &mut Reader) -> bool {
     r.block(0, footer, "Pixels", "The pixels of the picture, in tiles");
     r.text(footer, 4, "Signature");
     r.field(footer + 4, "Byte order mark", Value::U16);
-    r.field(footer + 6, "Size of the header", Value::U16);
+    r.shown(footer + 6, 2, "Size of the header", "u16", |n, _| format!("{n} bytes"));
     r.field(footer + 8, "Version", Value::U32);
-    r.field(footer + 12, "Size of the file", Value::U32);
+    r.shown(footer + 12, 4, "Size of the file", "u32", |n, _| format!("{n} bytes"));
     r.field(footer + 16, "Number of blocks", Value::U32);
     r.text(footer + 20, 4, "Signature of the picture block");
-    r.field(footer + 24, "Size of the picture block", Value::U32);
+    r.shown(footer + 24, 4, "Size of the picture block", "u32", |n, _| format!("{n} bytes"));
     r.field(footer + 28, "Width (pixels)", Value::U16);
     r.field(footer + 30, "Height (pixels)", Value::U16);
     r.field(footer + 32, "Alignment", Value::U16);
     r.field(footer + 34, "Format of the pixels", Value::U8);
-    r.field(footer + 36, "Size of the pixels", Value::U32);
+    r.shown(footer + 36, 4, "Size of the pixels", "u32", |n, _| format!("{n} bytes"));
     true
 }
 
@@ -385,7 +394,8 @@ fn container(r: &mut Reader, origin: Option<Origin>, depth: usize) -> bool {
         if depth < 2 && !part.is_empty() && !describe_into(&mut inner, part_origin, depth + 1).is_empty() {
             r.out.append(&mut inner.out);
         } else {
-            r.block(start, end - start, format!("Part {i}"), format!("{} bytes", end - start));
+            let name = origin.and_then(|o| records::part_name(o.archive, ranges.len(), i)).map_or_else(|| format!("Part {i}"), |name| format!("Part {i}: {name}"));
+            r.block(start, end - start, name, format!("{} bytes", end - start));
         }
     }
     r.field(4 + 4 * ranges.len(), "End of the last part", Value::U32);
@@ -408,30 +418,29 @@ fn describe_into(r: &mut Reader, origin: Option<Origin>, depth: usize) -> String
         let whole = origin.part.is_none();
         match origin.archive {
             195 if whole && size == sango_species_base::data::FILE_SIZE => {
-                species_data(r);
-                return "Species data".into();
-            }
-            192 if whole && size == 48 => {
-                evolutions(r);
-                return "Evolutions".into();
+                records::species(r);
+                return format!("Species data (file {})", origin.file);
             }
             191 if whole && size >= 4 && size % 4 == 0 => {
                 level_up_moves(r);
-                return "Moves learned by level".into();
+                return format!("Level-up moves (file {})", origin.file);
             }
             190 if whole && size >= 2 => {
                 egg_moves(r);
-                return "Egg moves".into();
+                return format!("Egg moves (file {})", origin.file);
             }
             197 if whole && size == 36 => {
-                definitions!(r, 0, sango_item::data::DEFS);
-                return "Item data".into();
+                definitions!(r, 0, sango_item::data::DEFS, item_value);
+                return format!("Item data of {}", Names::named(&r.names.items, origin.file));
             }
-            189 if !whole && size == 36 => {
-                definitions!(r, 0, sango_move::data::DEFS);
-                return "Move data".into();
+            189 if origin.part.is_some() && size == 36 => {
+                definitions!(r, 0, sango_move::data::DEFS, move_value);
+                return format!("Move data of {}", Names::named(&r.names.moves, origin.part.unwrap_or(0)));
             }
             _ => {}
+        }
+        if let Some(format) = records::describe(r, origin) {
+            return format;
         }
     }
     if r.data.starts_with(b"BCH\0") && model(r) {
@@ -440,6 +449,12 @@ fn describe_into(r: &mut Reader, origin: Option<Origin>, depth: usize) -> String
     if r.data.starts_with(b"CGFX") {
         cgfx(r);
         return "Graphics file (CGFX)".into();
+    }
+    if records::script(r) {
+        return "Script (AMX)".into();
+    }
+    if records::console_file(r) {
+        return "Sound or font file".into();
     }
     if container(r, origin, depth) {
         return "Container of several files".into();
@@ -526,6 +541,32 @@ mod test {
         assert!(describe(&[], None, &Names::default()).format.is_empty());
     }
 
+    /// With the dump of the game: the records that only their archive can tell are described with the meaning of their values.
+    #[test]
+    fn the_records_of_the_game_say_what_their_values_mean() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let dump = Dump::open(&root).unwrap();
+        let names = Names::read(&dump);
+        let cases: [(usize, usize, Option<usize>); 22] = [(3, 0, None), (8, 0, None), (13, 25, Some(0)), (13, 25, Some(1)), (13, 25, Some(2)), (13, 25, Some(3)), (13, 536, None), (34, 120, None), (162, 1, None), (36, 1, None), (37, 1, None), (38, 1, None), (40, 1, Some(0)), (132, 1, Some(1)), (135, 1, None), (192, 133, None), (193, 6, None), (194, 0, None), (195, 25, None), (196, 25, None), (198, 0, None), (262, 0, None)];
+        for (archive, file, part) in cases {
+            let garc = Garc::open(&dump.archive(archive)).unwrap();
+            let mut bytes = garc.first_file(file).unwrap().to_vec();
+            if lz::is_compressed(&bytes) && lz::decompress(&bytes).is_ok() {
+                bytes = lz::decompress(&bytes).unwrap();
+            }
+            if let Some(part) = part {
+                bytes = bundle::split(&bytes).unwrap().1[part].to_vec();
+            }
+            let layout = describe(&bytes, Some(Origin { archive, file, part }), &names);
+            println!("== {archive}/{file}/{part:?} ({} bytes): {} [{} fields]", bytes.len(), layout.format, layout.fields.len());
+            for f in layout.fields.iter().take(60).step_by(7) {
+                println!("   {:>5} {} = {}", f.start, f.name, f.value.chars().take(120).collect::<String>().replace('\n', " | "));
+            }
+            assert!(!layout.fields.is_empty(), "{archive}/{file}/{part:?}");
+            assert!(layout.fields.windows(2).all(|w| w[0].end <= w[1].start));
+        }
+    }
+
     /// With the dump of the game: the files of the archives that the page knows are described.
     #[test]
     fn the_files_of_the_game_are_described() {
@@ -547,8 +588,8 @@ mod test {
         assert_eq!(field(&pikachu, "Type 1").value, "12 (Electric)");
         assert_eq!(field(&layout(192, 25, None), "Evolution 1: becomes").value, "26 (Raichu)");
         assert!(field(&layout(191, 25, None), "Move 1").value.contains('('));
-        assert_eq!(layout(197, 1, None).format, "Item data");
-        assert_eq!(layout(189, 0, Some(33)).format, "Move data");
+        assert_eq!(layout(197, 1, None).format, "Item data of 1 (Master Ball)");
+        assert_eq!(layout(189, 0, Some(33)).format, "Move data of 33 (Tackle)");
         let texts = layout(73, 98, None);
         assert_eq!(field(&texts, "Line 25").value, "\"Pikachu\"");
         // A pack of the interface: the names, the archive, then the screens and the pictures in it.

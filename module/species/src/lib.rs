@@ -37,6 +37,7 @@ mod learnset;
 mod learnset_csv;
 mod learners;
 mod machines;
+pub use machines::BP_TUTORS;
 pub mod custom_moves;
 pub mod model_export;
 mod model_import;

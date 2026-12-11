@@ -6,9 +6,13 @@ license.workspace = true
 description = "The archive page of Sango Studio: the tree of a GARC file and the bytes of its files."
 
 [dependencies]
+sango-choreography.workspace = true
 sango-core.workspace = true
+sango-encounter.workspace = true
 sango-item.workspace = true
 sango-move.workspace = true
+sango-species.workspace = true
 sango-species-base.workspace = true
 sango-ui.workspace = true
+sango-zone.workspace = true
 rfd.workspace = true

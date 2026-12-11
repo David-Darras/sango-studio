@@ -2750,11 +2750,15 @@ name = "sango-archive"
 version = "0.1.0"
 dependencies = [
  "rfd",
+ "sango-choreography",
  "sango-core",
+ "sango-encounter",
  "sango-item",
  "sango-move",
+ "sango-species",
  "sango-species-base",
  "sango-ui",
+ "sango-zone",
 ]
 
 [[package]]

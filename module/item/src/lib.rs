@@ -24,7 +24,7 @@ mod csv;
 mod custom;
 pub mod data;
 mod icons;
-mod pockets;
+pub mod pockets;
 mod texts;
 mod tools;
 

@@ -17,6 +17,7 @@
 //! decompressed. Export saves an archive, a file or a part of a file; Import replaces it. A changed archive goes to the folder
 //! of the mods, over the dump (see [`sango_core::mods`]).
 
+mod archives;
 mod fields;
 mod hex;
 mod replace;
@@ -83,7 +84,6 @@ enum Row {
     Language(usize, usize),
 }
 
-#[derive(Default)]
 pub struct Archive {
     /// The dump that the list of numbers comes from.
     dump_root: Option<PathBuf>,
@@ -100,6 +100,13 @@ pub struct Archive {
     status: Option<(bool, String)>,
     /// The names that the values of the fields use, read once from the dump.
     names: fields::Names,
+}
+
+impl Default for Archive {
+    /// The page starts with the compressed files decompressed: their fields show at once.
+    fn default() -> Archive {
+        Archive { dump_root: None, numbers: Vec::new(), input: String::new(), loaded: None, error: None, cursor: None, decompress: true, status: None, names: Default::default() }
+    }
 }
 
 /// The height of a line of the list of files, in points.
@@ -152,6 +159,11 @@ fn size_text(bytes: usize) -> String {
     } else {
         format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0))
     }
+}
+
+/// The line of an archive in the list: its number, its path and what it holds.
+fn archive_label(number: usize) -> String {
+    format!("{number:>3}   {}   {}", short_path(number), archives::name(number))
 }
 
 /// The path of an archive as the game writes it: `a/2/7/7`.
@@ -208,7 +220,7 @@ impl Archive {
                 }
                 let current = self.loaded.as_ref().map(|l| l.number);
                 let position = current.and_then(|n| self.numbers.iter().position(|&x| x == n));
-                let label = current.map_or("choose".to_string(), |n| format!("{n}   {}", short_path(n)));
+                let label = current.map_or("choose".to_string(), archive_label);
                 // While the list is open, the arrows move a cursor in it, Enter chooses and Escape closes (egui does that).
                 let combo_id = ui.make_persistent_id(egui::Id::new("archive_list"));
                 let mut cursor_moved = false;
@@ -230,9 +242,9 @@ impl Archive {
                     self.cursor = None;
                 }
                 let cursor = self.cursor;
-                let combo = egui::ComboBox::from_id_salt("archive_list").selected_text(label).width(190.0).height(360.0).show_ui(ui, |ui| {
+                let combo = egui::ComboBox::from_id_salt("archive_list").selected_text(label).width(430.0).height(420.0).show_ui(ui, |ui| {
                     for &n in &self.numbers {
-                        let response = ui.selectable_label(current == Some(n) || cursor == Some(n), format!("{n:>3}   {}", short_path(n)));
+                        let response = ui.selectable_label(current == Some(n) || cursor == Some(n), archive_label(n)).on_hover_text(archives::description(n));
                         if cursor_moved && cursor == Some(n) {
                             response.scroll_to_me(None);
                         }
@@ -690,8 +702,12 @@ impl Archive {
         )));
         ui.add_space(4.0);
         if let Some((file, ranges)) = &loaded.bundle {
+            let number = loaded.number;
             let label = |part: Option<usize>| match part {
-                Some(part) => ranges.get(part).map_or(String::new(), |&(start, end)| format!("{part}   {}   {}", size_text(end - start), first_bytes(&file[start..end]))),
+                Some(part) => ranges.get(part).map_or(String::new(), |&(start, end)| {
+                    let name = fields::part_name(number, ranges.len(), part).map_or_else(|| first_bytes(&file[start..end]), str::to_string);
+                    format!("{part}   {}   {name}", size_text(end - start))
+                }),
                 None => format!("The whole file ({} parts)", ranges.len()),
             };
             let before = loaded.part;
@@ -892,6 +908,8 @@ impl Module for Archive {
             return;
         };
         ui.add_space(10.0);
+        // What the archive holds, then where it is.
+        ui.add(egui::Label::new(archives::description(loaded.number)).wrap());
         ui.label(widget::hint(&format!("{}   {}", loaded.path.display(), Path::new(&short_path(loaded.number)).display())));
         ui.add_space(4.0);
         let list_id = egui::Id::new("archive_file_list");
@@ -928,6 +946,15 @@ mod test {
         assert_eq!(size_text(12), "12 B");
         assert_eq!(size_text(2048), "2.0 KB");
         assert_eq!(size_text(3 * 1024 * 1024), "3.00 MB");
+    }
+
+    #[test]
+    fn every_archive_of_the_game_has_a_name_and_a_description() {
+        for number in 0..299 {
+            assert!(!archives::name(number).is_empty() && !archives::description(number).is_empty(), "{number}");
+        }
+        assert_eq!(archives::name(195), "Species data");
+        assert_eq!(archives::name(299), "");
     }
 
     #[test]
@@ -1028,7 +1055,7 @@ mod test {
         let place = page.numbers.iter().position(|&n| n == start).unwrap();
         // The list is open: the page that draws it has the id of its button.
         let stops = ctx.data(|d| d.get_temp::<Vec<widget::FocusableWidget>>(egui::Id::new("sango_focusable_widgets"))).unwrap_or_default();
-        let list = stops.iter().find(|w| (w.rect.width() - 190.0).abs() < 30.0).map(|w| w.id).expect("the list is a stop of the page");
+        let list = stops.iter().find(|w| (w.rect.width() - 430.0).abs() < 30.0).map(|w| w.id).expect("the list is a stop of the page");
         ctx.memory_mut(|m| m.open_popup(list.with("popup")));
         let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }];
         frame(&mut page, &mut session, Vec::new());
@@ -1070,7 +1097,7 @@ mod test {
         }
         // The page chooses the list of the archives (the stop whose width is the one of the list).
         let stops = ctx.data(|d| d.get_temp::<Vec<widget::FocusableWidget>>(egui::Id::new("sango_focusable_widgets"))).unwrap_or_default();
-        let list = stops.iter().find(|w| (w.rect.width() - 190.0).abs() < 30.0).map(|w| w.id).expect("the list is a stop of the page");
+        let list = stops.iter().find(|w| (w.rect.width() - 430.0).abs() < 30.0).map(|w| w.id).expect("the list is a stop of the page");
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("sango_active_widget"), list));
         let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }];
         frame(&mut page, &mut session, Vec::new());

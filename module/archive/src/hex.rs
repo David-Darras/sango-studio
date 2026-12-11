@@ -84,6 +84,8 @@ pub struct State {
     visible: std::ops::Range<usize>,
     /// The line to bring on the screen.
     scroll_to: Option<usize>,
+    /// The chosen byte at the last frame: when it changes, the list of the fields shows its field.
+    listed: Option<usize>,
 }
 
 impl State {
@@ -112,10 +114,10 @@ fn describe(ui: &mut egui::Ui, field: &Field) {
     });
 }
 
-/// A value on one line, cut when it is long.
+/// A value on a few lines, cut when it is long.
 fn short(value: &str) -> String {
     let line = value.replace('\n', "  ·  ");
-    match line.char_indices().nth(90) {
+    match line.char_indices().nth(240) {
         Some((end, _)) => format!("{}…", &line[..end]),
         None => line,
     }
@@ -133,12 +135,12 @@ pub fn show(ui: &mut egui::Ui, bytes: &[u8], layout: &Layout, state: &mut State)
         ui.label(widget::title(if layout.format.is_empty() { "Unknown format" } else { &layout.format }));
         widget::help(ui, "Each color is a field of the file. Put the pointer on a byte to read its name, its type and its value. Click a byte, then move with the arrows.");
     });
-    ui.allocate_ui(egui::vec2(ui.available_width(), 40.0), |ui| {
-        ui.set_min_height(40.0);
+    ui.allocate_ui(egui::vec2(ui.available_width(), 56.0), |ui| {
+        ui.set_min_height(56.0);
         match shown.map(|i| &layout.fields[i]) {
             Some(field) => {
                 describe(ui, field);
-                ui.label(egui::RichText::new(short(&field.value)).monospace());
+                ui.add(egui::Label::new(egui::RichText::new(short(&field.value)).monospace()).wrap()).on_hover_text(&field.value);
             }
             None => {
                 let help = if layout.fields.is_empty() {
@@ -168,11 +170,15 @@ pub fn show(ui: &mut egui::Ui, bytes: &[u8], layout: &Layout, state: &mut State)
         }
     }
     let mut hovered = None;
-    let mut area = egui::ScrollArea::both().id_salt("archive_hex_scroll").auto_shrink([false, false]);
+    // The bytes take at most half of the room when there are fields: the list of the fields is below them.
+    let room = ui.available_height();
+    let hex_height = if layout.fields.is_empty() { room } else { (line_count(bytes) as f32 * (height + 2.0) + 12.0).min((room * 0.5).max(100.0)) };
+    let mut area = egui::ScrollArea::both().id_salt("archive_hex_scroll").auto_shrink([false, false]).max_height(hex_height);
     if let Some(row) = state.scroll_to.take() {
         area = area.vertical_scroll_offset(row.saturating_sub(3) as f32 * (height + 2.0));
     }
-    let view = ui.available_rect_before_wrap();
+    let mut view = ui.available_rect_before_wrap();
+    view.set_height(hex_height);
     widget::register_focusable(ui, id, view);
     area.show_rows(ui, height, line_count(bytes), |ui, rows| {
         ui.spacing_mut().item_spacing.y = 2.0;
@@ -222,6 +228,56 @@ pub fn show(ui: &mut egui::Ui, bytes: &[u8], layout: &Layout, state: &mut State)
         state.hovered = hovered;
         ui.ctx().request_repaint();
     }
+    if !layout.fields.is_empty() {
+        list(ui, layout, state);
+    }
+}
+
+/// Every field of the file with its value, one on each line. A click chooses the field in the bytes.
+fn list(ui: &mut egui::Ui, layout: &Layout, state: &mut State) {
+    ui.separator();
+    ui.label(widget::title(&format!("Fields ({})", layout.fields.len())));
+    let height = ui.text_style_height(&TextStyle::Body) + 6.0;
+    let step = height + ui.spacing().item_spacing.y;
+    let chosen = state.selected.and_then(|byte| layout.field_at(byte));
+    let mut area = egui::ScrollArea::vertical().id_salt("archive_field_list").auto_shrink([false, false]);
+    if state.listed != state.selected {
+        state.listed = state.selected;
+        if let Some(index) = chosen {
+            area = area.vertical_scroll_offset(index.saturating_sub(2) as f32 * step);
+        }
+    }
+    area.show_rows(ui, height, layout.fields.len(), |ui, rows| {
+        for index in rows {
+            let field = &layout.fields[index];
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::click());
+            if chosen == Some(index) {
+                ui.painter().rect_filled(rect, 4.0, color::ACCENT_SOFT);
+            }
+            let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+            painter.rect_filled(egui::Rect::from_center_size(egui::pos2(rect.left() + 10.0, rect.center().y), egui::Vec2::splat(10.0)), 2.0, field_color(index, false));
+            let mut left = rect.left() + 22.0;
+            let font = TextStyle::Monospace.resolve(ui.style());
+            left = painter.text(egui::pos2(left, rect.center().y), egui::Align2::LEFT_CENTER, format!("{:06x}", field.start), font, color::MUTED).right() + 10.0;
+            let font = TextStyle::Body.resolve(ui.style());
+            left = painter.text(egui::pos2(left, rect.center().y), egui::Align2::LEFT_CENTER, &field.name, font.clone(), color::MUTED).right() + 12.0;
+            if let Some([r, g, b]) = field.swatch {
+                painter.rect_filled(egui::Rect::from_center_size(egui::pos2(left + 6.0, rect.center().y), egui::Vec2::splat(12.0)), 2.0, egui::Color32::from_rgb(r, g, b));
+                left += 18.0;
+            }
+            painter.text(egui::pos2(left, rect.center().y), egui::Align2::LEFT_CENTER, short(&field.value), font, color::TEXT);
+            if response.clicked() {
+                state.selected = Some(field.start);
+                state.listed = state.selected;
+                state.scroll_to = Some(field.start / WIDTH);
+                widget::set_active_id(ui, egui::Id::new("archive_hex"));
+            }
+            response.on_hover_ui_at_pointer(|ui| {
+                describe(ui, field);
+                ui.label(egui::RichText::new(&field.value).monospace());
+            });
+        }
+    });
 }
 
 #[cfg(test)]
