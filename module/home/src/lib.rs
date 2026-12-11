@@ -313,7 +313,7 @@ impl Home {
                     ui.add_enabled_ui(self.understood, |ui| {
                         if widget::button_styled(ui, egui::RichText::new("Erase everything").color(color::WHITE), Some(color::ROSE)) {
                             self.erased = Some(match sd.erase_everything() {
-                                Ok(done) => (true, format!("Done: {} files removed on the computer, {} on the SD card. Restart the game.", done.computer.0, done.card.0)),
+                                Ok(done) => (true, format!("Done: {} files removed on the computer, {} on the SD card.", done.computer.0, done.card.0)),
                                 Err(message) => (false, message),
                             });
                             self.asking = false;

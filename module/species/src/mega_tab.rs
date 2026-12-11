@@ -166,7 +166,7 @@ impl Species {
             Ok(()) => {
                 extras::invalidate();
                 extras::refresh(Some(sd));
-                (true, format!("The form {form} of {} {}. Restart the game to see it.", species_name(self.species), sentence(condition)))
+                (true, format!("The form {form} of {} {}.", species_name(self.species), sentence(condition)))
             }
             Err(message) => (false, message),
         });

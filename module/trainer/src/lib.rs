@@ -450,7 +450,7 @@ impl Trainer {
             Ok(()) => {
                 self.saved = self.open.clone();
                 self.rows_dirty = true;
-                (true, "Saved. The next battle shows the new team. If a name or a message is old, restart the game.".to_string())
+                (true, "Saved. The next battle shows the new team.".to_string())
             }
             Err(message) => (false, message),
         });
@@ -667,8 +667,8 @@ impl Trainer {
             });
             if let (Some(action), Some(store), Some(sd)) = (action, self.store.as_ref(), sd) {
                 let result = match action {
-                    model_view::Action::Import(file, scale) => store.import_model(sd, model, &file, scale).map(|()| "Imported. Restart the game to see it.".to_string()),
-                    model_view::Action::Reset => store.reset_model(sd, model).map(|()| "The model of the game is back. Restart the game to see it.".to_string()),
+                    model_view::Action::Import(file, scale) => store.import_model(sd, model, &file, scale).map(|()| "Imported.".to_string()),
+                    model_view::Action::Reset => store.reset_model(sd, model).map(|()| "The model of the game is back.".to_string()),
                 };
                 self.model_view.reload();
                 match result {
@@ -937,7 +937,7 @@ impl Trainer {
                             Ok(Some(count)) => {
                                 self.rows_dirty = true;
                                 self.open = None;
-                                self.status = Some((true, format!("Imported {count} trainers. The next battle shows the new teams. If a name is old, restart the game.")));
+                                self.status = Some((true, format!("Imported {count} trainers. The next battle shows the new teams.")));
                             }
                             Ok(None) => {}
                             Err(message) => self.status = Some((false, message)),

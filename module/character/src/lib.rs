@@ -214,7 +214,7 @@ impl Character {
             Ok(()) => {
                 self.steps.done((self.chosen, before));
                 self.loaded = None;
-                (true, "The model of the game is back. Restart the game.".to_string())
+                (true, "The model of the game is back.".to_string())
             }
             Err(message) => (false, message),
         });
@@ -235,7 +235,7 @@ impl Character {
                     self.chosen = pack;
                     self.loaded = None;
                     let way = if step == Step::Undo { "Undone" } else { "Done again" };
-                    self.status = Some((true, format!("{way}. Restart the game.")));
+                    self.status = Some((true, format!("{way}.")));
                 }
             }
             Some(Err(message)) => self.status = Some((false, message)),
@@ -251,7 +251,7 @@ impl Character {
             Ok(()) => {
                 self.steps.done((self.chosen, before));
                 self.loaded = None;
-                (true, "The model is changed. Restart the game to see it.".to_string())
+                (true, "The model is changed.".to_string())
             }
             Err(message) => (false, message),
         });

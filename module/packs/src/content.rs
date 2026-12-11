@@ -238,7 +238,7 @@ impl PackContent {
                     self.status = Some(match library.save(sd).and_then(|_| library.write_icons(sd)) {
                         Ok(_) => {
                             self.changed = false;
-                            (true, "What is turned on is on the SD card. Restart the game.".to_string())
+                            (true, "What is turned on is on the SD card.".to_string())
                         }
                         Err(message) => (false, message),
                     });

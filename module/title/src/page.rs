@@ -260,7 +260,7 @@ impl TitlePage {
         }
         if options {
             self.status = Some(match self.options.save(sd) {
-                Ok(()) => (true, "Saved. Restart the game to see the change.".to_string()),
+                Ok(()) => (true, "Saved.".to_string()),
                 Err(message) => (false, message),
             });
         }
@@ -272,7 +272,7 @@ impl TitlePage {
         match result {
             Ok(()) => {
                 self.saved = self.doc.clone();
-                self.status = Some((true, "Saved. Restart the game to see the change.".to_string()));
+                self.status = Some((true, "Saved.".to_string()));
             }
             Err(message) => self.status = Some((false, message)),
         }
@@ -341,7 +341,7 @@ impl TitlePage {
                 self.change_pictures(sd, vec![picture.path()], |store| store.set_picture(sd, &picture, image.width() as usize, image.height() as usize, image.as_raw()))
             });
             self.status = Some(match result {
-                Ok(()) => (true, "The picture is replaced. Restart the game to see it.".to_string()),
+                Ok(()) => (true, "The picture is replaced.".to_string()),
                 Err(message) => (false, message),
             });
         } else {
@@ -384,7 +384,7 @@ impl TitlePage {
         });
         self.status = Some(match result {
             Ok(()) if count == 0 => (true, "The pictures of the folder are the ones that the title screen has already.".to_string()),
-            Ok(()) => (true, format!("{count} pictures replaced. Restart the game to see them.")),
+            Ok(()) => (true, format!("{count} pictures replaced.")),
             Err(message) => (false, message),
         });
     }
@@ -428,7 +428,7 @@ impl TitlePage {
         if top || bottom {
             self.save(sd);
         }
-        self.status = Some((true, "The game is back for these parts of the title screen. Restart the game to see it.".to_string()));
+        self.status = Some((true, "The game is back for these parts of the title screen.".to_string()));
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui, sd: Option<&SdCard>) {

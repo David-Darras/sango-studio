@@ -441,7 +441,7 @@ impl Choreography {
         match result {
             Ok(_) => {
                 self.baseline = bytes;
-                self.status = Some((true, "Saved. Restart the game to see the choreography.".to_string()));
+                self.status = Some((true, "Saved.".to_string()));
             }
             Err(message) => self.status = Some((false, message)),
         }
@@ -451,7 +451,7 @@ impl Choreography {
         match sd.remove(&self.path(self.file)) {
             Ok(_) => {
                 self.load(Some(sd));
-                self.status = Some((true, "The choreography of the game is back. Restart the game to see it.".to_string()));
+                self.status = Some((true, "The choreography of the game is back.".to_string()));
             }
             Err(message) => self.status = Some((false, message)),
         }

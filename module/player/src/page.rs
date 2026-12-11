@@ -139,7 +139,7 @@ impl PlayerPage {
         match action(store) {
             Ok(()) => {
                 self.steps.done(Replaced { player: self.player, line: self.line, icon: self.icon, path, bytes: before });
-                self.status = Some((true, format!("{done} Restart the game to see it.")));
+                self.status = Some((true, done.to_string()));
             }
             Err(message) => self.status = Some((false, message)),
         }
@@ -161,7 +161,7 @@ impl PlayerPage {
                     (self.player, self.line, self.icon) = place;
                 }
                 let way = if step == Step::Undo { "Undone" } else { "Done again" };
-                self.status = Some((true, format!("{way}. Restart the game to see it.")));
+                self.status = Some((true, format!("{way}.")));
             }
             Some(Err(message)) => self.status = Some((false, message)),
             None => {}

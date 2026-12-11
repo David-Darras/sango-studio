@@ -232,11 +232,11 @@ pub fn run(sd_root: &str, dump_root: &str, request: &Request) -> Result<String, 
                 0 => "Its shiny colors are the normal ones: no picture of the model before has the same name.".to_string(),
                 kept => format!("The shiny colors of the model before were kept ({kept} picture(s))."),
             };
-            format!("Imported {}. {colours} Restart the game to see it.", file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
+            format!("Imported {}. {colours}", file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
         }
         Request::Reset { species, form } => {
             library.set_form_model(&sd, species, *form, None, "")?;
-            "The first model is back. Restart the game to see it.".to_string()
+            "The first model is back.".to_string()
         }
         Request::ResetGame { species, slot } => {
             // When the pack has no replacement any more, the files on the SD card may still be from an earlier write: they are written again.
@@ -244,20 +244,20 @@ pub fn run(sd_root: &str, dump_root: &str, request: &Request) -> Result<String, 
                 Err(message) if message.starts_with("This is already") => {}
                 other => other?,
             }
-            "The model of the game is back. Restart the game to see it.".to_string()
+            "The model of the game is back.".to_string()
         }
         Request::Glow { species, slot, on } => {
             library.set_glow(*species, i16::from(*slot), *on);
-            if *on { "The glow stays on while the Pokémon waits. Restart the game to see it.".to_string() } else { "The glow is only in the attacks again. Restart the game to see it.".to_string() }
+            if *on { "The glow stays on while the Pokémon waits.".to_string() } else { "The glow is only in the attacks again.".to_string() }
         }
         Request::Picture { picture, rgba } => {
-            let message = if rgba.is_some() { "The picture is written. Restart the game to see it." } else { "The picture of the game is back. Restart the game to see it." };
+            let message = if rgba.is_some() { "The picture is written." } else { "The picture of the game is back." };
             library.set_model_picture(&sd, picture.clone(), rgba.clone())?;
             library.apply_models(&sd, &dump)?;
             return Ok(message.to_string());
         }
         Request::Settings { species, slot, edit } => {
-            let message = if edit.is_some() { "The settings are written. Restart the game to see them." } else { "The settings of the game are back. Restart the game to see them." };
+            let message = if edit.is_some() { "The settings are written." } else { "The settings of the game are back." };
             library.set_model_edit(*species, *slot, edit.clone());
             // Only the models change: the other files of the packs are not written again.
             library.apply_models(&sd, &dump)?;

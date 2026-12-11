@@ -206,7 +206,7 @@ impl Effects {
                     (self.selected, self.wave) = (Some(entry), wave);
                     self.refresh(sd);
                     let way = if step == Step::Undo { "Undone" } else { "Done again" };
-                    self.status = Some((true, format!("{way}. Restart the game.")));
+                    self.status = Some((true, format!("{way}.")));
                 }
             }
             Some(Err(message)) => self.status = Some((false, message)),
@@ -274,7 +274,7 @@ impl Effects {
                 }
                 sango_core::write_whole(&target, &archive).map_err(|e| format!("{}: {e}", target.display()))?;
                 let cut = if written < sound.samples.len() { format!(" It was cut to {:.2} s to fit the room of the old wave.", written as f32 / sound.rate as f32) } else { String::new() };
-                Ok(format!("The wave was replaced ({:.2} s).{cut} Restart the game to hear it.", written as f32 / sound.rate as f32))
+                Ok(format!("The wave was replaced ({:.2} s).{cut}", written as f32 / sound.rate as f32))
             })();
             let _ = sender.send(outcome);
         });
@@ -289,7 +289,7 @@ impl Effects {
         let mut copy = self.current.clone();
         copy[slot.offset..slot.offset + slot.size].copy_from_slice(&self.original[slot.offset..slot.offset + slot.size]);
         self.status = Some(match self.write_copy(sd, &copy) {
-            Ok(()) => (true, "The wave of the game is back. Restart the game.".to_string()),
+            Ok(()) => (true, "The wave of the game is back.".to_string()),
             Err(message) => (false, message),
         });
         self.refresh(sd);

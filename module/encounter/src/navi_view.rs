@@ -111,7 +111,7 @@ impl NaviView {
                 if let Some(sd) = session.sd.as_ref() {
                     let _ = sd.mark_changed("dexnav/0.bin");
                 }
-                (true, "Saved. Restart the game to see the change.".to_string())
+                (true, "Saved.".to_string())
             }
             Err(e) => (false, e),
         });

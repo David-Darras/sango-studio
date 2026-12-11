@@ -84,7 +84,7 @@ fn run_action(mut library: Library, sd: &SdCard, dump: &Dump, action: &Action) -
                     return Err(if problems.is_empty() { "No pack was chosen.".to_string() } else { problems.join(" ") });
                 }
                 let models = library.apply(sd, dump)?;
-                let done = format!("Installed: {} ({models} models written). Restart the game to see the new species.", installed.join(", "));
+                let done = format!("Installed: {} ({models} models written).", installed.join(", "));
                 if problems.is_empty() {
                     Ok(done)
                 } else {
@@ -94,17 +94,17 @@ fn run_action(mut library: Library, sd: &SdCard, dump: &Dump, action: &Action) -
             Action::Remove(id) => {
                 library.remove(id)?;
                 library.apply(sd, dump)?;
-                Ok(format!("Removed {id}. Its numbers stay reserved. Restart the game."))
+                Ok(format!("Removed {id}. Its numbers stay reserved."))
             }
             Action::Rewrite => {
                 let models = library.apply(sd, dump)?;
-                Ok(format!("The files were written again ({models} models). Restart the game."))
+                Ok(format!("The files were written again ({models} models)."))
             }
             Action::Restore(id) => {
                 let pack = library.packs.iter().find(|p| p.id == *id).cloned().ok_or_else(|| format!("The pack '{id}' is not there."))?;
                 library.install(pack)?;
                 library.apply(sd, dump)?;
-                Ok(format!("Installed {id} again, with its first numbers. Restart the game."))
+                Ok(format!("Installed {id} again, with its first numbers."))
             }
         }
     })();

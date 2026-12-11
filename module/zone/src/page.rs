@@ -241,7 +241,7 @@ impl ZonePage {
         match store.save(sd, edit) {
             Ok(()) => {
                 self.saved = self.edit.clone();
-                self.status = Some((true, "Saved. Restart the game to see the change.".to_string()));
+                self.status = Some((true, "Saved.".to_string()));
                 self.refresh_names(Some(sd));
                 self.refresh_changed(Some(sd));
             }
@@ -299,7 +299,7 @@ impl ZonePage {
             Ok(count) => {
                 self.refresh_changed(Some(sd));
                 self.load(Some(sd), self.zone);
-                self.status = Some((true, format!("Imported: {count} map(s) changed. Restart the game.")));
+                self.status = Some((true, format!("Imported: {count} map(s) changed.")));
             }
             Err(message) => self.status = Some((false, message)),
         }

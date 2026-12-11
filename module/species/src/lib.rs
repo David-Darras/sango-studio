@@ -1258,7 +1258,7 @@ impl Species {
                 self.form = form;
                 self.loaded = None;
                 self.list_rows = None;
-                self.status = Some((true, format!("{} is made. Change its data with the tabs. A running game takes it in a few seconds; if the form does not show, restart the game.", entry_name(species, form))));
+                self.status = Some((true, format!("{} is made. Change its data with the tabs. A running game takes it in a few seconds.", entry_name(species, form))));
             }
             Err(message) => self.status = Some((false, message)),
         }
@@ -1287,7 +1287,7 @@ impl Species {
                 self.form = 0;
                 self.loaded = None;
                 self.list_rows = None;
-                self.status = Some((true, format!("{name} was deleted. Restart the game to see it.")));
+                self.status = Some((true, format!("{name} was deleted.")));
             }
             Err(message) => self.status = Some((false, message)),
         }
@@ -1311,7 +1311,7 @@ impl Species {
                     self.loaded = None;
                 }
                 self.list_rows = None;
-                self.status = Some((true, format!("{name} was deleted. Restart the game to see it.")));
+                self.status = Some((true, format!("{name} was deleted.")));
             }
             Err(message) => self.status = Some((false, message)),
         }
@@ -1331,7 +1331,7 @@ impl Species {
             Ok(()) => {
                 self.mega_from_sd = true;
                 self.mega_table = Some(table);
-                self.status = Some((true, format!("The Mega Evolution of {} was saved. Restart the game to see it.", species_name(self.species))));
+                self.status = Some((true, format!("The Mega Evolution of {} was saved.", species_name(self.species))));
             }
             Err(message) => self.status = Some((false, message)),
         }

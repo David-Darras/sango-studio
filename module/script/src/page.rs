@@ -306,7 +306,7 @@ impl ScriptPage {
         match sd.write(&path(kind, index), &bytes) {
             Ok(_) => {
                 self.baseline = self.text.clone();
-                self.status = Some((true, format!("Saved ({} bytes). Restart the game to run the script.", bytes.len())));
+                self.status = Some((true, format!("Saved ({} bytes).", bytes.len())));
             }
             Err(message) => self.status = Some((false, message)),
         }
@@ -317,7 +317,7 @@ impl ScriptPage {
         match sd.remove(&path(item.kind, item.index)) {
             Ok(_) => {
                 self.load(Some(sd));
-                self.status = Some((true, "The script of the game is back. Restart the game to run it.".to_string()));
+                self.status = Some((true, "The script of the game is back.".to_string()));
             }
             Err(message) => self.status = Some((false, message)),
         }

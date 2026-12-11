@@ -367,7 +367,7 @@ impl FontPage {
         }
         if widget::reset_window(ui.ctx(), &mut self.reset_open, &format!("The font {id}"), &mut []) {
             self.status = Some(match sd.remove(&file_name(id)).and_then(|_| sd.mark_changed(&file_name(id))) {
-                Ok(_) => (true, "The font of the game is used again. Restart the game.".to_string()),
+                Ok(_) => (true, "The font of the game is used again.".to_string()),
                 Err(e) => (false, e),
             });
             *reload = true;
@@ -438,7 +438,7 @@ impl FontPage {
     fn save(&self, sd: &SdCard, id: usize) -> (bool, String) {
         let Some(open) = self.open.as_ref() else { return (false, String::new()) };
         match sd.write(&file_name(id), open.font.bytes()).and_then(|_| sd.mark_changed(&file_name(id))) {
-            Ok(_) => (true, format!("Saved: the font {id} is on the SD card. Restart the game to see it; this is not tested in the game.")),
+            Ok(_) => (true, format!("Saved: the font {id} is on the SD card. This is not tested in the game.")),
             Err(e) => (false, e),
         }
     }
