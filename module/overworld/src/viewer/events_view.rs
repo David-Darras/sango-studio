@@ -132,7 +132,7 @@ pub(super) fn map_of_cell(matrix: &events::MatrixLayout, column: usize, row: usi
 /// The first and the last column and row of the blocks that are drawn for a map alone: the ones that the map has most of,
 /// else the ones that it has a part of. None when the world has no block of the map.
 pub(super) fn map_extent(matrix: &events::MatrixLayout, map: usize) -> Option<((usize, usize), (usize, usize))> {
-    let cells = || (0..matrix.height).flat_map(|row| (0..matrix.width).map(move |column| (column, row))).filter(|&(column, row)| matrix.ids.get(row * matrix.width + column).is_some_and(|&id| id < 857));
+    let cells = || (0..matrix.height).flat_map(|row| (0..matrix.width).map(move |column| (column, row))).filter(|&(column, row)| matrix.ids.get(row * matrix.width + column).is_some_and(|&id| events::is_block(usize::from(id))));
     let mut found: Vec<(usize, usize)> = cells().filter(|&(column, row)| block_mostly_of_map(matrix, column, row, map)).collect();
     if found.is_empty() {
         found = cells().filter(|&(column, row)| block_of_map(matrix, column, row, map)).collect();
@@ -1215,7 +1215,7 @@ impl Viewer {
                     continue;
                 }
                 let id = matrix.ids.get(r * matrix.width + c).copied().unwrap_or(0xFFFF) as usize;
-                if (c, r) != (at.column, at.row) && id < 857 {
+                if (c, r) != (at.column, at.row) && events::is_block(id) {
                     out.push((id, c as i32 - at.column as i32, r as i32 - at.row as i32));
                 }
             }
@@ -1751,7 +1751,7 @@ impl Viewer {
                             let is_here = (c, r) == (at.column, at.row);
                             let is_chosen = chosen == Some((c, r));
                             let changed_here = original.as_ref().map_or(false, |o| o.ids.get(r * o.width + c) != Some(&id));
-                            let text = if id < 857 { format!("{id}") } else { "-".to_string() };
+                            let text = if events::is_block(usize::from(id)) { format!("{id}") } else { "-".to_string() };
                             let mut rich = egui::RichText::new(text).monospace();
                             if is_here {
                                 rich = rich.color(egui::Color32::from_rgb(255, 220, 40)).strong();
@@ -1761,7 +1761,7 @@ impl Viewer {
                             if ui.add(egui::Button::new(rich).selected(is_chosen).min_size(egui::vec2(34.0, 20.0))).clicked() {
                                 chosen = Some((c, r));
                                 // A click on a block of the grid goes to it: the map of that block opens.
-                                if id < 857 && !is_here {
+                                if events::is_block(usize::from(id)) && !is_here {
                                     self.pending_block = Some(id as usize);
                                 }
                             }
@@ -1775,7 +1775,7 @@ impl Viewer {
                     let mut id = matrix.ids.get(slot).copied().unwrap_or(0xFFFF);
                     ui.horizontal(|ui| {
                         ui.label(format!("Place ({c}, {r}): block"));
-                        if super::chrome::spin_with(ui, &mut id, 0.0, 857.0, |d| d) {
+                        if super::chrome::spin_with(ui, &mut id, 0.0, 1023.0, |d| d) {
                             if let Some(v) = matrix.ids.get_mut(slot) {
                                 *v = id;
                             }
@@ -1788,7 +1788,7 @@ impl Viewer {
                             changed = true;
                         }
                     });
-                    if id < 857 && (c, r) != (at.column, at.row) {
+                    if events::is_block(usize::from(id)) && (c, r) != (at.column, at.row) {
                         if ui.button("Edit this block here").on_hover_text("Opens the block in this window (a click on the grid does the same)").clicked() {
                             self.pending_block = Some(id as usize);
                         }

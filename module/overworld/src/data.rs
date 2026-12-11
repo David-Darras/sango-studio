@@ -44,6 +44,9 @@ pub(crate) fn open_pack(raw: &[u8]) -> Result<Vec<Vec<u8>>, String> {
 
 /// Reads the parts of one block of the land archive.
 pub fn read_block(arc_dir: &str, block: usize) -> Result<Vec<Vec<u8>>, String> {
+    if let Some(file) = crate::edit::sd_block(block) {
+        return open_pack(&std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?);
+    }
     let files = garc::read(&crate::garc::locate(arc_dir, crate::garc::Archive::Blocks))?;
     let raw = files.get(block).and_then(|f| f.first()).ok_or("no such block")?;
     open_pack(raw)

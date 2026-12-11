@@ -21,6 +21,9 @@
 //! reads is built again from the original block after each change, so what
 //! the window shows is what the export writes.
 
+mod border;
+pub use border::{border_piece, BORDER_MAP, BORDER_PICTURE};
+
 use std::path::Path;
 
 use crate::bch::Mesh;
@@ -169,6 +172,8 @@ pub struct Editor {
     pictures: Vec<crate::bch_edit::TextureBlob>,
     /// The block was turned: it is written even when nothing can be undone.
     force_export: bool,
+    /// True during `grouped`: the changes are kept, and the block is built once at the end.
+    deferred: bool,
     /// The objects and the tiles as the block was read or written the last time.
     written: (Snapshot, Vec<crate::edit::Prop>),
 }
@@ -227,7 +232,14 @@ fn bounds(mesh: &Mesh, vertices: &[usize]) -> ([f32; 3], [f32; 3]) {
 
 impl Editor {
     pub fn new(arc_dir: &str, block: usize) -> Result<Self, String> {
-        Self::from_block(EditableBlock::load(arc_dir, block)?, arc_dir, true)
+        // A block that the tool wrote is not the block of the game with this number.
+        let from_archive = crate::edit::sd_block(block).is_none();
+        Self::from_block(EditableBlock::load(arc_dir, block)?, arc_dir, from_archive)
+    }
+
+    /// Opens a block as the game has it (for the catalogue of the objects of the game).
+    pub fn new_from_game(arc_dir: &str, block: usize) -> Result<Self, String> {
+        Self::from_block(EditableBlock::load_game(arc_dir, block)?, arc_dir, true)
     }
 
     /// Starts from a block. The edits are measured from this block.
@@ -286,13 +298,15 @@ impl Editor {
             groups: Vec<usize>, // indexes in the list of the mesh
             bounds: ([f32; 3], [f32; 3]),
         }
+        // A strip of a path border stays alone, so that it can be taken away when the path changes.
+        let strip = |g: &Group| border::is_strip(&original.meshes[g.mesh].1.material, g.bounds);
         let mut pieces: Vec<Piece> = Vec::new();
         for (list, groups) in by_mesh.iter().enumerate() {
             let mut current: Option<Piece> = None;
             for (i, g) in groups.iter().enumerate() {
                 current = match current.take() {
                     Some(mut piece)
-                        if distance(centre(&piece.bounds), centre(&g.bounds)) <= JOIN_DISTANCE
+                        if !strip(g) && !strip(&groups[piece.groups[0]]) && distance(centre(&piece.bounds), centre(&g.bounds)) <= JOIN_DISTANCE
                             && !too_wide(&merged(&piece.bounds, &g.bounds)) =>
                     {
                         piece.bounds = merged(&piece.bounds, &g.bounds);
@@ -323,7 +337,7 @@ impl Editor {
         let mut pairs: Vec<(f32, usize, usize)> = Vec::new();
         for i in 0..pieces.len() {
             for j in i + 1..pieces.len() {
-                if pieces[i].mesh == pieces[j].mesh {
+                if pieces[i].mesh == pieces[j].mesh || [i, j].iter().any(|&p| strip(&by_mesh[pieces[p].mesh][pieces[p].groups[0]])) {
                     continue;
                 }
                 let d = distance(centre(&pieces[i].bounds), centre(&pieces[j].bounds));
@@ -403,6 +417,7 @@ impl Editor {
             tileset: None,
             pictures: Vec::new(),
             force_export: false,
+            deferred: false,
             written: Default::default(),
         };
         editor.rebuild()?;
@@ -1023,6 +1038,10 @@ impl Editor {
     }
 
     pub fn change(&mut self, change: impl FnOnce(&mut Vec<Instance>)) -> Result<(), String> {
+        if self.deferred {
+            change(&mut self.instances);
+            return Ok(());
+        }
         let before: Snapshot = (self.instances.clone(), self.tiles.clone());
         change(&mut self.instances);
         if self.instances == before.0 {
@@ -1145,6 +1164,95 @@ impl Editor {
     /// The size of the grid of tiles: columns and rows.
     pub fn grid(&self) -> (usize, usize) {
         self.grid
+    }
+
+    /// Makes many changes as one: the block is built once, and the undo takes them all back together. When one of them
+    /// fails, none of them stays.
+    pub fn grouped(&mut self, changes: impl FnOnce(&mut Self) -> Result<(), String>) -> Result<(), String> {
+        let before: Snapshot = (self.instances.clone(), self.tiles.clone());
+        let depth = self.undo.len();
+        self.deferred = true;
+        let made = changes(self);
+        self.deferred = false;
+        let made = made.and_then(|()| self.rebuild());
+        self.undo.truncate(depth);
+        if made.is_err() {
+            (self.instances, self.tiles) = before;
+            self.rebuild()?;
+        } else if self.instances != before.0 || self.tiles != before.1 {
+            self.undo.push(before);
+            self.redo.clear();
+        }
+        made
+    }
+
+    /// Takes copies of an object, one with its middle on each place (x and z) and its base at the height (y).
+    pub fn import_many(&mut self, object: Portable, places: &[[f32; 3]]) -> Result<usize, String> {
+        let cluster = self.clusters.len();
+        let (low, high) = (object.low, object.high);
+        self.clusters.push(Cluster { parts: Vec::new(), low, high, foreign: Some(object) });
+        let result = self.change(|v| {
+            for place in places {
+                let offset = [place[0] - (low[0] + high[0]) / 2.0, place[1] - low[1], place[2] - (low[2] + high[2]) / 2.0];
+                v.push(Instance { cluster, offset, yaw: 0.0, copy: true, deleted: false, only: None, replaces: None });
+            }
+        });
+        match result {
+            Ok(()) => Ok(places.len()),
+            Err(message) => {
+                self.clusters.pop();
+                Err(message)
+            }
+        }
+    }
+
+    /// Takes away what is on some tiles: the objects that have their middle there, and the tiles that were put there (the
+    /// ground of the block comes back).
+    pub fn erase_tiles(&mut self, cells: &std::collections::HashSet<(usize, usize)>) -> Result<usize, String> {
+        let middles: Vec<(f32, f32)> = self.clusters.iter().map(|c| ((c.low[0] + c.high[0]) / 2.0, (c.low[2] + c.high[2]) / 2.0)).collect();
+        let mut erased = 0;
+        self.change(|v| {
+            for i in v.iter_mut().filter(|i| !i.deleted) {
+                let cell = match i.replaces {
+                    Some(cell) => Some(cell),
+                    None => {
+                        let (x, z) = middles[i.cluster];
+                        let tile = |v: f32| ((v + 360.0) / 18.0).floor();
+                        let (column, row) = (tile(x + i.offset[0]), tile(z + i.offset[2]));
+                        (column >= 0.0 && row >= 0.0).then_some((column as usize, row as usize))
+                    }
+                };
+                if cell.is_some_and(|c| cells.contains(&c)) {
+                    i.deleted = true;
+                    erased += 1;
+                }
+            }
+        })?;
+        Ok(erased)
+    }
+
+    /// What each tile of the ground looks like, row after row: the names of the meshes of the tile that was put there, else
+    /// of the ground of the block.
+    pub fn tile_looks(&self) -> Vec<String> {
+        let (width, height) = self.grid;
+        let mut looks = vec![String::new(); width * height];
+        for object in self.tile_objects(false) {
+            let tile = |low: f32, high: f32| (((low + high) / 2.0 + 360.0) / 18.0).floor();
+            let (column, row) = (tile(object.low[0], object.high[0]), tile(object.low[2], object.high[2]));
+            if column >= 0.0 && row >= 0.0 && (column as usize) < width && (row as usize) < height {
+                let mut names: Vec<&str> = object.parts.iter().map(|(m, _)| self.original.meshes[*m].1.material.as_str()).collect();
+                names.sort_unstable();
+                looks[row as usize * width + column as usize] = names.join("+");
+            }
+        }
+        for i in self.instances.iter().filter(|i| !i.deleted) {
+            let Some((column, row)) = i.replaces.filter(|&(c, r)| c < width && r < height) else { continue };
+            let Some(object) = &self.clusters[i.cluster].foreign else { continue };
+            let mut names: Vec<&str> = object.parts.iter().map(|p| p.material.as_str()).collect();
+            names.sort_unstable();
+            looks[row * width + column] = names.join("+");
+        }
+        looks
     }
 
     /// Starts a stroke of the brush. All the tiles that the brush changes

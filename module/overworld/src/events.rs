@@ -338,7 +338,18 @@ pub fn set_sd_dir(folder: &str) {
     }
 }
 
-fn sd_dir() -> Option<String> {
+/// The number of blocks of the game. A new block takes a number after them: the game reads its blocks one by one through the
+/// functions that the plugin replaces, so it takes the file of the SD card.
+pub const GAME_BLOCKS: usize = 857;
+/// The numbers of the new blocks end here: the room of the list of the blocks of the plugin.
+const BLOCK_NUMBERS_END: usize = 1024;
+
+/// True for the number of a block in a cell of a world (65535 is an empty cell).
+pub fn is_block(id: usize) -> bool {
+    id < 0xFFFF
+}
+
+pub(crate) fn sd_dir() -> Option<String> {
     SD_FOLDER.lock().ok().and_then(|slot| slot.clone())
 }
 
@@ -524,7 +535,8 @@ pub fn recyclable_zones(arc_dir: &str) -> Vec<usize> {
     maps_of_matrix(arc_dir, 0).unwrap_or_default()
 }
 
-/// The blocks that only the test world (matrix 0) uses: a new map can take their numbers.
+/// The numbers that a new block can take: first the blocks that only the test world (matrix 0) uses, then the numbers
+/// after the last block of the game that have no file on the SD card.
 pub fn recyclable_blocks(arc_dir: &str) -> Vec<usize> {
     let Ok(files) = garc::read(&crate::garc::locate(arc_dir, crate::garc::Archive::Matrices)) else { return Vec::new() };
     let mut test_world: std::collections::BTreeSet<u16> = Default::default();
@@ -540,14 +552,22 @@ pub fn recyclable_blocks(arc_dir: &str) -> Vec<usize> {
             }
         }
     }
-    test_world.into_iter().filter(|b| *b < 857 && !real_worlds.contains(b)).map(|b| b as usize).collect()
+    test_world.into_iter().filter(|b| (*b as usize) < GAME_BLOCKS && !real_worlds.contains(b)).map(|b| b as usize).collect()
+}
+
+/// The numbers for a new block, in the order in which they are taken.
+pub fn new_block_numbers(arc_dir: &str, sd_dir: &str) -> Vec<usize> {
+    let land = crate::plugin_dir::maps(sd_dir, "land");
+    let mut numbers = recyclable_blocks(arc_dir);
+    numbers.extend((GAME_BLOCKS..BLOCK_NUMBERS_END).filter(|id| !land.join(format!("{id}.bin")).exists()));
+    numbers
 }
 
 /// Writes the file of a map (a zone) on the SD card for a map that the tool makes. It is a copy of the
 /// file of a real map (`template`): its settings, its scripts, its encounters... A zone of the test
 /// world cannot be used as it is: it has no scripts, and the game stops when the player comes in.
 /// The events are the ones that are given.
-pub fn write_zone_pack(arc_dir: &str, sd_dir: &str, map: usize, template: usize, events: &MapEvents) -> Result<String, String> {
+pub fn write_zone_pack(arc_dir: &str, sd_dir: &str, map: usize, template: usize, place: usize, events: &MapEvents) -> Result<String, String> {
     let maps = garc::read(&crate::garc::locate(arc_dir, crate::garc::Archive::Maps))?;
     let raw = zone_bytes(&maps, template).ok_or("no such map to copy")?;
     let compressed = raw.first() == Some(&0x11);
@@ -584,6 +604,10 @@ pub fn write_zone_pack(arc_dir: &str, sd_dir: &str, map: usize, template: usize,
         put16(&mut settings, 24, id);
     }
     put16(&mut settings, 26, map as u16);
+    // The copy can come from another world: the tileset and the world are the ones of the place of the new map (a map of
+    // the world where it is made).
+    let here = zone_bytes(&maps, place).and_then(|r| map_parts(&r).ok()).and_then(|p| p.first().map(|s| s.to_vec())).filter(|s| s.len() >= 6).ok_or("the world of the new map has no settings")?;
+    settings[2..6].copy_from_slice(&here[2..6]);
     let pack_new = sango_core::bundle::replace_part_with(&with_events, 0, &settings, 4)?;
     let bytes = if compressed { sango_core::lz::compress_lz11(&pack_new) } else { pack_new };
     let folder = crate::plugin_dir::maps(sd_dir, "zone");
@@ -638,7 +662,7 @@ pub fn blocks_of_map(arc_dir: &str, matrix: usize, map: usize) -> Vec<usize> {
     for (column, row) in cells {
         if column < layout.width && row < layout.height {
             let id = layout.ids[row * layout.width + column] as usize;
-            if id < 857 && !blocks.contains(&id) {
+            if is_block(id) && !blocks.contains(&id) {
                 blocks.push(id);
             }
         }
@@ -1082,5 +1106,48 @@ mod matrix_test {
         let worlds = super::list_worlds(&dir).unwrap();
         let grids = (0..worlds.len().min(40)).filter_map(|m| super::read_matrix(&dir, "", m).ok()).filter(|m| !m.zones.is_empty()).count();
         assert!(grids > 0);
+    }
+}
+
+#[cfg(test)]
+mod zone_pack_test {
+    use super::*;
+
+    /// With the dump of the game: a copy of a map of another world takes the tileset and the world of its new place.
+    #[test]
+    fn a_copy_of_a_map_of_another_world_takes_the_world_of_its_place() {
+        let Ok(dir) = std::env::var("SANGO_DUMP") else { return };
+        let worlds = list_worlds(&dir).unwrap();
+        let (from, here) = (worlds.iter().find(|w| w.matrix == 13).unwrap().maps[0], worlds.iter().find(|w| w.matrix != 13 && w.matrix != 0).unwrap().maps[0]);
+        let sd = std::env::temp_dir().join("sango_zone_pack_test");
+        write_zone_pack(&dir, sd.to_str().unwrap(), 1, from, here, &MapEvents::default()).unwrap();
+        let written = std::fs::read(crate::plugin_dir::maps(sd.to_str().unwrap(), "zone").join("1.bin")).unwrap();
+        let new = map_parts(&written).unwrap()[0].clone();
+        let maps = garc::read(&crate::garc::locate(&dir, crate::garc::Archive::Maps)).unwrap();
+        let place = map_parts(&zone_bytes(&maps, here).unwrap()).unwrap()[0].clone();
+        assert_eq!(new[2..6], place[2..6]);
+        assert_eq!(u16_at(&new, 26), 1);
+        std::fs::remove_dir_all(sd).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod new_block_test {
+    use super::*;
+
+    /// With the dump of the game: a new block has the number after the game, and its file of the SD card is read back.
+    #[test]
+    fn a_new_block_is_read_from_the_sd_card() {
+        let Ok(dir) = std::env::var("SANGO_DUMP") else { return };
+        let sd = std::env::temp_dir().join(format!("sango_new_block_{}", std::process::id()));
+        let numbers = new_block_numbers(&dir, sd.to_str().unwrap());
+        assert_eq!(numbers[..3], [0, GAME_BLOCKS, GAME_BLOCKS + 1]);
+        let mut copy = crate::edit::EditableBlock::load_game(&dir, 1).unwrap();
+        copy.id = GAME_BLOCKS;
+        let file = copy.save(sd.to_str().unwrap()).unwrap();
+        let again = crate::edit::EditableBlock::from_file(&file, GAME_BLOCKS).unwrap();
+        assert_eq!(again.to_bytes().unwrap(), copy.to_bytes().unwrap());
+        assert!(!new_block_numbers(&dir, sd.to_str().unwrap()).contains(&GAME_BLOCKS));
+        std::fs::remove_dir_all(sd).unwrap();
     }
 }

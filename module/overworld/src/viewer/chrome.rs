@@ -111,7 +111,7 @@ const MAX_DISTANCE: f32 = 14000.0;
 /// The angle of view of the camera.
 const FIELD_OF_VIEW: f32 = 45.0;
 /// The views that the keys 1 and 2 give.
-const TOP_PITCH: f32 = 1.5;
+pub(super) const TOP_PITCH: f32 = 1.5;
 const ISO_YAW: f32 = 0.8;
 const ISO_PITCH: f32 = 0.7;
 
@@ -208,6 +208,7 @@ impl Viewer {
             self.ground_mode = false;
             self.take_tile = false;
             self.stamp = None;
+            self.draw.object = None;
             self.refresh(frame);
         }
         if self.events_mode && tool != Tool::Select {
@@ -229,13 +230,15 @@ impl Viewer {
                 self.catalog_open = true;
                 self.tile_tab = true;
                 self.npc_tab = false;
+                self.show_inspector = true;
+                self.draw_view();
                 self.refresh(frame);
             }
         }
         self.status = match tool {
             Tool::Select => "Objects: click an object or an event. Ctrl+click takes a whole building.".into(),
             Tool::Properties => "Ground properties: paint with the left button, turn the view with the right button.".into(),
-            Tool::Ground => "Ground tiles: choose a tile in the catalogue, then click the ground. Or take a tile from the map.".into(),
+            Tool::Ground => "Draw: choose a tile or an object in the catalogue, then drag on the map.".into(),
         };
     }
 
@@ -302,6 +305,9 @@ impl Viewer {
         }
         if pressed(egui::Key::S) && !ctrl {
             cmd.tool = Some(Tool::Select);
+        }
+        if pressed(egui::Key::D) && !ctrl {
+            cmd.tool = Some(self.toggle_draw());
         }
         if pressed(egui::Key::P) {
             cmd.tool = Some(if self.tool() == Tool::Properties { Tool::Select } else { Tool::Properties });
@@ -441,6 +447,9 @@ impl Viewer {
                 if tool_button(ui, current, Tool::Properties, "Ground", "What the ground allows: free to walk, blocked, tall grass, ledge, water, and its height (P)") {
                     cmd.tool = Some(Tool::Properties);
                 }
+                if tool_button(ui, current, Tool::Ground, "Draw", "From above: draw the tiles of the ground and the trees with a pencil, a rectangle or a fill (D)") {
+                    cmd.tool = Some(Tool::Ground);
+                }
                 ui.separator();
                 if ui.add_enabled(self.can_undo(), egui::Button::new("Undo").min_size(egui::vec2(56.0, 28.0))).on_hover_text("Undo the last change (Ctrl+Z)").clicked() {
                     cmd.action = Some(Action::Undo);
@@ -477,7 +486,7 @@ impl Viewer {
         match self.tool() {
             Tool::Select => "click: select an object or an event  \u{b7}  Ctrl+click: building  \u{b7}  Shift+click: add  \u{b7}  G: place",
             Tool::Properties => "left button: paint  \u{b7}  right button: turn the view",
-            Tool::Ground => "click: put the armed tile  \u{b7}  Esc: stop  \u{b7}  right button: slide the view",
+            Tool::Ground => "drag: draw  \u{b7}  Esc: stop  \u{b7}  right button: slide the view",
         }
     }
 
@@ -518,7 +527,7 @@ impl Viewer {
                 ),
                 (
                     "Tools and panels",
-                    &[("S / P", "Objects / Ground"), ("C", "catalogue"), ("F1", "this help"), ("Esc", "stop what is armed and select nothing")],
+                    &[("S / P / D", "Objects / Ground / Draw"), ("C", "catalogue"), ("F1", "this help"), ("Esc", "stop what is armed and select nothing")],
                 ),
                 (
                     "Select tool",
@@ -652,7 +661,7 @@ impl Viewer {
     }
 
     /// Goes to a view: a part of the angles can stay as they are.
-    fn go_to_view(&mut self, target: Option<(Vec3, f32)>, yaw: Option<f32>, pitch: Option<f32>) {
+    pub(super) fn go_to_view(&mut self, target: Option<(Vec3, f32)>, yaw: Option<f32>, pitch: Option<f32>) {
         let goal = CamGoal {
             target: target.map_or(self.target, |t| t.0),
             distance: target.map_or(self.distance, |t| t.1),
@@ -774,7 +783,7 @@ impl Viewer {
         let orbit_button = if self.tile_mode { egui::PointerButton::Secondary } else { egui::PointerButton::Primary };
 
         // Turn around the map.
-        let turning = (response.dragged_by(orbit_button) && !shift) || (alt && response.dragged_by(egui::PointerButton::Primary));
+        let turning = !self.ground_mode && ((response.dragged_by(orbit_button) && !shift) || (alt && response.dragged_by(egui::PointerButton::Primary)));
         if turning {
             let d = response.drag_delta();
             self.yaw -= d.x * 0.006;

@@ -252,6 +252,7 @@ pub(crate) struct Vertex {
 }
 
 mod chrome;
+mod draw;
 mod events_view;
 
 /// What the functions of the viewer need of the window: the graphics.
@@ -1157,7 +1158,7 @@ pub struct Viewer {
     /// The new map uses the block that is open (the same ground, shared), not its own copy.
     newmap_share: bool,
     /// The map whose settings and scripts the new map copies (a place in the list of the maps of the open block).
-    newmap_template: usize,
+    newmap_template: Option<usize>,
     /// The grid and the maps of the world that is open, kept while another block of it opens.
     keep_world: Option<(events::MatrixLayout, Vec<events::MapAt>)>,
     /// The world that gives the ground of the new map (None: the open world), and its grid when it is another one.
@@ -1223,6 +1224,8 @@ pub struct Viewer {
     tile_catalog: CatalogPanel,
     /// True when the panel shows the tiles.
     tile_tab: bool,
+    /// The tool that draws the map from above.
+    draw: draw::DrawState,
     /// True when the panel shows the characters (NPCs).
     npc_tab: bool,
     /// The tile of the catalogue that a click puts on the ground.
@@ -1408,7 +1411,7 @@ impl Viewer {
             plugin_folder_text: plugin_folder.to_string_lossy().to_string(),
             newmap_cell: (0, 0),
             newmap_share: false,
-            newmap_template: 0,
+            newmap_template: None,
             keep_world: None,
             fit_map: None,
             newmap_world: None,
@@ -1453,6 +1456,7 @@ impl Viewer {
             catalog: CatalogPanel { hide_ground: true, only_fit: true, ..Default::default() },
             tile_catalog: CatalogPanel { only_fit: true, ..Default::default() },
             tile_tab: false,
+            draw: Default::default(),
             npc_tab: false,
             stamp: None,
             world: HashMap::new(),
@@ -1938,7 +1942,7 @@ impl Viewer {
             self.newmap_cell = cell;
             // A click on a block of the grid goes to it: the map of that block opens.
             let id = matrix.ids.get(cell.1 * matrix.width + cell.0).copied().unwrap_or(0xFFFF);
-            if id < 857 && open != Some(cell) {
+            if events::is_block(usize::from(id)) && open != Some(cell) {
                 if id as usize != self.editor.block_id() {
                     self.pending_block = Some(id as usize);
                 }
@@ -2001,27 +2005,29 @@ impl Viewer {
         }
         // An empty cell: choose the map to put in it.
         ui.label(format!("Cell ({c}, {r}) is empty. Choose the map to put in it: it becomes a new map that copies it."));
-        if self.ev.maps.len() > 1 {
-            self.newmap_template = self.newmap_template.min(self.ev.maps.len() - 1);
-            let text = |z: &events::MapAt| format!("{} [{}]", events_view::map_name(z.map as u16), z.map);
-            let before = self.newmap_template;
-            let combo = egui::ComboBox::from_label("Map to put here").selected_text(text(&self.ev.maps[self.newmap_template])).width(260.0).show_ui(ui, |ui| {
-                for (i, z) in self.ev.maps.iter().enumerate() {
-                    sango_ui::widget::menu_value(ui, &mut self.newmap_template, i, text(z));
-                }
+        // Any map of the game can be copied, sorted by world.
+        if self.worlds.is_empty() {
+            self.worlds = crate::events::list_worlds(&self.arc_dir).unwrap_or_default();
+        }
+        let Some(here) = self.ev.at().map(|a| (a.map, a.matrix)) else { return false };
+        let before = self.newmap_template.unwrap_or(here.0);
+        let mut template = before as u16;
+        ui.horizontal(|ui| {
+            sango_ui::picker::picker(ui, "newmap_template", &events_view::map_name(template), 260.0, &mut template, None, || {
+                self.worlds
+                    .iter()
+                    .map(|w| sango_ui::picker::Group {
+                        title: format!("{} [{}]", Self::world_label(w), w.matrix),
+                        entries: w.maps.iter().map(|&map| (map as u16, events_view::map_name(map as u16))).collect(),
+                    })
+                    .collect()
             });
-            let values: Vec<usize> = (0..self.ev.maps.len()).collect();
-            sango_ui::focus::combo_arrows(ui, &combo.response, &mut self.newmap_template, &values);
-            if self.newmap_template != before || self.newmap_block.is_none() {
-                // The ground follows: the block of the first cell of this map.
-                let wanted = self.ev.maps[self.newmap_template].map as u16;
-                if let Some(first) = matrix.zones.iter().position(|z| *z == wanted) {
-                    let (zc, zr) = ((first % (matrix.width * 4)) / 4, (first / (matrix.width * 4)) / 4);
-                    if let Some(block) = matrix.ids.get(zr * matrix.width + zc).copied().filter(|b| *b != 0xFFFF) {
-                        self.newmap_block = Some(block as usize);
-                    }
-                }
-            }
+            ui.label("Map to put here");
+        });
+        let template = usize::from(template);
+        if template != before || self.newmap_block.is_none() {
+            self.newmap_template = Some(template);
+            self.follow_ground(template, here.1, &matrix);
         }
         egui::CollapsingHeader::new("Ground and options").default_open(false).show(ui, |ui| {
             // The ground can come from any world: the blocks are the same files for all of them.
@@ -2070,9 +2076,23 @@ impl Viewer {
             if picked_world != current_world {
                 ui.label(egui::RichText::new("This block is from another world: it has the pictures of that world, so some textures can be wrong here.").weak());
             }
-            ui.checkbox(&mut self.newmap_share, "Share the ground of this block (no copy)").on_hover_text("The new map uses the same block: a change of the ground shows in both places. Else the block has its own copy: the test world has only one free block, so only one copy can be made.");
+            ui.checkbox(&mut self.newmap_share, "Share the ground of this block (no copy)").on_hover_text("The new map uses the same block: a change of the ground shows in both places. Else the block has its own copy.");
         });
         ui.button("Make the map here").on_hover_text("Makes the block, the grid of the world and the events of the new map").clicked()
+    }
+
+    /// The ground follows the map that is copied: its world and the first block that it has most of.
+    fn follow_ground(&mut self, map: usize, current_world: usize, current: &events::MatrixLayout) {
+        let world = self.worlds.iter().find(|w| w.maps.contains(&map)).map_or(current_world, |w| w.matrix);
+        let other = (world != current_world).then(|| events::read_matrix(&self.arc_dir, &self.export_dir, world).ok()).flatten();
+        let layout = other.as_ref().unwrap_or(current);
+        let usable = |slot: &usize| events::is_block(usize::from(layout.ids[*slot]));
+        let slots = 0..layout.ids.len();
+        let owned = slots.clone().filter(usable).find(|&slot| events_view::map_of_cell(layout, slot % layout.width, slot / layout.width) == Some(map));
+        let block = owned.or_else(|| slots.clone().find(usable)).map(|slot| usize::from(layout.ids[slot]));
+        self.newmap_block = block;
+        self.newmap_world = Some(world);
+        self.newmap_other = other.map(|layout| (world, layout));
     }
 
     /// Makes a new map: a block (a copy of the open block), the cells of the grid that belong to
@@ -2094,16 +2114,16 @@ impl Viewer {
                 .into_iter()
                 .find(|z| *z != 0 && !crate::plugin_dir::maps(&sd, "zone").join(format!("{z}.bin")).exists() && !layout.zones.contains(&(*z as u16)))
                 .ok_or("no map of the test world is free")?;
-            let source = self.newmap_block.filter(|b| *b < 857).unwrap_or(self.editor.block_id());
+            let source = self.newmap_block.filter(|b| events::is_block(*b)).unwrap_or(self.editor.block_id());
             let block = if self.newmap_share {
                 source
             } else {
-                events::recyclable_blocks(&self.arc_dir)
+                events::new_block_numbers(&self.arc_dir, &sd)
                     .into_iter()
                     .find(|b| !layout.ids.contains(&(*b as u16)))
-                    .ok_or("no block of the test world is free: tick \"Share the ground of this block\"")?
+                    .ok_or("no number of block is free: tick \"Share the ground of this block\"")?
             };
-            let template = self.ev.maps.get(self.newmap_template).map_or(at.map, |m| m.map);
+            let template = self.newmap_template.unwrap_or(at.map);
             // 1. The ground: a copy of the open block, with the number of the free block (or the same block).
             if !self.newmap_share {
                 if source == self.editor.block_id() {
@@ -2124,8 +2144,8 @@ impl Viewer {
                 }
             }
             events::write_matrix_override(&self.arc_dir, &sd, at.matrix, &layout)?;
-            // 3. The file of the map: a copy of the file of a real map of the world, with no event.
-            events::write_zone_pack(&self.arc_dir, &sd, zone, template, &MapEvents::default())?;
+            // 3. The file of the map: a copy of the file of the chosen map, in this world, with no event.
+            events::write_zone_pack(&self.arc_dir, &sd, zone, template, at.map, &MapEvents::default())?;
             Ok(format!("The map {zone} is made in the cell ({c}, {r}) of the world {}, with the block {block}{}. It has no name yet (the game calls it as the map {zone} of the test world). {pictures} Start the game again.", at.matrix, if self.newmap_share { format!(" (shared with the block {source})") } else { format!(", a copy of the block {source}") }))
         })();
         match result {
@@ -2565,7 +2585,7 @@ impl Viewer {
             return None;
         }
         let id = *matrix.ids.get(row as usize * matrix.width + column as usize)? as usize;
-        (id < 857).then(|| (id, Vec3::new(dx as f32 * 720.0, 0.0, dz as f32 * 720.0), (column as usize, row as usize)))
+        crate::events::is_block(id).then(|| (id, Vec3::new(dx as f32 * 720.0, 0.0, dz as f32 * 720.0), (column as usize, row as usize)))
     }
 
     /// The .glb file of the blocks that are drawn: the open block and the blocks around it, with the build models that they
@@ -2633,7 +2653,7 @@ impl Viewer {
     /// Opens a world: its first block.
     fn switch_world(&mut self, matrix: usize, frame: &Frame) {
         match crate::events::read_matrix(&self.arc_dir, &self.export_dir, matrix) {
-            Ok(layout) => match layout.ids.iter().find(|&&b| (b as usize) < 857) {
+            Ok(layout) => match layout.ids.iter().find(|&&b| crate::events::is_block(b as usize)) {
                 Some(&block) => {
                     self.tileset_hint = crate::events::maps_of_matrix(&self.arc_dir, matrix).ok().and_then(|maps| maps.first().and_then(|&m| crate::events::map_tileset(&self.arc_dir, m)));
                     self.switch_block(block as usize, frame)
@@ -2664,7 +2684,7 @@ impl Viewer {
         let Some(world) = self.worlds.iter().find(|world| world.maps.contains(&map)) else { return };
         let (matrix, maps) = (world.matrix, world.maps.clone());
         let Ok(layout) = crate::events::read_matrix(&self.arc_dir, &self.export_dir, matrix) else { return };
-        let usable = |slot: &usize| usize::from(layout.ids[*slot]) < 857;
+        let usable = |slot: &usize| events::is_block(usize::from(layout.ids[*slot]));
         let slots = 0..layout.ids.len();
         // The first block that the map has most of, else the first one where it has a part.
         let owned = slots.clone().filter(usable).find(|&slot| events_view::map_of_cell(&layout, slot % layout.width, slot / layout.width) == Some(map));
@@ -3223,11 +3243,19 @@ impl Viewer {
                 Err(e) => warning = format!(" Warning: cannot read the pictures ({e}): the game may show a black screen."),
             }
         }
+        if !tiles && self.ground_mode {
+            // The tool that draws keeps the object: each drag puts copies of it.
+            self.draw.object = Some((object, name.clone()));
+            self.status = format!("Object {name}: drag on the map to draw it.{warning}");
+            self.refresh(frame);
+            return;
+        }
         if tiles {
+            self.draw.object = None;
             self.stamp = Some(index);
             self.placing = false;
             self.selected.clear();
-            self.status = format!("Tile {name}: click a tile of the ground to replace it (Esc to stop).{warning}");
+            self.status = format!("Tile {name}: drag on the map to draw it.{warning}");
             self.refresh(frame);
             return;
         }
@@ -3637,6 +3665,12 @@ impl Viewer {
             egui::SidePanel::right("side").frame(chrome::panel_frame()).resizable(true).default_width(400.0).width_range(320.0..=720.0).show_inside(ui, |ui| {
                 // The world, the map and what is drawn come first: they are the same for every tab.
                 self.world_ui(ui);
+                if self.ground_mode {
+                    events_changed |= self.map_choice_ui(ui);
+                    ui.separator();
+                    dropped = self.draw_ui(ctx, ui);
+                    return;
+                }
                 let reset = egui::Button::new(egui::RichText::new("Reset the world").color(egui::Color32::from_rgb(230, 120, 110)));
                 if ui.add(reset).on_hover_text("All the maps, all the blocks and the grid of this world go back to the game (asks first)").clicked() {
                     self.confirm = Some(Confirm::ResetWorld);
@@ -3873,6 +3907,7 @@ impl Viewer {
 
         let mut click: Option<(Vec3, Vec3)> = None;
         let mut paint: Option<(Vec3, Vec3)> = None;
+        let mut drawing: Option<draw::Pointer> = None;
         egui::CentralPanel::default().frame(egui::Frame::none()).show_inside(ui, |ui| {
             let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
             // A dark blue-grey background behind the 3D scene (the colors of the ground and of the objects stand out on it), a little lighter
@@ -3890,7 +3925,12 @@ impl Viewer {
             self.matrix = self.view_matrix(rect);
             self.update_hover(rect, &response);
             let primary_down = ctx.input(|i| i.pointer.primary_down());
-            if self.tile_mode {
+            if self.ground_mode && !self.take_tile && !self.ev.moving && self.ev.put.is_none() {
+                let (shift, pressed) = ctx.input(|i| (i.modifiers.shift, i.pointer.primary_pressed()));
+                // With Shift, the left button slides the view.
+                let ray = response.hover_pos().filter(|_| !shift).map(|pos| self.ray(rect, pos));
+                drawing = Some(draw::Pointer { ray, pressed: pressed && response.hovered() && !shift, down: primary_down });
+            } else if self.tile_mode {
                 if primary_down && response.hovered() {
                     if let Some(pos) = response.hover_pos() {
                         paint = Some(self.ray(rect, pos));
@@ -3909,10 +3949,13 @@ impl Viewer {
                     visible: self.visible.clone(),
                     direct_v: self.direct_v,
                     show_tiles: self.tile_mode,
-                    show_events: self.overlay_on(),
+                    show_events: self.overlay_on() && !self.ground_mode,
                     show_neighbours: self.draws_around(),
                 },
             ));
+            if self.ground_mode {
+                self.draw_overlay(ui.painter(), rect);
+            }
         });
 
         if let Some((tiles, index)) = dropped {
@@ -3947,6 +3990,9 @@ impl Viewer {
         }
         if let Some((origin, direction)) = paint {
             self.paint_tile(origin, direction, frame);
+        }
+        if let Some(pointer) = drawing {
+            self.draw_pointer(pointer, frame);
         }
         if !ctx.input(|i| i.pointer.primary_down()) {
             self.grass_done.clear();

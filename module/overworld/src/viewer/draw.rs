@@ -1,0 +1,435 @@
+//! The "Draw" tool: the map seen from above, with a pencil, a rectangle and a fill for the tiles of the ground and for the
+//! objects (the trees) of the catalogue. All that one drag draws is one step of the undo.
+
+use std::collections::HashSet;
+
+use eframe::egui;
+use glam::{Vec3, Vec4};
+
+use super::chrome::{self, Tool};
+use super::{tile_under, Viewer, BLOCK_HALF, TILE, TILE_LIFT};
+use crate::edit::Portable;
+
+const BRUSHES: [&str; 5] = ["Pencil", "Rectangle", "Fill", "Eraser", "Pick"];
+
+/// An object lower than this, in game units, is part of the ground for the pipette.
+const FLAT: f32 = 6.0;
+
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Brush {
+    #[default]
+    Pencil,
+    Rectangle,
+    Fill,
+    Eraser,
+    Pick,
+}
+
+const ALL_BRUSHES: [Brush; 5] = [Brush::Pencil, Brush::Rectangle, Brush::Fill, Brush::Eraser, Brush::Pick];
+
+#[derive(Default)]
+pub(super) struct DrawState {
+    pub(super) brush: Brush,
+    /// The side of the square of the pencil and of the eraser, in tiles.
+    size: usize,
+    /// The object of the catalogue that is drawn, with its name. Without it, the armed tile is drawn.
+    pub(super) object: Option<(Portable, String)>,
+    /// True when the drawn tiles are a path that gets a border of grass.
+    borders: bool,
+    /// What the tiles of the path look like: the last tile that was drawn with a border.
+    path_look: String,
+    /// The strip of the border, once it was taken from the game.
+    strip: Option<Portable>,
+    /// True when the catalogue of the panel shows the objects.
+    objects_tab: bool,
+    /// The tiles of the drag that goes on, in the order in which the pointer met them.
+    cells: Vec<(usize, usize)>,
+    /// True during a drag that started on the map: it draws, also after it went out of the block and came back.
+    dragging: bool,
+    /// Where the drag of the rectangle started.
+    anchor: Option<(usize, usize)>,
+    /// The tile under the pointer.
+    hover: Option<(usize, usize)>,
+    /// The height of the corners of the tiles of a block, with the number of that block.
+    heights: Option<(usize, Vec<f32>)>,
+}
+
+/// What the pointer did on the map.
+pub(super) struct Pointer {
+    pub(super) ray: Option<(Vec3, Vec3)>,
+    pub(super) pressed: bool,
+    pub(super) down: bool,
+}
+
+/// The tiles of the square of a pencil that is centered on a tile.
+fn square((column, row): (usize, usize), size: usize, (width, height): (usize, usize)) -> impl Iterator<Item = (usize, usize)> {
+    let size = size.max(1);
+    let first = (size - 1) / 2;
+    let columns = column.saturating_sub(first)..(column + size - first).min(width);
+    (row.saturating_sub(first)..(row + size - first).min(height)).flat_map(move |r| columns.clone().map(move |c| (c, r)))
+}
+
+/// The tiles of the rectangle between two tiles, row after row.
+fn rectangle(a: (usize, usize), b: (usize, usize)) -> Vec<(usize, usize)> {
+    (a.1.min(b.1)..=a.1.max(b.1)).flat_map(|r| (a.0.min(b.0)..=a.0.max(b.0)).map(move |c| (c, r))).collect()
+}
+
+/// The tiles that look like the first one and touch it, by their sides.
+fn flood<T: PartialEq>(looks: &[T], (width, height): (usize, usize), start: (usize, usize)) -> Vec<(usize, usize)> {
+    let wanted = &looks[start.1 * width + start.0];
+    let mut seen = vec![false; width * height];
+    let mut open = vec![start];
+    let mut found = Vec::new();
+    seen[start.1 * width + start.0] = true;
+    while let Some((c, r)) = open.pop() {
+        found.push((c, r));
+        let next = [(c.wrapping_sub(1), r), (c + 1, r), (c, r.wrapping_sub(1)), (c, r + 1)];
+        for (c, r) in next {
+            if c < width && r < height && !seen[r * width + c] && looks[r * width + c] == *wanted {
+                seen[r * width + c] = true;
+                open.push((c, r));
+            }
+        }
+    }
+    found.sort_by_key(|&(c, r)| (r, c));
+    found
+}
+
+/// The first tile of each copy of an object of `size` tiles that covers the cells: the copies are side by side from the
+/// first cell.
+fn copies(cells: &[(usize, usize)], size: (usize, usize)) -> Vec<(i32, i32)> {
+    let Some(&first) = cells.first() else { return Vec::new() };
+    let (w, h) = (size.0.max(1) as i32, size.1.max(1) as i32);
+    let mut seen = HashSet::new();
+    cells
+        .iter()
+        .map(|&(c, r)| ((c as i32 - first.0 as i32).div_euclid(w), (r as i32 - first.1 as i32).div_euclid(h)))
+        .filter(|&k| seen.insert(k))
+        .map(|(x, y)| (first.0 as i32 + x * w, first.1 as i32 + y * h))
+        .collect()
+}
+
+/// The tiles that an object covers.
+fn footprint(object: &Portable) -> (usize, usize) {
+    let tiles = |length: f32| ((length / TILE - 0.25).ceil() as usize).max(1);
+    (tiles(object.high[0] - object.low[0]), tiles(object.high[2] - object.low[2]))
+}
+
+impl Viewer {
+    /// Turns the camera to see the open block from above, with the north at the top.
+    pub(super) fn draw_view(&mut self) {
+        self.go_to_view(None, Some(std::f32::consts::FRAC_PI_2), Some(chrome::TOP_PITCH));
+    }
+
+    fn draw_heights(&mut self) -> &[f32] {
+        let block = self.editor.block_id();
+        if self.draw.heights.as_ref().map(|h| h.0) != Some(block) {
+            let heights = self.ground_heights();
+            self.draw.heights = Some((block, heights));
+        }
+        self.draw.heights.as_ref().map_or(&[], |h| &h.1)
+    }
+
+    /// Reads the pointer on the map: where it draws, and the end of the drag that draws.
+    pub(super) fn draw_pointer(&mut self, pointer: Pointer, frame: &super::Frame) {
+        let size = if matches!(self.draw.brush, Brush::Pencil | Brush::Eraser) { self.draw.size.max(1) } else { 1 };
+        let grid = self.editor.grid();
+        let mut under = None;
+        if let Some((origin, direction)) = pointer.ray {
+            let heights = self.draw_heights();
+            under = tile_under(grid, heights, origin, direction);
+            // A press on another block of the world opens that block.
+            if under.is_none() && pointer.pressed {
+                if let Some(shift) = self.enter_world_block(origin, direction, frame) {
+                    let grid = self.editor.grid();
+                    let heights = self.draw_heights();
+                    under = tile_under(grid, heights, origin - shift, direction);
+                }
+            }
+        }
+        self.draw.hover = under;
+        if pointer.pressed {
+            self.draw.dragging = true;
+        }
+        let grid = self.editor.grid();
+        if let Some(cell) = under {
+            match self.draw.brush {
+                Brush::Pencil | Brush::Eraser if pointer.down && self.draw.dragging => {
+                    for c in square(cell, size, grid) {
+                        if !self.draw.cells.contains(&c) {
+                            self.draw.cells.push(c);
+                        }
+                    }
+                }
+                Brush::Rectangle if pointer.down && self.draw.dragging => {
+                    let anchor = *self.draw.anchor.get_or_insert(cell);
+                    self.draw.cells = rectangle(anchor, cell);
+                }
+                Brush::Fill if pointer.pressed => {
+                    let looks = self.editor.tile_looks();
+                    self.draw.cells = flood(&looks, grid, cell);
+                }
+                // The pipette takes a whole object (a tree, a house) when there is one under the pointer, else the tile.
+                Brush::Pick if pointer.pressed => {
+                    if pointer.ray.is_some_and(|(origin, direction)| self.draw_pick_object(origin, direction)) {
+                        // The press that took the object must not draw it.
+                        self.draw.dragging = false;
+                        return;
+                    }
+                    let heights = self.draw_heights();
+                    let width = grid.0 + 1;
+                    let y = heights.get(cell.1 * width + cell.0).copied().unwrap_or(0.0);
+                    let middle = |i: usize| -BLOCK_HALF + TILE * (i as f32 + 0.5);
+                    self.draw.object = None;
+                    self.take_tile_at(Vec3::new(middle(cell.0), y, middle(cell.1)));
+                    self.draw.brush = Brush::Pencil;
+                    // Nor the press that took the tile.
+                    self.draw.dragging = false;
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if !pointer.down {
+            self.draw.dragging = false;
+            self.draw.anchor = None;
+            let cells = std::mem::take(&mut self.draw.cells);
+            if !cells.is_empty() {
+                self.draw_apply(&cells, frame);
+            }
+        }
+    }
+
+    /// Takes the object under the pointer to draw it. False when there is no object there.
+    fn draw_pick_object(&mut self, origin: Vec3, direction: Vec3) -> bool {
+        let Some(hit) = self.pick(origin, direction, false) else { return false };
+        let Some(piece) = hit.owner else { return false };
+        let pieces = match self.editor.original_mesh(hit.mesh) {
+            Some(mesh) => self.editor.building_of(piece, mesh).unwrap_or_else(|_| vec![piece]),
+            None => vec![piece],
+        };
+        match self.editor.portable_of_many(&pieces) {
+            // A flat decoration (the wind on a path, a shadow) is not what the pipette is for: the tile under it is.
+            Ok(object) if object.high[1] - object.low[1] < FLAT => return false,
+            Ok(object) => {
+                let mut names: Vec<&str> = object.parts.iter().map(|p| p.material.as_str()).collect();
+                names.sort_unstable();
+                names.dedup();
+                let name = names.join(" + ");
+                self.status = format!("Object {name} copied. Drag on the map to draw it.");
+                self.draw.object = Some((object, name));
+                self.draw.brush = Brush::Pencil;
+            }
+            Err(message) => self.status = format!("Cannot copy this object: {message}"),
+        }
+        true
+    }
+
+    /// Takes the strip of the border from the game, with its picture.
+    fn border_strip(&mut self) -> Result<Portable, String> {
+        if let Some(strip) = &self.draw.strip {
+            return Ok(strip.clone());
+        }
+        let strip = crate::editor::border_piece(&self.arc_dir)?;
+        let picture = crate::editor::BORDER_PICTURE.to_string();
+        let tileset = crate::events::map_tileset(&self.arc_dir, crate::editor::BORDER_MAP).ok_or("the tileset of the strip is not found")?;
+        if let Some(texture) = crate::data::tileset_textures(&self.arc_dir, tileset)?.remove(&picture) {
+            self.textures.entry(picture.clone()).or_insert(texture);
+        }
+        self.draw.strip = Some(strip.clone());
+        Ok(strip)
+    }
+
+    /// Gives to the block the picture of the strip when its tileset does not have it.
+    fn provide_border_picture(&mut self) -> Result<(), String> {
+        let picture = crate::editor::BORDER_PICTURE.to_string();
+        if !self.tileset_pictures.contains(&picture) {
+            let tileset = crate::events::map_tileset(&self.arc_dir, crate::editor::BORDER_MAP).ok_or("the tileset of the strip is not found")?;
+            let blobs = crate::data::tileset_texture_blobs(&self.arc_dir, tileset, &[picture])?;
+            self.editor.provide_pictures(blobs);
+        }
+        Ok(())
+    }
+
+    /// Puts the tile or the object that is chosen on the cells, or erases them.
+    fn draw_apply(&mut self, cells: &[(usize, usize)], frame: &super::Frame) {
+        let grid = self.editor.grid();
+        let heights = self.draw_heights().to_vec();
+        let ground = |column: i32, row: i32| {
+            let (c, r) = ((column.max(0) as usize).min(grid.0 - 1), (row.max(0) as usize).min(grid.1 - 1));
+            let at = |i: usize, j: usize| heights.get(j * (grid.0 + 1) + i).copied().unwrap_or(0.0);
+            (at(c, r) + at(c + 1, r) + at(c, r + 1) + at(c + 1, r + 1)) / 4.0
+        };
+        // The tiles whose sides can change: the drawn ones and the ones that touch them.
+        let around: HashSet<(usize, usize)> = cells.iter().flat_map(|&(c, r)| [(c, r), (c.wrapping_sub(1), r), (c + 1, r), (c, r.wrapping_sub(1)), (c, r + 1)]).filter(|&(c, r)| c < grid.0 && r < grid.1).collect();
+        // The borders follow the path that was drawn, also when something else is drawn over it or erased from it.
+        let marks = self.draw.borders && self.draw.object.is_none() && self.draw.brush != Brush::Eraser;
+        let strip = if marks || (!self.draw.path_look.is_empty() && (self.draw.object.is_none() || self.draw.brush == Brush::Eraser)) {
+            match self.border_strip().and_then(|strip| self.provide_border_picture().map(|()| strip)) {
+                Ok(strip) => Some(strip),
+                Err(message) => {
+                    self.status = format!("Cannot draw the border: {message}");
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        let corner = |x: f32, z: f32| heights.get((z as usize).min(grid.1) * (grid.0 + 1) + (x as usize).min(grid.0)).copied().unwrap_or(0.0);
+        let mut path_look = self.draw.path_look.clone();
+        let borders = |editor: &mut crate::editor::Editor, look: &str| -> Result<(), String> {
+            let Some(strip) = strip.as_ref().filter(|_| !look.is_empty()) else { return Ok(()) };
+            let path: Vec<bool> = editor.tile_looks().iter().map(|l| l == look).collect();
+            editor.redraw_borders(strip, &path, &around, corner).map(|_| ())
+        };
+        let result: Result<String, String> = if self.draw.brush == Brush::Eraser {
+            let wanted: HashSet<(usize, usize)> = cells.iter().copied().collect();
+            let mut erased = 0;
+            self.editor
+                .grouped(|editor| {
+                    erased = editor.erase_tiles(&wanted)?;
+                    borders(editor, &path_look)
+                })
+                .map(|()| format!("{erased} things erased."))
+        } else if let Some((object, name)) = self.draw.object.clone() {
+            let size = footprint(&object);
+            let places: Vec<[f32; 3]> = copies(cells, size)
+                .into_iter()
+                .map(|(column, row)| {
+                    let x = -BLOCK_HALF + TILE * (column as f32 + size.0 as f32 / 2.0);
+                    let z = -BLOCK_HALF + TILE * (row as f32 + size.1 as f32 / 2.0);
+                    [x, ground(column + size.0 as i32 / 2, row + size.1 as i32 / 2), z]
+                })
+                .collect();
+            self.editor.import_many(object, &places).map(|n| format!("{n} times {name}."))
+        } else {
+            let Some(entry) = self.stamp.and_then(|i| self.tile_catalog.entries.get(i)) else {
+                self.status = "Choose a tile or an object in the catalogue first.".into();
+                return;
+            };
+            let (object, name) = (entry.portable.clone(), entry.name.clone());
+            let grassy = object.parts.iter().any(|p| crate::editor::is_grass_material(&p.material));
+            // The encounters follow the picture: a tile with tall grass is a tile of tall grass.
+            let is_grass = |v: u32| (31..=37).contains(&(v >> 24));
+            let plain = self.plain_value();
+            let tall = self.editor.tiles.iter().copied().find(|&v| is_grass(v)).unwrap_or((32 << 24) | (plain & 0x00FF_FFFF));
+            let with_height: Vec<(usize, usize, f32)> = cells.iter().map(|&(c, r)| (c, r, ground(c as i32, r as i32))).collect();
+            self.editor
+                .grouped(|editor| {
+                    // Many tiles at once when the block can take them, else one by one.
+                    if grassy || editor.stamp_tiles(object.clone(), &with_height).is_err() {
+                        for &(column, row, y) in &with_height {
+                            editor.stamp_tile(object.clone(), column, row, Some(y))?;
+                        }
+                    }
+                    for &(column, row, _) in &with_height {
+                        let old = editor.tiles[row * grid.0 + column];
+                        if grassy {
+                            editor.paint(column, row, 1, tall);
+                        } else if is_grass(old) {
+                            editor.paint(column, row, 1, plain);
+                        }
+                    }
+                    if let Some(&(column, row, _)) = with_height.first() {
+                        if marks {
+                            path_look = editor.tile_looks()[row * grid.0 + column].clone();
+                        }
+                    }
+                    borders(editor, &path_look)
+                })
+                .map(|()| format!("{} tiles are now {name}.", cells.len()))
+        };
+        self.draw.path_look = path_look;
+        self.status = result.unwrap_or_else(|message| format!("Cannot draw: {message}"));
+        self.selected.clear();
+        self.refresh(frame);
+    }
+
+    /// Shows on the map the tiles that the drag draws, else the one under the pointer.
+    pub(super) fn draw_overlay(&mut self, painter: &egui::Painter, rect: egui::Rect) {
+        let size = if matches!(self.draw.brush, Brush::Pencil | Brush::Eraser) { self.draw.size.max(1) } else { 1 };
+        let grid = self.editor.grid();
+        let cells: Vec<(usize, usize)> = if self.draw.cells.is_empty() { self.draw.hover.map_or_else(Vec::new, |c| square(c, size, grid).collect()) } else { self.draw.cells.clone() };
+        if cells.is_empty() {
+            return;
+        }
+        let matrix = self.matrix;
+        let heights = self.draw_heights();
+        let project = |i: usize, j: usize| {
+            let y = heights.get(j * (grid.0 + 1) + i).copied().unwrap_or(0.0) + TILE_LIFT;
+            let p = matrix * Vec4::new(-BLOCK_HALF + TILE * i as f32, y, -BLOCK_HALF + TILE * j as f32, 1.0);
+            (p.w > 0.0).then(|| egui::pos2(rect.center().x + p.x / p.w * rect.width() / 2.0, rect.center().y - p.y / p.w * rect.height() / 2.0))
+        };
+        let color = egui::Color32::from_rgba_unmultiplied(255, 220, 60, 90);
+        let painter = painter.with_clip_rect(rect);
+        for (c, r) in cells {
+            let corners: Option<Vec<egui::Pos2>> = [(c, r), (c + 1, r), (c + 1, r + 1), (c, r + 1)].into_iter().map(|(i, j)| project(i, j)).collect();
+            if let Some(corners) = corners {
+                painter.add(egui::Shape::convex_polygon(corners, color, egui::Stroke::new(1.0f32, egui::Color32::from_rgb(255, 225, 60))));
+            }
+        }
+    }
+
+    /// The panel of the tool: the brush, then the catalogue. Returns the entry of the catalogue that was clicked.
+    pub(super) fn draw_ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) -> Option<(bool, usize)> {
+        let mut brush = ALL_BRUSHES.iter().position(|&b| b == self.draw.brush).unwrap_or(0);
+        if sango_ui::widget::tabs(ui, "draw_brush", &BRUSHES, &mut brush) {
+            self.draw.brush = ALL_BRUSHES[brush];
+            self.draw.cells.clear();
+            self.draw.anchor = None;
+        }
+        if matches!(self.draw.brush, Brush::Pencil | Brush::Eraser) {
+            self.draw.size = self.draw.size.max(1);
+            ui.horizontal(|ui| {
+                ui.label("Size (tiles)");
+                chrome::spin_with(ui, &mut self.draw.size, 1.0, 9.0, |d| d);
+            });
+        }
+        let chosen = match (&self.draw.object, self.stamp.and_then(|i| self.tile_catalog.entries.get(i))) {
+            (Some((object, name)), _) => {
+                let (w, h) = footprint(object);
+                format!("Drawing the object {name} ({w} x {h} tiles).")
+            }
+            (None, Some(entry)) => format!("Drawing the tile {}.", entry.name),
+            (None, None) => "Choose a tile or an object below.".to_string(),
+        };
+        ui.label(chosen);
+        ui.checkbox(&mut self.draw.borders, "Path with a border of grass").on_hover_text("The tiles that you draw are a path: strips of grass go along its sides, as in Oldale Town, and follow what you add or erase");
+        sango_ui::widget::help(ui, "Left button: draw. Right button: slide the view. Wheel: zoom. Ctrl+Z: undo.");
+        ui.separator();
+        let mut tab = usize::from(self.draw.objects_tab);
+        sango_ui::widget::tabs(ui, "draw_catalog", &["Ground tiles", "Objects"], &mut tab);
+        self.draw.objects_tab = tab == 1;
+        let tiles = !self.draw.objects_tab;
+        self.catalog_start(tiles);
+        self.ensure_mine(tiles);
+        self.catalog_ui(ctx, ui, tiles).map(|i| (tiles, i))
+    }
+
+    /// Opens or leaves the tool.
+    pub(super) fn toggle_draw(&self) -> Tool {
+        if self.ground_mode {
+            Tool::Select
+        } else {
+            Tool::Ground
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_brushes_give_the_right_tiles() {
+        assert_eq!(square((0, 0), 3, (40, 40)).count(), 4);
+        assert_eq!(square((5, 5), 3, (40, 40)).count(), 9);
+        assert_eq!(rectangle((3, 2), (1, 1)), vec![(1, 1), (2, 1), (3, 1), (1, 2), (2, 2), (3, 2)]);
+        // A wall in the middle column stops the fill.
+        let looks: Vec<u8> = (0..9).map(|i| u8::from(i % 3 == 1)).collect();
+        assert_eq!(flood(&looks, (3, 3), (0, 0)), vec![(0, 0), (0, 1), (0, 2)]);
+        // Trees of 2 x 2 tiles on a rectangle of 4 x 2: two trees, whatever the way of the drag.
+        assert_eq!(copies(&rectangle((4, 4), (7, 5)), (2, 2)), vec![(4, 4), (6, 4)]);
+        assert_eq!(copies(&[(4, 4), (3, 4)], (2, 2)), vec![(4, 4), (2, 4)]);
+    }
+}

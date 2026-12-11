@@ -369,7 +369,16 @@ pub(crate) fn align(v: usize, a: usize) -> usize {
 }
 
 impl EditableBlock {
+    /// The block as it is now: the file that the tool wrote on the SD card, else the one of the game.
     pub fn load(arc_dir: &str, block: usize) -> Result<Self, String> {
+        match sd_block(block) {
+            Some(file) => Self::from_file(&file, block),
+            None => Self::load_game(arc_dir, block),
+        }
+    }
+
+    /// The block as the game has it.
+    pub fn load_game(arc_dir: &str, block: usize) -> Result<Self, String> {
         let files = garc::read(&crate::garc::locate(arc_dir, crate::garc::Archive::Blocks))?;
         let raw = files.get(block).and_then(|f| f.first()).ok_or("no such block")?;
         let compressed = raw.first() == Some(&0x11);
@@ -1426,6 +1435,14 @@ static LISTS_CHANGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 /// True once after a change of a list: the page then tells the plugin to read the lists again.
 pub fn take_lists_changed() -> bool {
     LISTS_CHANGED.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The file of a block on the SD card, when the tool wrote one.
+pub fn sd_block(block: usize) -> Option<PathBuf> {
+    let folder = crate::plugin_dir::maps(crate::events::sd_dir().unwrap_or_default(), "land");
+    // Without the folder of the SD card, the path is not a full one: there is no file to read.
+    let file = folder.join(format!("{block}.bin"));
+    (folder.is_absolute() && file.is_file()).then_some(file)
 }
 
 /// Adds a file to the list `index.bin` of a folder of the SD card (see `sango_core::file_lists`).

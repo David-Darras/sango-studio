@@ -94,7 +94,7 @@ pub fn build(arc_dir: &str, blocks: Option<&[usize]>, mut progress: impl FnMut(u
     let mut groups: BTreeMap<String, Group> = BTreeMap::new();
     for block in wanted {
         progress(block);
-        let Ok(editor) = Editor::new(arc_dir, block) else { continue };
+        let Ok(editor) = Editor::new_from_game(arc_dir, block) else { continue };
         for (index, object) in editor.catalog_objects().iter().enumerate() {
             let Ok(portable) = editor.portable_of_catalog(object, index) else { continue };
             if portable.parts.is_empty() || portable.parts.iter().any(|p| p.blob.is_none()) {
@@ -148,7 +148,7 @@ pub fn build_tiles(arc_dir: &str, blocks: Option<&[usize]>, mut progress: impl F
     let mut shapes: BTreeMap<String, Seen> = BTreeMap::new();
     for block in wanted {
         progress(block);
-        let Ok(editor) = Editor::new(arc_dir, block) else { continue };
+        let Ok(editor) = Editor::new_from_game(arc_dir, block) else { continue };
         for (index, object) in editor.tile_objects(false).iter().enumerate() {
             let preview = editor.preview_of(object);
             if preview.is_empty() {
