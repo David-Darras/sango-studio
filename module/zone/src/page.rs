@@ -19,7 +19,6 @@ use crate::data::{self, Camera, Edit, Field, Settings, Store, CAMERA_COUNT, CAME
 use crate::lists::{self, BATTLE_BACKGROUNDS, MAP_CHANGES, NAME_WINDOWS, WEATHERS};
 use sango_core::text::TextFile;
 use sango_core::{Dump, SdCard};
-use sango_overworld::names::MAP_NAMES;
 use sango_ui::history::History;
 use sango_ui::picker::{picker, Group};
 use sango_ui::theme::color;
@@ -78,7 +77,7 @@ impl Default for ZonePage {
 
 /// The name of a map in the menus.
 fn map_label(zone: usize) -> String {
-    format!("{} [{zone}]", MAP_NAMES.get(zone).copied().unwrap_or("Map"))
+    format!("{} [{zone}]", sango_overworld::names::map_name(zone))
 }
 
 /// The name of a value with its ↺ when it is not the one of the game.
@@ -216,7 +215,12 @@ impl ZonePage {
         let Some(store) = &self.store else { return };
         self.zone = zone;
         self.history.clear();
-        match store.edit(sd, zone).and_then(|edit| Ok((edit, store.edit(None, zone)?))) {
+        // A new map is not in the game: its values are compared with themselves.
+        let new = zone >= store.zone_count();
+        match store.edit(sd, zone).and_then(|edit| {
+            let game = if new { edit.clone() } else { store.edit(None, zone)? };
+            Ok((edit, game))
+        }) {
             Ok((edit, game)) => {
                 self.camera_shown = edit.camera as usize;
                 (self.saved, self.edit, self.game) = (Some(edit.clone()), Some(edit), Some(game));
@@ -314,10 +318,15 @@ impl ZonePage {
                 ui.label(widget::hint("Map"));
                 let count = self.store.as_ref().map_or(0, Store::zone_count);
                 let changed = self.changed.clone();
+                let made = sd.map(Store::made_maps).unwrap_or_default();
+                let new = self.zone >= count;
                 let mut value = self.zone as u16;
                 picker(ui, "zone_map", &map_label(self.zone), 360.0, &mut value, None, || {
                     let entry = |zone: usize| (zone as u16, map_label(zone));
                     let mut groups = Vec::new();
+                    if !made.is_empty() {
+                        groups.push(Group { title: "Made by you".to_string(), entries: made.iter().map(|&z| entry(z)).collect() });
+                    }
                     if !changed.is_empty() {
                         groups.push(Group { title: "Changed by you".to_string(), entries: changed.iter().map(|&z| entry(z)).collect() });
                     }
@@ -331,7 +340,7 @@ impl ZonePage {
                     widget::ActionBar {
                         export: Some(self.store.is_some()),
                         import: Some(card),
-                        reset: Some(card),
+                        reset: Some(card && !new),
                         notes: widget::ActionNotes { export: "Writes the settings of all the maps in a CSV file.", import: "Reads a CSV file of settings of maps and writes the maps that change.", reset: "Puts this map back to the game: choose the parts in the window.", ..Default::default() },
                         ..Default::default()
                     },
@@ -339,7 +348,7 @@ impl ZonePage {
                 self.history.buttons(ui, self.edit.is_some());
                 if dirty {
                     widget::badge(ui, "Not saved", color::AMBER);
-                } else if self.changed.contains(&self.zone) {
+                } else if new || self.changed.contains(&self.zone) {
                     widget::badge(ui, "From the SD card", color::TEAL);
                 } else {
                     widget::badge(ui, "From the romfs", color::GREEN);

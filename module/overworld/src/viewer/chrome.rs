@@ -91,6 +91,8 @@ pub enum Confirm {
     ClearBlock,
     FlattenBlock,
     ResetEvents,
+    /// Puts back the version of the maps with this number.
+    RestoreVersion(u32),
     RotateRight,
     RotateLeft,
     CutOutside,
@@ -237,7 +239,7 @@ impl Viewer {
         }
         self.status = match tool {
             Tool::Select => "Objects: click an object or an event. Ctrl+click takes a whole building.".into(),
-            Tool::Properties => "Ground properties: paint with the left button, turn the view with the right button.".into(),
+            Tool::Properties => "Ground properties: draw with the left button, slide the view with the right button.".into(),
             Tool::Ground => "Draw: choose a tile or an object in the catalogue, then drag on the map.".into(),
         };
     }
@@ -261,6 +263,10 @@ impl Viewer {
         }
         if ctrl && pressed(egui::Key::Y) {
             cmd.action = Some(Action::Redo);
+        }
+        // As in Blender: one more version, with the next number.
+        if ctrl && alt && pressed(egui::Key::S) {
+            cmd.action = Some(Action::SaveVersion);
         }
         if pressed(egui::Key::F1) {
             self.help_open = !self.help_open;
@@ -593,6 +599,11 @@ impl Viewer {
                 "Every map of this world, every block of this world and the grid of the blocks go back to the game. All your changes in this world are lost, in the window too.",
                 "Reset the world",
             ),
+            Confirm::RestoreVersion(_) => (
+                "Put this version of the maps back?",
+                "All the maps become the ones of the version: what was made after it goes away. The maps of now are kept first, as a new version.",
+                "Restore the version",
+            ),
             Confirm::ResetBlock => (
                 "Restore the original block?",
                 "The block goes back to the game. All its changes (objects, tiles, grass) are lost, in the window too.",
@@ -780,10 +791,9 @@ impl Viewer {
     /// Reads the mouse and moves the camera.
     pub(super) fn camera_input(&mut self, ctx: &egui::Context, rect: egui::Rect, response: &egui::Response) {
         let (shift, alt) = ctx.input(|i| (i.modifiers.shift, i.modifiers.alt));
-        let orbit_button = if self.tile_mode { egui::PointerButton::Secondary } else { egui::PointerButton::Primary };
-
         // Turn around the map.
-        let turning = !self.ground_mode && ((response.dragged_by(orbit_button) && !shift) || (alt && response.dragged_by(egui::PointerButton::Primary)));
+        // Ground properties and Draw look from above and do not turn: their left button draws.
+        let turning = !self.ground_mode && !self.tile_mode && ((response.dragged_by(egui::PointerButton::Primary) && !shift) || (alt && response.dragged_by(egui::PointerButton::Primary)));
         if turning {
             let d = response.drag_delta();
             self.yaw -= d.x * 0.006;
@@ -792,7 +802,7 @@ impl Viewer {
         }
         // Slide over the ground: the point that is grabbed follows the pointer.
         let sliding = response.dragged_by(egui::PointerButton::Middle)
-            || (!self.tile_mode && response.dragged_by(egui::PointerButton::Secondary))
+            || response.dragged_by(egui::PointerButton::Secondary)
             || (shift && response.dragged_by(egui::PointerButton::Primary));
         if sliding {
             let d = response.drag_delta();

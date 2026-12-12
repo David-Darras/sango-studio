@@ -10,6 +10,9 @@ use super::chrome::{self, Tool};
 use super::{tile_under, Viewer, BLOCK_HALF, TILE, TILE_LIFT};
 use crate::edit::Portable;
 
+/// The name of the object that is drawn with the button of the tall grass.
+const TALL_GRASS: &str = "tall grass";
+
 const BRUSHES: [&str; 7] = ["Pencil", "Rectangle", "Fill", "Eraser", "Pick", "Cliff", "Stairs"];
 /// The highest level of the cliffs.
 const MAX_LEVEL: usize = 4;
@@ -42,6 +45,8 @@ const ALL_BRUSHES: [Brush; 7] = [Brush::Pencil, Brush::Rectangle, Brush::Fill, B
 #[derive(Default)]
 pub(super) struct DrawState {
     pub(super) brush: Brush,
+    /// The brush of Ground properties.
+    pub(super) shape: Brush,
     /// The side of the square of the pencil and of the eraser, in tiles.
     size: usize,
     /// The object of the catalogue that is drawn, with its name. Without it, the armed tile is drawn.
@@ -58,6 +63,8 @@ pub(super) struct DrawState {
     path_look: String,
     /// The strip of the border, once it was taken from the game.
     strip: Option<Portable>,
+    /// True when the button of the plain grass was clicked.
+    pub(super) plain_asked: bool,
     /// The picture that is traced on the map.
     pub(super) plan: Option<super::plan::Plan>,
     /// True when the catalogue of the panel shows the objects.
@@ -142,6 +149,10 @@ impl Viewer {
     }
 
     pub(super) fn draw_heights(&mut self) -> &[f32] {
+        // Ground properties keeps its own heights, which follow the raised ground.
+        if self.tile_mode && self.heights.is_some() {
+            return self.heights.as_deref().unwrap_or(&[]);
+        }
         let block = self.editor.block_id();
         if self.draw.heights.as_ref().map(|h| h.0) != Some(block) {
             let heights = self.ground_heights();
@@ -152,7 +163,7 @@ impl Viewer {
 
     /// Reads the pointer on the map: where it draws, and the end of the drag that draws.
     pub(super) fn draw_pointer(&mut self, pointer: Pointer, frame: &super::Frame) {
-        let size = if matches!(self.draw.brush, Brush::Pencil | Brush::Eraser) { self.draw.size.max(1) } else { 1 };
+        let (brush, size) = self.active_brush();
         let grid = self.editor.grid();
         let mut under = None;
         if let Some((origin, direction)) = pointer.ray {
@@ -173,7 +184,16 @@ impl Viewer {
         }
         let grid = self.editor.grid();
         if let Some(cell) = under {
-            match self.draw.brush {
+            match brush {
+                Brush::Pick if pointer.pressed && self.tile_mode => {
+                    self.brush = self.editor.tiles[cell.1 * grid.0 + cell.0];
+                    self.grass_tool = None;
+                    self.height_tool = None;
+                    self.draw.shape = Brush::Pencil;
+                    self.status = format!("Brush: {}.", super::tile_style(self.brush).0);
+                    self.draw.dragging = false;
+                    return;
+                }
                 Brush::Pencil | Brush::Eraser if pointer.down && self.draw.dragging => {
                     for c in square(cell, size, grid) {
                         if !self.draw.cells.contains(&c) {
@@ -186,8 +206,7 @@ impl Viewer {
                     self.draw.cells = rectangle(anchor, cell);
                 }
                 Brush::Fill if pointer.pressed => {
-                    let looks = self.editor.tile_looks();
-                    self.draw.cells = flood(&looks, grid, cell);
+                    self.draw.cells = if self.tile_mode { flood(&self.editor.tiles, grid, cell) } else { flood(&self.editor.tile_looks(), grid, cell) };
                 }
                 // The pipette takes a whole object (a tree, a house) when there is one under the pointer, else the tile.
                 Brush::Stairs if pointer.pressed => {
@@ -226,6 +245,19 @@ impl Viewer {
                 self.draw_apply(&cells, frame);
             }
         }
+    }
+
+    /// Makes the grass of the block plain, when the button was clicked.
+    pub(super) fn draw_asked(&mut self, frame: &super::Frame) {
+        if !std::mem::take(&mut self.draw.plain_asked) {
+            return;
+        }
+        self.status = match self.editor.plain_ground() {
+            Ok(()) => "The grass of this block is plain.".to_string(),
+            Err(message) => format!("Cannot make the grass plain: {message}"),
+        };
+        self.selected.clear();
+        self.refresh(frame);
     }
 
     /// Takes the object under the pointer to draw it. False when there is no object there.
@@ -371,7 +403,34 @@ impl Viewer {
     }
 
     /// Puts the tile or the object that is chosen on the cells, or erases them.
+    /// The brush of the tool that is open, and the side of its square.
+    fn active_brush(&self) -> (Brush, usize) {
+        let (brush, size) = if self.tile_mode { (self.draw.shape, self.brush_size) } else { (self.draw.brush, self.draw.size) };
+        (brush, if matches!(brush, Brush::Pencil | Brush::Eraser) { size.max(1) } else { 1 })
+    }
+
+    /// The brushes of Ground properties: the ones of Draw that make sense for a value.
+    pub(super) fn ground_shape_ui(&mut self, ui: &mut egui::Ui) {
+        // The brushes of Draw that come first are the ones of Ground properties.
+        let mut shape = ALL_BRUSHES.iter().position(|&b| b == self.draw.shape).unwrap_or(0);
+        if sango_ui::widget::tabs(ui, "ground_brush", &BRUSHES[..5], &mut shape) {
+            self.draw.shape = ALL_BRUSHES[shape];
+            self.draw.cells.clear();
+            self.draw.anchor = None;
+        }
+        if matches!(self.draw.shape, Brush::Pencil | Brush::Eraser) {
+            ui.horizontal(|ui| {
+                ui.label("Size (tiles)");
+                chrome::spin_with(ui, &mut self.brush_size, 1.0, 9.0, |d| d);
+            });
+        }
+    }
+
     fn draw_apply(&mut self, cells: &[(usize, usize)], frame: &super::Frame) {
+        if self.tile_mode {
+            self.apply_ground(cells, frame);
+            return;
+        }
         let grid = self.editor.grid();
         let heights = self.draw_heights().to_vec();
         let ground = |column: i32, row: i32| {
@@ -406,13 +465,22 @@ impl Viewer {
         } else if self.draw.brush == Brush::Eraser {
             let wanted: HashSet<(usize, usize)> = cells.iter().copied().collect();
             let mut erased = 0;
+            let plain = self.plain_value();
             self.editor
                 .grouped(|editor| {
                     erased = editor.erase_tiles(&wanted)?;
+                    // The tall grass of the block itself goes away too, with its encounters.
+                    for &(column, row) in &wanted {
+                        if (31..=37).contains(&(editor.tiles[row * grid.0 + column] >> 24)) {
+                            editor.stamp_grass(None, column, row, ground(column as i32, row as i32))?;
+                            editor.paint(column, row, 1, plain);
+                            erased += 1;
+                        }
+                    }
                     borders(editor, &path_look)
                 })
                 .map(|()| format!("{erased} things erased."))
-        } else if let Some((object, name)) = self.draw.object.clone() {
+        } else if let Some((object, name)) = self.draw.object.clone().filter(|o| o.1 != TALL_GRASS) {
             let size = footprint(&object);
             let places: Vec<[f32; 3]> = copies(cells, size)
                 .into_iter()
@@ -424,11 +492,12 @@ impl Viewer {
                 .collect();
             self.editor.import_many(object, &places).map(|n| format!("{n} times {name}."))
         } else {
-            let Some(entry) = self.stamp.and_then(|i| self.tile_catalog.entries.get(i)) else {
+            // The tall grass is put tile by tile, as a tile of the catalogue: it has its encounters.
+            let chosen = self.draw.object.clone().or_else(|| self.stamp.and_then(|i| self.tile_catalog.entries.get(i)).map(|entry| (entry.portable.clone(), entry.name.clone())));
+            let Some((object, name)) = chosen else {
                 self.status = "Choose a tile or an object in the catalogue first.".into();
                 return;
             };
-            let (object, name) = (entry.portable.clone(), entry.name.clone());
             let grassy = object.parts.iter().any(|p| crate::editor::is_grass_material(&p.material));
             // The encounters follow the picture: a tile with tall grass is a tile of tall grass.
             let is_grass = |v: u32| (31..=37).contains(&(v >> 24));
@@ -468,7 +537,7 @@ impl Viewer {
 
     /// Shows on the map the tiles that the drag draws, else the one under the pointer.
     pub(super) fn draw_overlay(&mut self, painter: &egui::Painter, rect: egui::Rect) {
-        let size = if matches!(self.draw.brush, Brush::Pencil | Brush::Eraser) { self.draw.size.max(1) } else { 1 };
+        let size = self.active_brush().1;
         let grid = self.editor.grid();
         let cells: Vec<(usize, usize)> = if self.draw.cells.is_empty() { self.draw.hover.map_or_else(Vec::new, |c| square(c, size, grid).collect()) } else { self.draw.cells.clone() };
         if cells.is_empty() {
@@ -498,6 +567,21 @@ impl Viewer {
             self.draw.brush = ALL_BRUSHES[brush];
             self.draw.cells.clear();
             self.draw.anchor = None;
+        }
+        if ui.button("Plain grass").on_hover_text("Makes the grass of the whole block one light grass: the shade painted on the ground goes away. Ctrl+Z takes it back.").clicked() {
+            self.draw.plain_asked = true;
+        }
+        let grass = self.draw.object.as_ref().is_some_and(|o| o.1 == TALL_GRASS);
+        if ui.selectable_label(grass, "Tall grass").on_hover_text("Draw tall grass, where wild Pokémon appear, with the pencil, the rectangle or the fill. The eraser takes it away.").clicked() {
+            match self.grass_sample() {
+                Some(sample) => {
+                    self.draw.object = Some((sample, TALL_GRASS.to_string()));
+                    if !matches!(self.draw.brush, Brush::Pencil | Brush::Rectangle | Brush::Fill) {
+                        self.draw.brush = Brush::Pencil;
+                    }
+                }
+                None => self.status = "No block of the game has tall grass to copy.".into(),
+            }
         }
         if self.draw.brush == Brush::Cliff {
             ui.horizontal(|ui| {

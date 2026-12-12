@@ -43,6 +43,76 @@ pub struct EditableBlock {
     pub meshes: Vec<(usize, Mesh)>,
 }
 
+/// The straight line that gives a texture coordinate from a coordinate of the position, on a mesh whose picture lies
+/// flat: its slope and its value at zero, measured between the two vertices that are the farthest apart.
+fn line(positions: &[[f32; 3]], uvs: &[[f32; 2]], axis: usize, coordinate: usize) -> (f32, f32) {
+    let points = positions.iter().zip(uvs).map(|(p, uv)| (p[axis], uv[coordinate]));
+    let low = points.clone().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or_default();
+    let high = points.max_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or_default();
+    let slope = if high.0 - low.0 > 1.0 { (high.1 - low.1) / (high.0 - low.0) } else { 0.0 };
+    (slope, low.1 - slope * low.0)
+}
+
+/// What a number of a vertex is.
+#[derive(Clone, Copy, PartialEq)]
+enum Value {
+    Position,
+    Normal,
+    Picture,
+    Color,
+    /// A color written as four real numbers (the tall grass).
+    Shade,
+}
+
+/// The values of a vertex of a layout (the text of `Places::layout`), in their order: what they are, where they start
+/// and how long they are. None for a layout with values that are not known.
+fn values_of(layout: &str) -> Option<Vec<(Value, usize, usize)>> {
+    let formats = layout.rsplit_once('[')?.1.trim_end_matches(']');
+    let mut found: Vec<(Value, usize, usize)> = Vec::new();
+    let mut at = 0;
+    for format in formats.split(',') {
+        let (value, size) = match format.trim().parse::<u32>().ok()? {
+            11 if found.is_empty() => (Value::Position, 12),
+            11 => (Value::Normal, 12),
+            7 => (Value::Picture, 8),
+            13 => (Value::Color, 4),
+            15 => (Value::Shade, 16),
+            _ => return None,
+        };
+        found.push((value, at, size));
+        at += size;
+    }
+    Some(found)
+}
+
+/// The piece with its vertices made as `layout` says, so that a mesh made this way can take it: the values that both
+/// have are copied; a vertex that gets a normal looks up, one that gets a color is white.
+fn reshape(piece: &PortablePart, layout: &str) -> Option<PortablePart> {
+    let (from, to) = (values_of(&piece.layout)?, values_of(layout)?);
+    let stride = to.iter().map(|v| v.2).sum::<usize>();
+    let mut vertices = Vec::with_capacity(piece.vertices.len() / piece.stride.max(1) * stride);
+    for vertex in piece.vertices.chunks_exact(piece.stride.max(1)) {
+        let mut taken: Vec<usize> = Vec::new();
+        for &(value, _, size) in &to {
+            // The second picture of a vertex that had one only takes the place of the first.
+            let same = |used: bool| from.iter().position(|f| f.0 == value && (used || !taken.contains(&f.1)));
+            match same(false).or_else(|| same(true)) {
+                Some(k) => {
+                    let start = from[k].1;
+                    taken.push(start);
+                    vertices.extend_from_slice(vertex.get(start..start + size)?);
+                }
+                None if value == Value::Color => vertices.extend_from_slice(&[255; 4]),
+                None if value == Value::Shade => vertices.extend([1.0f32; 4].iter().flat_map(|n| n.to_le_bytes())),
+                None if value == Value::Normal => vertices.extend([0.0f32, 1.0, 0.0].iter().flat_map(|n| n.to_le_bytes())),
+                None => vertices.extend(std::iter::repeat_n(0, size)),
+            }
+        }
+    }
+    let place = |wanted: Value| to.iter().find(|v| v.0 == wanted).map(|v| v.1);
+    Some(PortablePart { layout: layout.to_string(), stride, position_inside: place(Value::Position)?, normal_inside: place(Value::Normal), vertices, ..piece.clone() })
+}
+
 /// A piece of an object, with the data of its vertices as a file stores them.
 #[derive(Clone, Debug)]
 pub struct PortablePart {
@@ -348,7 +418,9 @@ pub fn mesh_groups(mesh: &Mesh) -> Vec<Vec<usize>> {
         parent[rb] = rc;
     }
     let mut groups: BTreeMap<usize, Vec<usize>> = Default::default();
-    for v in 0..n {
+    // A vertex that no triangle uses is not there: what was deleted leaves its vertices in the file.
+    let used: std::collections::HashSet<usize> = mesh.indices.iter().map(|&i| i as usize).collect();
+    for v in (0..n).filter(|v| used.contains(v)) {
         let root = find(&mut parent, v);
         groups.entry(root).or_default().push(v);
     }
@@ -799,6 +871,64 @@ impl EditableBlock {
         Ok(())
     }
 
+    /// Makes the grass of the ground one plain light grass: the shade painted on it goes away, and the patches of pale
+    /// grass take the picture of the grass around. Returns the number of vertices that changed.
+    pub fn plain_ground(&mut self) -> Result<usize, String> {
+        const GRASS: &str = "chip_kusa_a";
+        const PALE: &str = "chip_kusa_b";
+        const WHITE: [u8; 4] = [255; 4];
+        let changed_part = |part: usize, mesh: &Mesh| (mesh.texture == GRASS && !mesh.indices.is_empty()).then(|| part);
+        if !self.meshes.iter().any(|(part, m)| changed_part(*part, m).is_some()) {
+            return Err("this block does not have the grass of the game".into());
+        }
+        let mut changed = 0;
+        for index in 0..self.meshes.len() {
+            let part = self.meshes[index].0;
+            let base = self.ranges[part].0;
+            if self.meshes[index].1.texture == PALE {
+                // The patch becomes grass: its material takes the picture of the grass, placed as on the grass around.
+                // The mesh keeps its vertices, so the other meshes keep their places.
+                let found = self.meshes.iter().find(|(p, m)| *p == part && changed_part(*p, m).is_some());
+                if let Some((_, grass)) = found {
+                    let (number, look) = (grass.material_index, grass.look.clone());
+                    let (u, v) = (line(&grass.positions, &grass.uvs, 0, 0), line(&grass.positions, &grass.uvs, 2, 1));
+                    let mesh = &mut self.meshes[index].1;
+                    let range = base..self.ranges[part].1;
+                    bch_edit::use_texture(&mut self.pack[range], mesh.material_index, number)?;
+                    for k in 0..mesh.uvs.len().min(mesh.uv_offsets.len()) {
+                        let uv = [u.0 * mesh.positions[k][0] + u.1, v.0 * mesh.positions[k][2] + v.1];
+                        let at = base + mesh.uv_offsets[k];
+                        let place = self.pack.get_mut(at..at + 8).ok_or("bad texture position")?;
+                        place[..4].copy_from_slice(&uv[0].to_le_bytes());
+                        place[4..].copy_from_slice(&uv[1].to_le_bytes());
+                        mesh.uvs[k] = uv;
+                    }
+                    (mesh.texture, mesh.look) = (GRASS.to_string(), look);
+                }
+            }
+            let mesh = &mut self.meshes[index].1;
+            // The strip that joins the grass to the one of the next block mixes two pictures.
+            let joins = mesh.texture != GRASS && mesh.more_pictures.iter().any(|p| p.0 == GRASS);
+            for k in 0..mesh.colors.len().min(mesh.color_offsets.len()) {
+                let old = mesh.colors[k];
+                let new = if mesh.texture == GRASS {
+                    WHITE
+                } else if joins {
+                    [255, 255, 255, old[3]]
+                } else {
+                    old
+                };
+                if new != old {
+                    let at = base + mesh.color_offsets[k];
+                    self.pack.get_mut(at..at + 4).ok_or("bad vertex color")?.copy_from_slice(&new);
+                    mesh.colors[k] = new;
+                    changed += 1;
+                }
+            }
+        }
+        Ok(changed)
+    }
+
     /// Turns a group of vertices of a mesh around a vertical axis, then moves
     /// it. The positions and the normals change in the file.
     pub fn transform(
@@ -1014,6 +1144,18 @@ impl EditableBlock {
         Ok(removed_total)
     }
 
+    /// Gives each piece whose material the block has, but with vertices made another way, the shape of that mesh.
+    pub(crate) fn fit(&self, object: &mut Portable) {
+        for part in &mut object.parts {
+            if self.host_of(part).is_ok() {
+                continue;
+            }
+            if let Some(fitted) = self.meshes.iter().filter(|(_, m)| m.material == part.material).find_map(|(_, m)| reshape(part, &m.places.layout)) {
+                *part = fitted;
+            }
+        }
+    }
+
     /// The mesh of this block that can take a piece of a foreign object.
     pub(crate) fn host_of(&self, part: &PortablePart) -> Result<usize, String> {
         self.meshes
@@ -1126,6 +1268,11 @@ impl EditableBlock {
     pub fn add_foreign_meshes_many(&mut self, object: &Portable, places: &[([f32; 2], f32, [f32; 3])]) -> Result<usize, String> {
         let mut added = 0;
         for piece in &object.parts {
+            // No mesh of the block is made like the piece: the piece takes the shape of the mesh of its material.
+            let reshaped = (!self.meshes.iter().any(|(p, m)| *p == 1 && m.places.layout == piece.layout))
+                .then(|| self.meshes.iter().filter(|(p, m)| *p == 1 && m.material == piece.material).find_map(|(_, m)| reshape(piece, &m.places.layout)))
+                .flatten();
+            let piece = reshaped.as_ref().unwrap_or(piece);
             let blob = piece.blob.as_ref().ok_or_else(|| format!("the material {} was not copied with the object", piece.material))?;
             let count = piece.vertices.len() / piece.stride.max(1);
             // A mesh of this block that is made like the piece gives the shape of the new mesh. A mesh with
@@ -1406,11 +1553,31 @@ impl EditableBlock {
 
     /// The bytes to put in the folder `land` of the SD card.
     pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
+        let pack = self.compacted_pack()?;
         if self.compressed {
-            Ok(sango_core::lz::compress_lz11(&self.pack))
+            Ok(sango_core::lz::compress_lz11(&pack))
         } else {
-            Ok(self.pack.clone())
+            Ok(pack)
         }
+    }
+
+    /// The pack as it is written: without the data of its models that nothing draws from.
+    pub fn compacted_pack(&self) -> Result<Vec<u8>, String> {
+        let mut pack = self.pack.clone();
+        for index in MODEL_PARTS {
+            let smaller = {
+                let (_, parts) = sango_core::bundle::split(&pack)?;
+                match parts.get(index).filter(|p| p.starts_with(b"BCH\0")) {
+                    Some(part) => crate::bch_edit::compact(part)?,
+                    None => None,
+                }
+            };
+            if let Some(mut smaller) = smaller {
+                smaller.resize(smaller.len().div_ceil(sango_core::bundle::ALIGNMENT) * sango_core::bundle::ALIGNMENT, 0);
+                pack = sango_core::bundle::replace_part(&pack, index, &smaller)?;
+            }
+        }
+        Ok(pack)
     }
 
     /// Writes the block as `<out_dir>/land/<id>.bin` and adds it to the list
@@ -1431,6 +1598,11 @@ impl EditableBlock {
 
 /// True when a list `index.bin` changed since the last call of [`take_lists_changed`].
 static LISTS_CHANGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Says that the files of the maps changed in another way than by writing one of them.
+pub fn note_lists_changed() {
+    LISTS_CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
 
 /// True once after a change of a list: the page then tells the plugin to read the lists again.
 pub fn take_lists_changed() -> bool {
@@ -1471,4 +1643,21 @@ fn save_index(path: &Path, entries: BTreeMap<u32, u32>) -> Result<(), String> {
     let files: Vec<(u32, u32)> = entries.into_iter().collect();
     LISTS_CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
     sango_core::write_whole(path, sango_core::file_lists::index_bytes(&files)).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+#[cfg(test)]
+mod reshape_tests {
+    use super::*;
+
+    #[test]
+    fn a_vertex_takes_another_shape() {
+        let floats = |v: &[f32]| v.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<u8>>();
+        // A position and a picture, then the same with a normal and a color.
+        let piece = PortablePart { material: "m".into(), layout: "20:[0, 1]:[11, 7]".into(), stride: 20, position_inside: 0, normal_inside: None, vertices: floats(&[1.0, 2.0, 3.0, 0.5, 0.25]), indices: vec![], group: 0, blob: None };
+        let full = reshape(&piece, "36:[0, 1, 2, 3]:[11, 11, 7, 13]").unwrap();
+        let mut expected = floats(&[1.0, 2.0, 3.0, 0.0, 1.0, 0.0, 0.5, 0.25]);
+        expected.extend([255; 4]);
+        assert_eq!((full.stride, full.normal_inside, &full.vertices), (36, Some(12), &expected));
+        assert_eq!(reshape(&full, &piece.layout).unwrap().vertices, piece.vertices);
+    }
 }

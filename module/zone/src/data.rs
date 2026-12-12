@@ -349,8 +349,13 @@ impl Store {
         }
     }
 
+    /// The maps that Sango Studio made.
+    pub fn made_maps(sd: &SdCard) -> Vec<usize> {
+        sango_overworld::names::made_maps(&sd.overworld_folder().join("zone"))
+    }
+
     fn zone_pack(&self, sd: Option<&SdCard>, zone: usize) -> Result<Vec<u8>, String> {
-        if zone >= self.zone_count() {
+        if zone >= self.zone_count() && !sd.is_some_and(|sd| Store::made_maps(sd).contains(&zone)) {
             return Err(format!("The game has no map {zone}."));
         }
         plain(Store::raw(&self.zones, sd, "zone", zone)?)
@@ -415,7 +420,12 @@ impl Store {
         first[..SETTINGS_SIZE].copy_from_slice(&settings.0);
         surfaces[..WATER_SIZE].copy_from_slice(&water.0);
         let pack = bundle::replace_part_with(&bundle::replace_part_with(&current, SETTINGS_PART, &first, 4)?, WATER_PART, &surfaces, 4)?;
-        if pack != current {
+        if pack != current && zone >= self.zone_count() {
+            // A new map has no file in the game: the file of the card stays, stored as it is.
+            let stored = Store::raw(&self.zones, Some(sd), "zone", zone)?;
+            let bytes = if lz::is_compressed(&stored) { lz::compress_lz11(&pack) } else { pack };
+            put_map_file(sd, "zone", zone, Some(&bytes))?;
+        } else if pack != current {
             let game = self.zones.first_file(zone).ok_or("This map is not in the archive.")?;
             if pack == plain(game.to_vec())? {
                 put_map_file(sd, "zone", zone, None)?;
@@ -498,7 +508,12 @@ impl Store {
     pub fn save(&self, sd: &SdCard, edit: &Edit) -> Result<(), String> {
         self.save_names(sd, &edit.names)?;
         self.save_cameras(sd, edit.area, edit.camera, &edit.cameras)?;
-        self.save_settings(sd, edit.zone, &edit.settings, &edit.water)
+        self.save_settings(sd, edit.zone, &edit.settings, &edit.water)?;
+        // A new map has its name in the list of the plugin: it follows the name of the place (English).
+        match edit.names.get(&(2, edit.settings.get(PLACE_NAME) as usize)) {
+            Some(name) => sango_overworld::rename_map(&sd.overworld_folder().join("zone"), edit.zone, name),
+            None => Ok(()),
+        }
     }
 
     /// The maps that have a file on the SD card with settings or water that are not the ones of the game.
@@ -574,6 +589,29 @@ impl Store {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn a_map_after_the_game_is_edited() {
+        let Some((store, sd, folder)) = setup("new") else { return };
+        let map = 538;
+        assert!(store.edit(Some(&sd), map).is_err());
+        let zones = sd.overworld_folder().join("zone");
+        std::fs::create_dir_all(&zones).unwrap();
+        std::fs::write(zones.join(format!("{map}.bin")), store.zones.first_file(2).unwrap()).unwrap();
+        // The table of the card has room for the new maps.
+        let mut table = store.zones.first_file(store.table_file()).unwrap().to_vec();
+        table.resize(1024 * SETTINGS_SIZE, 0);
+        std::fs::write(zones.join(format!("{}.bin", store.table_file())), table).unwrap();
+        assert_eq!(Store::made_maps(&sd), vec![map]);
+        let mut edit = store.edit(Some(&sd), map).unwrap();
+        let value = edit.settings.get(PLACE_NAME) + 2;
+        edit.settings.set(PLACE_NAME, value);
+        store.save(&sd, &edit).unwrap();
+        assert_eq!(store.edit(Some(&sd), map).unwrap().settings.get(PLACE_NAME), value);
+        let table = std::fs::read(zones.join(format!("{}.bin", store.table_file()))).unwrap();
+        assert_eq!(&table[map * SETTINGS_SIZE..(map + 1) * SETTINGS_SIZE], &edit.settings.0);
+        let _ = std::fs::remove_dir_all(folder);
+    }
 
     fn setup(name: &str) -> Option<(Store, SdCard, std::path::PathBuf)> {
         let root = std::env::var("SANGO_DUMP").ok()?;

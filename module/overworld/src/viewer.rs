@@ -1072,6 +1072,8 @@ struct Hit {
 struct Row {
     name: String,
     has_picture: bool,
+    /// The picture that the mesh is drawn with on the screen.
+    picture: String,
     selectable: bool,
 }
 
@@ -1081,6 +1083,8 @@ enum Action {
     Paste,
     Rotate(f32),
     SaveProject,
+    /// Keeps the maps of now as a new version.
+    SaveVersion,
     LoadProject,
     Duplicate,
     Delete,
@@ -1119,15 +1123,13 @@ pub struct Viewer {
     arc_dir: String,
     /// The file of the project.
     project_path: String,
+    /// The name that the next version of the maps will have.
+    version_name: String,
     /// True while the user changes the tiles and not the objects.
     tile_mode: bool,
     /// The attribute that the brush gives to the tiles.
     brush: u32,
     brush_size: usize,
-    /// True: a click takes the attribute of a tile and does not paint.
-    pipette: bool,
-    /// True while the button of the brush is down.
-    stroking: bool,
     /// The height of the ground at each corner of the tiles.
     heights: Option<Vec<f32>>,
     /// The attributes of all the blocks, with how many tiles have each.
@@ -1248,8 +1250,6 @@ pub struct Viewer {
     grass_tool: Option<bool>,
     /// The piece of tall grass that the tool puts on one tile.
     grass: Option<crate::edit::Portable>,
-    /// The tiles that the grass tool already did in this stroke.
-    grass_done: std::collections::HashSet<(usize, usize)>,
 }
 
 /// One step of what can be undone: how many changes of the objects it holds,
@@ -1348,6 +1348,7 @@ impl Viewer {
             .map(|(i, (_, m))| Row {
                 name: m.material.clone(),
                 has_picture: textures.contains_key(picture_of(m)),
+                picture: picture_of(m).to_string(),
                 selectable: editor.is_selectable(i),
             })
             .collect();
@@ -1390,11 +1391,10 @@ impl Viewer {
             matrix: Mat4::IDENTITY,
             arc_dir,
             project_path: format!("block_{}.msproj", block_id),
+            version_name: String::new(),
             tile_mode: false,
             brush: 0x0100_0021,
             brush_size: 1,
-            pipette: false,
-            stroking: false,
             heights: None,
             palette: Vec::new(),
             tileset_pictures: textures.keys().cloned().collect(),
@@ -1470,7 +1470,6 @@ impl Viewer {
             height_step: 2.0,
             height_dirty: false,
             grass: None,
-            grass_done: Default::default(),
         })
     }
 
@@ -1478,7 +1477,9 @@ impl Viewer {
     /// the meshes and their buffers are made again.
     fn sync_meshes(&mut self, frame: &Frame) {
         let count = self.editor.meshes().len();
-        if count == self.rows.len() {
+        // A mesh can also take another picture (the plain grass does, and its undo).
+        let same_meshes = count == self.rows.len();
+        if same_meshes && self.editor.meshes().iter().zip(&self.rows).all(|((_, m), row)| row.picture == picture_of(m)) {
             return;
         }
         let Some(state) = frame.wgpu_render_state() else { return };
@@ -1496,10 +1497,14 @@ impl Viewer {
             .map(|(i, (_, m))| Row {
                 name: m.material.clone(),
                 has_picture: self.textures.contains_key(picture_of(m)),
+                picture: picture_of(m).to_string(),
                 selectable: self.editor.is_selectable(i),
             })
             .collect();
-        self.visible = vec![true; count];
+        // What was hidden stays hidden while the meshes are the same ones.
+        if !same_meshes {
+            self.visible = vec![true; count];
+        }
     }
 
     /// The name of a world in the list: its first maps.
@@ -1507,10 +1512,9 @@ impl Viewer {
         let names: Vec<String> = world
             .maps
             .iter()
-            .filter_map(|&z| crate::names::MAP_NAMES.get(z))
+            .map(|&z| crate::names::map_name(z))
             .filter(|n| !n.starts_with("Unknow"))
             .take(3)
-            .map(|n| n.to_string())
             .collect();
         let more = if world.maps.len() > 3 { format!(" (+{})", world.maps.len() - 3) } else { String::new() };
         if names.is_empty() { format!("World {}", world.matrix) } else { format!("{}{more}", names.join(", ")) }
@@ -1556,7 +1560,7 @@ impl Viewer {
                     .worlds
                     .iter()
                     .filter(|a| {
-                        let all_names: String = a.maps.iter().filter_map(|&z| crate::names::MAP_NAMES.get(z)).map(|n| n.to_lowercase()).collect::<Vec<_>>().join(" ");
+                        let all_names: String = a.maps.iter().map(|&z| crate::names::map_name(z).to_lowercase()).collect::<Vec<_>>().join(" ");
                         words.iter().all(|w| all_names.contains(w.as_str()))
                     })
                     .map(|a| (a.matrix, format!("{}  [{}]", Self::world_label(a), a.matrix)))
@@ -1621,6 +1625,7 @@ impl Viewer {
     /// Does what the user confirmed.
     fn do_confirm(&mut self, what: Confirm, frame: &Frame) {
         match what {
+            Confirm::RestoreVersion(number) => self.restore_version(number, frame),
             Confirm::ResetMap => {
                 if let Some(at) = self.ev.at().cloned() {
                     let result = crate::events::reset_map(&self.arc_dir, &self.export_dir, at.map);
@@ -1733,6 +1738,80 @@ impl Viewer {
         }
     }
 
+    /// The versions of the maps: keep the files of now, or put back the ones of a version.
+    fn versions_ui(&mut self, ui: &mut egui::Ui) {
+        egui::CollapsingHeader::new("Versions of the maps").show(ui, |ui| {
+            let root = crate::versions::folder();
+            match crate::versions::panel(ui, &crate::versions::list(&root), &mut self.version_name) {
+                Some(crate::versions::Request::Save) => self.save_version(),
+                Some(crate::versions::Request::Restore(number)) => self.confirm = Some(Confirm::RestoreVersion(number)),
+                Some(crate::versions::Request::Delete(number)) => {
+                    self.status = match crate::versions::delete(&root, number) {
+                        Ok(()) => format!("Version {number} is deleted."),
+                        Err(e) => format!("Cannot delete the version: {e}"),
+                    };
+                }
+                None => {}
+            }
+        });
+    }
+
+    /// Keeps the maps of now as the next version.
+    fn save_version(&mut self) {
+        let saved = self.write_blocks().and_then(|()| crate::versions::save(&self.export_dir, &crate::versions::folder(), &self.version_name));
+        self.status = match saved {
+            Ok(number) => {
+                self.version_name.clear();
+                format!("Version {number} of the maps is saved.")
+            }
+            Err(e) => format!("Cannot save the version: {e}"),
+        };
+    }
+
+    /// Puts a version of the maps back and reads them again.
+    fn restore_version(&mut self, number: u32, frame: &Frame) {
+        // What waits to be written goes in the version that is kept before.
+        let kept = match self.write_blocks().and_then(|()| crate::versions::restore(&self.export_dir, &crate::versions::folder(), number)) {
+            Ok(kept) => kept,
+            Err(e) => {
+                self.status = format!("Cannot restore the version: {e}");
+                return;
+            }
+        };
+        crate::edit::note_lists_changed();
+        self.world.clear();
+        self.neigh_heights.clear();
+        self.history.clear();
+        self.future.clear();
+        self.history_base = None;
+        (self.events_dirty, self.matrix_dirty, self.scripts_dirty) = (false, false, false);
+        // The open block, or one of the game when it was made after the version.
+        let open = self.editor.block_id();
+        let others = self.ev.matrix.iter().flat_map(|m| m.ids.iter().map(|&b| b as usize)).filter(|&b| b < 857);
+        let blocks: Vec<usize> = std::iter::once(open).chain(others).collect();
+        let hint = self.ev.at().and_then(|at| crate::events::map_tileset(&self.arc_dir, at.map));
+        let loaded = blocks.into_iter().find_map(|id| Some((crate::data::load_scene(&self.arc_dir, id, hint).ok()?, Editor::new(&self.arc_dir, id).ok()?)));
+        let Some((scene, mut editor)) = loaded else {
+            self.status = "The version is back, but no block can be opened: open the page again.".into();
+            return;
+        };
+        editor.set_tileset(scene.tileset);
+        self.tileset_pictures = scene.textures.keys().cloned().collect();
+        self.textures = scene.textures;
+        self.title = format!("Block {}", editor.block_id());
+        self.editor = editor;
+        self.rows.clear();
+        self.visible.clear();
+        self.selected.clear();
+        self.placing = false;
+        self.stamp = None;
+        self.heights = None;
+        self.draw.object = None;
+        self.reset_events_state();
+        self.finish_reset(frame);
+        self.status = format!("The maps are the ones of version {number}. The maps of before are version {kept}. Start the game again.");
+    }
+
     /// Opens another block in this window (the changes of the block that was
     /// open are kept in its project file).
     fn switch_block(&mut self, block: usize, frame: &Frame) {
@@ -1743,10 +1822,6 @@ impl Viewer {
         }
         if block == self.editor.block_id() {
             return;
-        }
-        if self.stroking {
-            self.editor.end_stroke();
-            self.stroking = false;
         }
         // The pictures are the ones of the tileset of the world (guessing from the models can pick another one).
         let hint = self.tileset_hint.take().or_else(|| {
@@ -1933,7 +2008,7 @@ impl Viewer {
                     let tip = if id == 0xFFFF {
                         format!("Cell ({c}, {r}): empty")
                     } else {
-                        format!("Cell ({c}, {r}): block {id}, map {} [{zone}]{}", events_view::map_name(zone), if open == Some((c, r)) { " (the block that is open)" } else { "" })
+                        format!("Cell ({c}, {r}): block {id}, map {}{}", events_view::map_name(zone), if open == Some((c, r)) { " (the block that is open)" } else { "" })
                     };
                     if ui.add(button).on_hover_text(tip).clicked() {
                         clicked = Some((c, r));
@@ -1959,7 +2034,7 @@ impl Viewer {
         zones.dedup();
         ui.horizontal_wrapped(|ui| {
             for z in &zones {
-                ui.label(egui::RichText::new(format!("\u{25a0} {} [{z}]", events_view::map_name(*z))).color(zone_colour(*z)));
+                ui.label(egui::RichText::new(format!("\u{25a0} {}", events_view::map_name(*z))).color(zone_colour(*z)));
             }
         });
         ui.separator();
@@ -1969,7 +2044,7 @@ impl Viewer {
         let id = matrix.ids.get(slot).copied().unwrap_or(0xFFFF);
         if id != 0xFFFF {
             let zone = zone_of(c, r);
-            ui.label(format!("Cell ({c}, {r}): block {id}, map {} [{zone}].", events_view::map_name(zone)));
+            ui.label(format!("Cell ({c}, {r}): block {id}, map {}.", events_view::map_name(zone)));
             ui.horizontal(|ui| {
                 if ui.button("Open this block").on_hover_text("Edit this cell: the view goes there").clicked() {
                     if id as usize != self.editor.block_id() {
@@ -2118,15 +2193,15 @@ impl Viewer {
                 return Err("this world has no grid of maps in its file".into());
             }
             let sd = self.export_dir.clone();
-            let zone = events::recyclable_zones(&self.arc_dir)
+            let zone = events::new_map_numbers(&sd)
                 .into_iter()
-                .find(|z| *z != 0 && !crate::plugin_dir::maps(&sd, "zone").join(format!("{z}.bin")).exists() && !layout.zones.contains(&(*z as u16)))
-                .ok_or("no map of the test world is free")?;
+                .find(|z| !layout.zones.contains(&(*z as u16)))
+                .ok_or("no number of map is free")?;
             let source = self.newmap_block.filter(|b| events::is_block(*b)).unwrap_or(self.editor.block_id());
             let block = if self.newmap_share {
                 source
             } else {
-                events::new_block_numbers(&self.arc_dir, &sd)
+                events::new_block_numbers(&sd)
                     .into_iter()
                     .find(|b| !layout.ids.contains(&(*b as u16)))
                     .ok_or("no number of block is free: tick \"Share the ground of this block\"")?
@@ -2900,41 +2975,6 @@ impl Viewer {
         }
     }
 
-    /// Paints the tile under a ray, or takes its attribute with the pipette.
-    fn paint_tile(&mut self, origin: Vec3, direction: Vec3, frame: &Frame) {
-        // The click goes on the colored squares: every tile has one, also where the block has no ground.
-        let tile_at = |viewer: &Self, origin: Vec3| viewer.heights.as_ref().and_then(|heights| tile_under(viewer.editor.grid(), heights, origin, direction));
-        let mut found = tile_at(self, origin);
-        if found.is_none() {
-            if let Some(shift) = self.enter_world_block(origin, direction, frame) {
-                found = tile_at(self, origin - shift);
-            }
-        }
-        let Some((column, row)) = found else { return };
-        let width = self.editor.grid().0;
-        if self.pipette {
-            self.brush = self.editor.tiles[row * width + column];
-            self.pipette = false;
-            self.status = format!("Brush: {}.", tile_style(self.brush).0);
-            return;
-        }
-        if let Some(sign) = self.height_tool {
-            self.paint_height(column, row, sign, frame);
-            return;
-        }
-        if !self.stroking {
-            self.editor.begin_stroke();
-            self.stroking = true;
-        }
-        if let Some(add) = self.grass_tool {
-            self.paint_grass(column, row, add, frame);
-            return;
-        }
-        if self.editor.paint(column, row, self.brush_size, self.brush) {
-            self.refresh(frame);
-        }
-    }
-
     fn ray(&self, rect: egui::Rect, pos: egui::Pos2) -> (Vec3, Vec3) {
         let x = (pos.x - rect.min.x) / rect.width() * 2.0 - 1.0;
         let y = 1.0 - (pos.y - rect.min.y) / rect.height() * 2.0;
@@ -2998,7 +3038,9 @@ impl Viewer {
             if self.heights.is_none() {
                 self.heights = Some(self.ground_heights());
             }
-            self.status = "Ground properties: paint with the left button, turn with the right button.".into();
+            // Seen from above, as in Draw.
+            self.draw_view();
+            self.status = "Ground properties: draw with the left button, slide the view with the right button.".into();
         }
         self.refresh(frame);
     }
@@ -3054,6 +3096,7 @@ impl Viewer {
                 };
                 return;
             }
+            Action::SaveVersion => self.save_version(),
             Action::SaveProject => {
                 self.status = match self.editor.project_text().and_then(|text| std::fs::write(&self.project_path, text).map_err(|e| e.to_string())) {
                     Ok(()) => format!("Project saved in {}.", self.project_path),
@@ -3340,32 +3383,10 @@ impl Viewer {
         self.grass.clone()
     }
 
-    /// Lifts or lowers the corners of the tiles under the brush, once for each corner in a stroke.
-    fn paint_height(&mut self, column: usize, row: usize, sign: f32, frame: &Frame) {
-        let first = self.brush_size.saturating_sub(1) / 2;
-        let mut corners: Vec<(usize, usize)> = Vec::new();
-        for r in row.saturating_sub(first)..=(row + self.brush_size - first) {
-            for c in column.saturating_sub(first)..=(column + self.brush_size - first) {
-                if self.grass_done.insert((c, r)) {
-                    corners.push((c, r));
-                }
-            }
-        }
-        if corners.is_empty() {
-            return;
-        }
-        self.status = match self.editor.raise_corners(&corners, sign * self.height_step) {
-            Ok(()) => format!("The ground is {} by {:.0} on {} corners.", if sign > 0.0 { "lifted" } else { "lowered" }, self.height_step, corners.len()),
-            Err(message) => format!("Cannot change the height: {message}"),
-        };
-        self.height_dirty = true;
-        self.refresh(frame);
-    }
-
-    /// Puts tall grass on the tiles under the brush, or takes it away. The
-    /// attribute of the tile follows: the encounters are where the grass is.
-    fn paint_grass(&mut self, column: usize, row: usize, add: bool, frame: &Frame) {
-        let sample = if add {
+    /// Gives what the panel says to the tiles of a drag of Ground properties: a value, a height or the tall grass. One
+    /// step for the undo.
+    pub(super) fn apply_ground(&mut self, cells: &[(usize, usize)], frame: &Frame) {
+        let sample = if self.grass_tool == Some(true) && self.draw.shape != draw::Brush::Eraser {
             match self.grass_sample() {
                 Some(sample) => Some(sample),
                 None => {
@@ -3376,38 +3397,63 @@ impl Viewer {
         } else {
             None
         };
-        let (width, height) = self.editor.grid();
-        let first = self.brush_size.saturating_sub(1) / 2;
+        self.editor.begin_stroke();
+        if self.draw.shape == draw::Brush::Eraser {
+            self.paint_grass(cells, None);
+            let plain = self.plain_value();
+            for &(c, r) in cells {
+                self.editor.paint(c, r, 1, plain);
+            }
+            self.status = format!("{} tiles are free and plain again.", cells.len());
+        } else if let Some(sign) = self.height_tool {
+            let corners: std::collections::BTreeSet<(usize, usize)> = cells.iter().flat_map(|&(c, r)| [(c, r), (c + 1, r), (c, r + 1), (c + 1, r + 1)]).collect();
+            let corners: Vec<(usize, usize)> = corners.into_iter().collect();
+            self.status = match self.editor.raise_corners(&corners, sign * self.height_step) {
+                Ok(()) => format!("The ground is {} by {:.0} on {} corners.", if sign > 0.0 { "lifted" } else { "lowered" }, self.height_step, corners.len()),
+                Err(message) => format!("Cannot change the height: {message}"),
+            };
+            self.heights = Some(self.ground_heights());
+        } else if self.grass_tool.is_some() {
+            self.paint_grass(cells, sample.as_ref());
+        } else {
+            for &(c, r) in cells {
+                self.editor.paint(c, r, 1, self.brush);
+            }
+            self.status = format!("{} tiles: {}.", cells.len(), tile_style(self.brush).0);
+        }
+        self.editor.end_stroke();
+        self.refresh(frame);
+    }
+
+    /// Puts tall grass on the tiles (with a sample), or takes it away. The
+    /// attribute of the tile follows: the encounters are where the grass is.
+    fn paint_grass(&mut self, cells: &[(usize, usize)], sample: Option<&crate::edit::Portable>) {
+        let add = sample.is_some();
+        let width = self.editor.grid().0;
         let is_grass = |v: u32| (31..=37).contains(&(v >> 24));
         let mut failed: Option<String> = None;
         let mut done = 0;
-        for r in row.saturating_sub(first)..(row + self.brush_size - first).min(height) {
-            for c in column.saturating_sub(first)..(column + self.brush_size - first).min(width) {
-                if !self.grass_done.insert((c, r)) {
-                    continue;
+        for &(c, r) in cells {
+            let old = self.editor.tiles[r * width + c];
+            if !add && !is_grass(old) {
+                continue;
+            }
+            let ground = self.heights.as_ref().map_or(0.0, |h| {
+                let at = |i: usize, j: usize| h[j * (width + 1) + i];
+                (at(c, r) + at(c + 1, r) + at(c, r + 1) + at(c + 1, r + 1)) / 4.0
+            });
+            match self.editor.stamp_grass(sample, c, r, ground) {
+                Ok(_) => {
+                    done += 1;
+                    let value = if add {
+                        let common = self.editor.tiles.iter().copied().filter(|&v| is_grass(v)).max_by_key(|&v| self.editor.tiles.iter().filter(|&&w| w == v).count());
+                        common.unwrap_or((32 << 24) | (self.plain_value() & 0x00FF_FFFF))
+                    } else {
+                        self.plain_value()
+                    };
+                    self.editor.paint(c, r, 1, value);
                 }
-                let corners = self.heights.as_ref().map_or(0.0, |h| {
-                    let at = |i: usize, j: usize| h[j * (width + 1) + i];
-                    (at(c, r) + at(c + 1, r) + at(c, r + 1) + at(c + 1, r + 1)) / 4.0
-                });
-                match self.editor.stamp_grass(sample.as_ref(), c, r, corners) {
-                    Ok(_) => {
-                        done += 1;
-                        let old = self.editor.tiles[r * width + c];
-                        let value = if add {
-                            let common = self.editor.tiles.iter().copied().filter(|&v| is_grass(v)).max_by_key(|&v| self.editor.tiles.iter().filter(|&&w| w == v).count());
-                            Some(common.unwrap_or((32 << 24) | (self.plain_value() & 0x00FF_FFFF)))
-                        } else if is_grass(old) {
-                            Some(self.plain_value())
-                        } else {
-                            None
-                        };
-                        if let Some(value) = value {
-                            self.editor.paint(c, r, 1, value);
-                        }
-                    }
-                    Err(message) => failed = Some(message),
-                }
+                Err(message) => failed = Some(message),
             }
         }
         self.status = match (failed, done) {
@@ -3415,7 +3461,6 @@ impl Viewer {
             (Some(message), n) => format!("{n} tiles done; the others cannot take it: {message}"),
             (None, n) => format!("{} on {n} tiles.", if add { "Tall grass" } else { "Grass removed" }),
         };
-        self.refresh(frame);
     }
 
     /// The value of a free tile (the most common one among the tiles that are
@@ -3443,7 +3488,6 @@ impl Viewer {
             self.brush = (kind << 24) | (self.plain_value() & 0x00FF_FFFF);
             self.grass_tool = None;
             self.height_tool = None;
-            self.pipette = false;
         }
         if sango_ui::widget::button(ui, "Wild Pokémon of the map ↗") {
             sango_ui::widget::open_page(ui.ctx(), "Encounter");
@@ -3689,6 +3733,7 @@ impl Viewer {
                 self.world_ui(ui);
                 if self.ground_mode {
                     events_changed |= self.map_choice_ui(ui);
+                    self.versions_ui(ui);
                     ui.separator();
                     dropped = self.draw_ui(ctx, ui);
                     return;
@@ -3697,6 +3742,7 @@ impl Viewer {
                 if ui.add(reset).on_hover_text("All the maps, all the blocks and the grid of this world go back to the game (asks first)").clicked() {
                     self.confirm = Some(Confirm::ResetWorld);
                 }
+                self.versions_ui(ui);
                 events_changed |= self.map_choice_ui(ui);
                 ui.add_space(4.0);
                 let tool = self.tool();
@@ -3726,25 +3772,18 @@ impl Viewer {
                             match side {
                                 0 if tool == Tool::Properties => {
                                     ui.label(chrome::section_title("Ground properties"));
-                                ui.horizontal(|ui| {
-                                    ui.label("Brush");
-                                    chrome::spin_with(ui, &mut self.brush_size, 1.0, 6.0, |d| d.suffix(" tiles"));
-                                    if ui.selectable_label(self.pipette, "Pipette").on_hover_text("Click a tile to take its value").clicked() {
-                                        self.pipette = !self.pipette;
-                                        self.grass_tool = None;
-                                        self.height_tool = None;
-                                    }
-                                });
+                                self.ground_shape_ui(ui);
+                                sango_ui::widget::help(ui, "Left button: draw. Right button: slide the view. Wheel: zoom. Ctrl+Z: undo.");
+                                self.plan_ui(ctx, ui);
+                                ui.separator();
                                 ui.horizontal(|ui| {
                                     if ui.selectable_label(self.grass_tool == Some(true), "Tall grass").on_hover_text("Paint tall grass: the picture and the encounters (only in the bands of grass that the block has)").clicked() {
                                         self.grass_tool = if self.grass_tool == Some(true) { None } else { Some(true) };
                                         self.height_tool = None;
-                                        self.pipette = false;
                                     }
                                     if ui.selectable_label(self.grass_tool == Some(false), "Remove grass").on_hover_text("Take the tall grass away: the picture and the encounters").clicked() {
                                         self.grass_tool = if self.grass_tool == Some(false) { None } else { Some(false) };
                                         self.height_tool = None;
-                                        self.pipette = false;
                                     }
                                 });
                                 self.wild_ground_ui(ui);
@@ -3752,12 +3791,10 @@ impl Viewer {
                                     if ui.selectable_label(self.height_tool == Some(1.0), "Raise the ground").on_hover_text("Click or drag: the corners of the tiles go up (the walking height too)").clicked() {
                                         self.height_tool = if self.height_tool == Some(1.0) { None } else { Some(1.0) };
                                         self.grass_tool = None;
-                                        self.pipette = false;
                                     }
                                     if ui.selectable_label(self.height_tool == Some(-1.0), "Lower the ground").on_hover_text("Click or drag: the corners of the tiles go down (the walking height too)").clicked() {
                                         self.height_tool = if self.height_tool == Some(-1.0) { None } else { Some(-1.0) };
                                         self.grass_tool = None;
-                                        self.pipette = false;
                                     }
                                     ui.label("by");
                                     chrome::spin_with(ui, &mut self.height_step, 1.0, 20.0, |d| d);
@@ -3928,7 +3965,6 @@ impl Viewer {
         }
 
         let mut click: Option<(Vec3, Vec3)> = None;
-        let mut paint: Option<(Vec3, Vec3)> = None;
         let mut drawing: Option<draw::Pointer> = None;
         egui::CentralPanel::default().frame(egui::Frame::none()).show_inside(ui, |ui| {
             let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
@@ -3947,17 +3983,11 @@ impl Viewer {
             self.matrix = self.view_matrix(rect);
             self.update_hover(rect, &response);
             let primary_down = ctx.input(|i| i.pointer.primary_down());
-            if self.ground_mode && !self.take_tile && !self.ev.moving && self.ev.put.is_none() {
+            if (self.ground_mode && !self.take_tile && !self.ev.moving && self.ev.put.is_none()) || self.tile_mode {
                 let (shift, pressed) = ctx.input(|i| (i.modifiers.shift, i.pointer.primary_pressed()));
                 // With Shift, the left button slides the view.
                 let ray = response.hover_pos().filter(|_| !shift).map(|pos| self.ray(rect, pos));
                 drawing = Some(draw::Pointer { ray, pressed: pressed && response.hovered() && !shift, down: primary_down });
-            } else if self.tile_mode {
-                if primary_down && response.hovered() {
-                    if let Some(pos) = response.hover_pos() {
-                        paint = Some(self.ray(rect, pos));
-                    }
-                }
             } else if response.clicked_by(egui::PointerButton::Primary) {
                 if let Some(pos) = response.interact_pointer_pos() {
                     click = Some(self.ray(rect, pos));
@@ -3975,7 +4005,7 @@ impl Viewer {
                     show_neighbours: self.draws_around(),
                 },
             ));
-            if self.ground_mode {
+            if self.ground_mode || self.tile_mode {
                 self.plan_overlay(ui.painter(), rect);
                 self.draw_overlay(ui.painter(), rect);
             }
@@ -4011,24 +4041,10 @@ impl Viewer {
         if tiles_toggled {
             self.toggle_tiles(frame);
         }
-        if let Some((origin, direction)) = paint {
-            self.paint_tile(origin, direction, frame);
-        }
         if let Some(pointer) = drawing {
             self.draw_pointer(pointer, frame);
         }
-        if !ctx.input(|i| i.pointer.primary_down()) {
-            self.grass_done.clear();
-            if self.height_dirty {
-                self.height_dirty = false;
-                self.heights = Some(self.ground_heights());
-                self.refresh(frame);
-            }
-        }
-        if self.stroking && !ctx.input(|i| i.pointer.primary_down()) {
-            self.editor.end_stroke();
-            self.stroking = false;
-        }
+        self.draw_asked(frame);
         if let Some((origin, direction)) = click {
             if self.ev.put.is_some() || self.ev.moving {
                 self.events_click(origin, direction, frame);
@@ -4189,7 +4205,7 @@ impl Viewer {
         self.refresh_neighbours(frame);
         self.track_history();
         // The blocks, the events and the scripts are written as soon as the mouse is up: no button to press.
-        if !self.stroking && !ctx.input(|i| i.pointer.any_down()) {
+        if !ctx.input(|i| i.pointer.any_down()) {
             if let Err(message) = self.write_blocks() {
                 self.status = format!("Save failed: {message}");
             }

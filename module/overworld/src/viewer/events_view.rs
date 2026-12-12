@@ -1456,7 +1456,7 @@ impl Viewer {
         };
         self.ev.selected = Some((kind, index));
         self.status = if kind == Kind::Character {
-            format!("New character at Tile X {tx}, Tile Z {tz} of the map {}, with the script of the character that gave its values. Start the game again.", self.ev.at().map_or("?".to_string(), |z| format!("{} [{}]", map_name(z.map as u16), z.map)))
+            format!("New character at Tile X {tx}, Tile Z {tz} of the map {}, with the script of the character that gave its values. Start the game again.", self.ev.at().map_or("?".to_string(), |z| map_name(z.map as u16)))
         } else {
             format!("New {} at Tile X {tx}, Tile Z {tz}. Its script is 65535: the game ignores it until you give it one.", kind.name())
         };
@@ -1866,7 +1866,7 @@ impl Viewer {
         let mut changed = false;
         if self.ev.maps.len() > 1 {
             let before = self.ev.map;
-            let text = |z: &MapAt| format!("{} [{}]", map_name(z.map as u16), z.map);
+            let text = |z: &MapAt| map_name(z.map as u16);
             let combo = egui::ComboBox::from_label("Map")
                 .selected_text(self.ev.at().map_or("-".to_string(), |z| text(z)))
                 .show_ui(ui, |ui| {
@@ -2021,10 +2021,7 @@ const OVERWORLD_OBJECTS: [(u16, &str); 10] = [(8192, "Item ball"), (8193, "Item 
 
 /// The name of a map.
 pub fn map_name(map: u16) -> String {
-    match crate::names::MAP_NAMES.get(map as usize) {
-        Some(name) => format!("{name} [{map}]"),
-        None => format!("Map {map}"),
-    }
+    format!("{} [{map}]", crate::names::map_name(map as usize))
 }
 
 /// A list of choices for a number: the name of each choice, with its number.
@@ -2127,7 +2124,7 @@ fn model_options() -> Vec<(u16, String)> {
 }
 
 fn map_options() -> Vec<(u16, String)> {
-    crate::names::MAP_NAMES.iter().enumerate().map(|(i, n)| (i as u16, n.to_string())).collect()
+    (0..crate::names::MAP_NAMES.len()).chain(crate::names::new_map_numbers()).map(|i| (i as u16, crate::names::map_name(i))).collect()
 }
 
 fn sign_fields(ui: &mut egui::Ui, s: &mut Sign) -> bool {

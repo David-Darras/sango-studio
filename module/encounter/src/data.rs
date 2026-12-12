@@ -227,6 +227,16 @@ impl Zones {
         self.garc.file_count()
     }
 
+    /// The number of maps of the game: the files of the archive without the table of all the maps and the file after it.
+    pub fn game_count(&self) -> usize {
+        self.count().saturating_sub(2)
+    }
+
+    /// The maps that Sango Studio made.
+    pub fn made_maps(&self) -> Vec<usize> {
+        sango_overworld::names::made_maps(&self.folder)
+    }
+
     fn file_of(&self, zone: usize) -> PathBuf {
         self.folder.join(format!("{zone}.bin"))
     }
@@ -404,6 +414,24 @@ impl Encounter {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn a_map_after_the_game_has_a_table() {
+        let Ok(root) = std::env::var("SANGO_DUMP") else { return };
+        let dump = sango_core::Dump::open(&root).unwrap();
+        let folder = std::env::temp_dir().join(format!("sango_encounter_new_{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("zone")).unwrap();
+        let zones = Zones::open(&dump, &folder).unwrap();
+        std::fs::write(folder.join("zone/538.bin"), zones.garc.file_or_first(2, 0).unwrap()).unwrap();
+        assert_eq!((zones.game_count(), zones.made_maps()), (536, vec![538]));
+        let base = zones.table(538).unwrap().unwrap_or_else(|| Encounter::parse(&[0; RATE_COUNT + 4 * SLOT_COUNT]).unwrap());
+        let mut changed = base.clone();
+        changed.slots[0] = Slot { species: 25, form: 0, min_level: 7, max_level: 9 };
+        zones.write(538, &changed).unwrap();
+        assert_eq!(zones.table(538).unwrap().unwrap(), changed);
+        assert!(zones.game_table(538).is_err());
+        let _ = std::fs::remove_dir_all(folder);
+    }
 
     #[test]
     fn a_table_goes_through_its_bytes() {

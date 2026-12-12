@@ -143,7 +143,8 @@ pub fn tileset_pack(arc_dir: &str, tileset: usize) -> Result<(Vec<u8>, bool), St
 /// added), else as the archive has it.
 pub fn tileset_pack_with_sd(arc_dir: &str, sd_dir: &str, tileset: usize) -> Result<(Vec<u8>, bool), String> {
     let file = crate::plugin_dir::maps(sd_dir, "area").join(format!("{tileset}.bin"));
-    if let Ok(bytes) = std::fs::read(&file) {
+    // Without the folder of the SD card, the path is not a full one: there is no file to read.
+    if let Some(bytes) = file.is_absolute().then(|| std::fs::read(&file).ok()).flatten() {
         if !bytes.is_empty() {
             return if bytes.first() == Some(&0x11) { Ok((sango_core::lz::decompress(&bytes)?, true)) } else { Ok((bytes, false)) };
         }
@@ -156,9 +157,9 @@ pub const TILESET_PICTURES: usize = TILESET_TEXTURE_PART;
 
 /// The pictures of one tileset pack, by name.
 pub fn tileset_textures(arc_dir: &str, tileset: usize) -> Result<HashMap<String, Texture>, String> {
-    let tilesets = garc::read(&crate::garc::locate(arc_dir, crate::garc::Archive::Tilesets))?;
-    let raw = tilesets.get(tileset).and_then(|f| f.first()).ok_or("no such tileset")?;
-    let parts = open_pack(raw)?;
+    // With the pictures that the tool added on the SD card.
+    let (pack, _) = tileset_pack_with_sd(arc_dir, &crate::events::sd_dir().unwrap_or_default(), tileset)?;
+    let parts = open_pack(&pack)?;
     let part = parts.get(TILESET_TEXTURE_PART).ok_or("the tileset has no pictures")?;
     Ok(Bch::parse(part)?.textures()?.into_iter().map(|t| (t.name.clone(), t)).collect())
 }
@@ -189,8 +190,11 @@ pub fn load_scene_from(
     });
     let mut textures = HashMap::new();
     if let Some(index) = tileset {
-        let raw = tilesets.get(index).and_then(|f| f.first()).ok_or("no such tileset")?;
-        let tileset_parts = open_pack(raw)?;
+        let raw = match tileset_pack_with_sd(arc_dir, &crate::events::sd_dir().unwrap_or_default(), index) {
+            Ok((pack, _)) => pack,
+            Err(_) => tilesets.get(index).and_then(|f| f.first()).ok_or("no such tileset")?.clone(),
+        };
+        let tileset_parts = open_pack(&raw)?;
         let part = tileset_parts.get(TILESET_TEXTURE_PART).ok_or("the tileset has no pictures")?;
         for texture in Bch::parse(part)?.textures()? {
             textures.insert(texture.name.clone(), texture);

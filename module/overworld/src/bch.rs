@@ -102,6 +102,8 @@ pub struct Mesh {
     pub encounter: bool,
     /// The number of the material in the table of the materials of the model.
     pub material_index: usize,
+    /// Where the first texture position of each vertex is, from the start of the part (two numbers).
+    pub uv_offsets: Vec<usize>,
     /// What its material asks for the drawing.
     pub look: Look,
     /// The second and the third picture of its material, and their ways of repeating.
@@ -121,6 +123,8 @@ pub struct Mesh {
     /// Where the three numbers of each position are in the file, so that
     /// a tool can change them in place.
     pub position_offsets: Vec<usize>,
+    /// Where the color of each vertex is, from the start of the part (four bytes).
+    pub color_offsets: Vec<usize>,
     /// Where the three numbers of each normal are in the file.
     pub normal_offsets: Vec<usize>,
     /// Where the lists of the mesh are in the file. A tool changes them to
@@ -636,8 +640,14 @@ impl<'a> Bch<'a> {
                             mesh.normals.push([values[0], values[1], values[2]]);
                             mesh.normal_offsets.push(attribute_at);
                         }
-                        Field::Uv => mesh.uvs.push([values[0], values[1]]),
-                        Field::Color => mesh.colors.push([values[0] as u8, values[1] as u8, values[2] as u8, values[3] as u8]),
+                        Field::Uv => {
+                            mesh.uvs.push([values[0], values[1]]);
+                            mesh.uv_offsets.push(attribute_at);
+                        }
+                        Field::Color => {
+                            mesh.colors.push([values[0] as u8, values[1] as u8, values[2] as u8, values[3] as u8]);
+                            mesh.color_offsets.push(attribute_at);
+                        }
                         Field::Other => {}
                     }
                 }

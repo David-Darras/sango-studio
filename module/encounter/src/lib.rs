@@ -26,7 +26,6 @@ mod navi_parts;
 mod navi_view;
 
 use data::{Encounter, RateKind, Slot, Zones, METHODS};
-use sango_overworld::names::MAP_NAMES;
 use sango_species_base::{form_key, from_form_key, species_form_name, SpeciesIcons};
 use sango_ui::picker::{picker, Group};
 use sango_ui::theme::color;
@@ -104,7 +103,7 @@ impl Default for EncounterPage {
 
 /// The names of the maps: two maps with the same name get a number.
 fn map_names(count: usize) -> Vec<String> {
-    let name_of = |zone: usize| MAP_NAMES.get(zone).copied().unwrap_or("Map").to_string();
+    let name_of = |zone: usize| sango_overworld::names::map_name(zone);
     let mut total: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for zone in 0..count {
         *total.entry(name_of(zone)).or_default() += 1;
@@ -150,7 +149,7 @@ impl EncounterPage {
         self.icons.open(dump);
         match Zones::open(dump, &sd.overworld_folder()) {
             Ok(zones) => {
-                self.names = map_names(zones.count());
+                self.names = map_names(zones.game_count());
                 let (with_table, changed) = zones.with_tables();
                 self.with_table = with_table;
                 self.changed = changed;
@@ -160,6 +159,16 @@ impl EncounterPage {
             }
             Err(message) => self.error = Some(message),
         }
+    }
+
+    /// The name of a map in the menus.
+    fn name_of(&self, zone: usize) -> String {
+        self.names.get(zone).cloned().unwrap_or_else(|| sango_overworld::names::map_name(zone))
+    }
+
+    /// True for a map of the game, and for a map that Sango Studio made.
+    fn knows(&self, zone: usize) -> bool {
+        zone < self.names.len() || self.zones.as_ref().is_some_and(|zones| zones.made_maps().contains(&zone))
     }
 
     /// Opens the table of a map.
@@ -236,14 +245,18 @@ impl EncounterPage {
         widget::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(widget::hint("Map"));
-                let shown = self.names.get(self.zone).cloned().unwrap_or_else(|| "(none)".to_string());
+                let shown = self.name_of(self.zone);
+                let made = self.zones.as_ref().map(Zones::made_maps).unwrap_or_default();
                 let mut value = self.zone as u16;
                 let with_table = self.with_table.clone();
                 let changed = self.changed.clone();
                 let names = self.names.clone();
                 let picked = picker(ui, "encounter_map", &shown, 360.0, &mut value, None, || {
-                    let entry = |zone: usize| (zone as u16, names[zone].clone());
+                    let entry = |zone: usize| (zone as u16, names.get(zone).cloned().unwrap_or_else(|| sango_overworld::names::map_name(zone)));
                     let mut groups = Vec::new();
+                    if !made.is_empty() {
+                        groups.push(Group { title: "Made by you".to_string(), entries: made.iter().map(|&z| entry(z)).collect() });
+                    }
                     if !changed.is_empty() {
                         groups.push(Group { title: "Changed by you".to_string(), entries: changed.iter().map(|&z| entry(z)).collect() });
                     }
@@ -252,7 +265,7 @@ impl EncounterPage {
                     groups.push(Group { title: "Without wild Pokémon in the game".to_string(), entries: others });
                     groups
                 });
-                if picked && value as usize != self.zone && (value as usize) < self.names.len() {
+                if picked && value as usize != self.zone && self.knows(value as usize) {
                     if dirty {
                         self.pending = Some(value as usize);
                     } else {
@@ -260,7 +273,7 @@ impl EncounterPage {
                     }
                 }
                 let has_card = session.sd.is_some();
-                let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(self.table.is_some()), import: Some(true), reset: Some(has_card && self.from_sd), ..Default::default() });
+                let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(self.table.is_some()), import: Some(true), reset: Some(has_card && self.from_sd && self.zone < self.names.len()), ..Default::default() });
                 self.history.buttons(ui, self.tab != DEXNAV && self.table.is_some());
                 if clicks.export {
                     self.export_csv();
@@ -312,7 +325,7 @@ impl EncounterPage {
 
     /// The window of the button Reset: the table of the game comes back for the open map.
     fn reset_dialog(&mut self, ctx: &egui::Context, session: &Session) {
-        let what = format!("The wild Pokémon of {}", self.names.get(self.zone).cloned().unwrap_or_default());
+        let what = format!("The wild Pokémon of {}", self.name_of(self.zone));
         if widget::reset_window(ctx, &mut self.reset_open, &what, &mut []) {
             self.reset(session);
         }
@@ -569,7 +582,7 @@ impl Module for EncounterPage {
         }
         let visible = ui.is_visible();
         if visible {
-            if let Some(map) = self.shared_map.follow(ui.ctx(), Some(self.zone)).filter(|&map| map < self.names.len() && !self.dirty()) {
+            if let Some(map) = self.shared_map.follow(ui.ctx(), Some(self.zone)).filter(|&map| self.knows(map) && !self.dirty()) {
                 self.status = None;
                 self.load(map);
             }

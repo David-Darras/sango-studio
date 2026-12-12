@@ -34,6 +34,7 @@ pub mod names;
 mod plugin_dir;
 mod scripts;
 mod thumb;
+mod versions;
 mod viewer;
 
 use sango_ui::theme::color;
@@ -63,8 +64,11 @@ fn open(state: &eframe::egui_wgpu::RenderState, root: &Path, sango: &Path, maps:
     plugin_dir::set_maps(maps);
     config::set_folder(own);
     let arc = config::archives(Some(&root.to_string_lossy()))?;
-    let block = config::load().block.unwrap_or(4);
-    let scene = data::load_scene_from(&arc, block, None, None)?;
+    // The block of the last time can be gone (a new block whose file of the SD card was removed): the first block of the game opens then.
+    let (block, scene) = match config::load().block.map(|block| (block, data::load_scene_from(&arc, block, None, None))) {
+        Some((block, Ok(scene))) => (block, scene),
+        _ => (4, data::load_scene_from(&arc, 4, None, None)?),
+    };
     let mut editor = editor::Editor::new(&arc, block)?;
     editor.set_tileset(scene.tileset);
     viewer::Viewer::new(state, sango, scene.textures, editor, format!("Block {block}"), arc)
@@ -263,3 +267,6 @@ mod test {
         assert_eq!(nodes[3].name, 10);
     }
 }
+
+// The name of a new map in the list of the plugin: the page Map Data changes it too.
+pub use events::rename_map;

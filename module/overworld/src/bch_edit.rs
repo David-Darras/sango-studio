@@ -756,6 +756,26 @@ pub fn add_textures(part: &[u8], blobs: &[TextureBlob]) -> Result<Vec<u8>, Strin
     Ok(out)
 }
 
+/// Gives the first picture of the material `from` the one of the material `like`, in place: only the name that the
+/// material has for it changes.
+pub fn use_texture(part: &mut [u8], from: usize, like: usize) -> Result<(), String> {
+    let (from_at, like_at) = {
+        let b = Builder::new(part)?;
+        let model = b.content_word(b.content_word(0));
+        let count = b.content_word(model + 0x38);
+        if from >= count || like >= count {
+            return Err("no such material".into());
+        }
+        let place = |index: usize| b.content + b.content_word(model + 0x34) + MATERIAL_SIZE * index + 0x1c;
+        (place(from), place(like))
+    };
+    if from_at.max(like_at) + 4 > part.len() {
+        return Err("the material is cut".into());
+    }
+    part.copy_within(like_at..like_at + 4, from_at);
+    Ok(())
+}
+
 /// Takes a material out of a model file, to give it to another one.
 pub fn read_material(part: &[u8], index: usize) -> Result<MaterialBlob, String> {
     let b = Builder::new(part)?;
@@ -813,6 +833,68 @@ pub fn read_material(part: &[u8], index: usize) -> Result<MaterialBlob, String> 
         commands,
         second_words,
     })
+}
+
+/// The kinds of the entries whose word is a place in the raw data: the vertices and the indices.
+const RAW_KINDS: [u8; 4] = [0x26, INDEX16, INDEX8, 0x2e];
+
+/// The model file without the data that no object draws from: each change of an object writes new data at the end and
+/// leaves the old one, and the game has little room for a block. None when nothing can be taken away, or when the
+/// file points into its raw data in a way that the tool does not know.
+pub fn compact(part: &[u8]) -> Result<Option<Vec<u8>>, String> {
+    let b = Builder::new(part)?;
+    // The data that is drawn from: where it starts in the raw data, and its length.
+    let mut used: std::collections::BTreeMap<usize, usize> = Default::default();
+    for mesh in crate::bch::Bch::parse(part)?.meshes_with_faces()? {
+        let stride: usize = mesh.places.layout.split(':').next().and_then(|s| s.parse().ok()).ok_or("a mesh has no layout")?;
+        for (at, length) in [(mesh.places.vertices_at, mesh.positions.len() * stride), (mesh.places.indices_at, mesh.indices.len() * mesh.places.index_width)] {
+            let start = at.checked_sub(b.raw).ok_or("data outside of the raw data")?;
+            let known = used.entry(start).or_insert(0);
+            *known = (*known).max(length);
+        }
+    }
+    let mut pointers = Vec::new();
+    for &e in &b.entries {
+        let kind = (e >> 25) as u8;
+        if kind < 0x24 {
+            continue;
+        }
+        if !RAW_KINDS.contains(&kind) {
+            return Ok(None);
+        }
+        let at = b.commands + place_of(e);
+        let word = read(part, at);
+        if !used.contains_key(&(word & 0x7fff_ffff)) {
+            return Ok(None);
+        }
+        pointers.push((at, word));
+    }
+    let mut raw = Vec::new();
+    let mut moved = std::collections::HashMap::new();
+    for (&start, &length) in &used {
+        raw.resize(align(raw.len(), 16), 0);
+        moved.insert(start, raw.len());
+        // A mesh without a triangle keeps a place that exists.
+        let length = length.max(16);
+        raw.extend_from_slice(part.get(b.raw + start..(b.raw + start + length).min(b.raw_ext)).ok_or("data outside of the raw data")?);
+    }
+    if align(raw.len(), ALIGNMENT) >= align(read(part, 44), ALIGNMENT) {
+        return Ok(None);
+    }
+    let mut out = part[..b.raw].to_vec();
+    for (at, word) in pointers {
+        write(&mut out, at, moved[&(word & 0x7fff_ffff)] | (word & 0x8000_0000));
+    }
+    let raw_length = raw.len();
+    out.extend_from_slice(&raw);
+    out.resize(align(out.len(), ALIGNMENT), 0);
+    let reloc = out.len();
+    out.extend_from_slice(part.get(b.reloc..b.reloc + read(part, 52)).ok_or("the table of relocation is cut")?);
+    out.resize(align(out.len(), ALIGNMENT), 0);
+    write(&mut out, 24, reloc);
+    write(&mut out, 28, reloc);
+    write(&mut out, 44, raw_length);
+    Ok(Some(out))
 }
 
 fn to_bytes(words: &[u32]) -> Vec<u8> {

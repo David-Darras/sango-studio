@@ -423,7 +423,7 @@ pub fn maps_of_block(arc_dir: &str, block: usize) -> Result<Vec<MapAt>, String> 
     let matrices = garc::read(&crate::garc::locate(arc_dir, crate::garc::Archive::Matrices))?;
     let mut cache: BTreeMap<usize, Option<(usize, usize, Vec<u16>)>> = BTreeMap::new();
     let mut found = Vec::new();
-    for map in 0..maps.len() {
+    for map in 0..MAP_LIMIT {
         let Some(raw) = zone_bytes(&maps, map) else { continue };
         let Ok(parts) = map_parts(&raw) else { continue };
         let Some(settings) = parts.first().filter(|p| p.len() >= 6) else { continue };
@@ -448,7 +448,7 @@ pub struct WorldInfo {
 pub fn list_worlds(arc_dir: &str) -> Result<Vec<WorldInfo>, String> {
     let maps = garc::read(&crate::garc::locate(arc_dir, crate::garc::Archive::Maps))?;
     let mut by_matrix: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for map in 0..maps.len() {
+    for map in 0..MAP_LIMIT {
         let Some(raw) = zone_bytes(&maps, map) else { continue };
         let Ok(parts) = map_parts(&raw) else { continue };
         let Some(settings) = parts.first().filter(|p| p.len() >= 6) else { continue };
@@ -529,10 +529,17 @@ pub fn write_matrix_override(arc_dir: &str, sd_dir: &str, matrix: usize, layout:
     Ok(format!("{} ({} bytes)", path.display(), bytes.len()))
 }
 
-/// The maps (zones) that no real world uses: the ones of the test world (matrix 0), which a new
-/// map can take. Those that the tool already took are left out by the caller.
-pub fn recyclable_zones(arc_dir: &str) -> Vec<usize> {
-    maps_of_matrix(arc_dir, 0).unwrap_or_default()
+/// The number of the first map that a new map can have: the archive of the maps has the maps 0 to 535, then the table of the
+/// settings of all the maps (file 536) and one more file.
+pub const FIRST_NEW_MAP: usize = 538;
+/// One more than the number of the last map: the table of the settings of the maps has room for so many maps, and the plugin
+/// patches the game to accept them.
+pub const MAP_LIMIT: usize = 1024;
+
+/// The numbers for a new map, in the order in which they are taken: the ones after the maps of the game.
+pub fn new_map_numbers(sd_dir: &str) -> Vec<usize> {
+    let zone = crate::plugin_dir::maps(sd_dir, "zone");
+    (FIRST_NEW_MAP..MAP_LIMIT).filter(|map| !zone.join(format!("{map}.bin")).exists()).collect()
 }
 
 /// The numbers that a new block can take: first the blocks that only the test world (matrix 0) uses, then the numbers
@@ -555,12 +562,11 @@ pub fn recyclable_blocks(arc_dir: &str) -> Vec<usize> {
     test_world.into_iter().filter(|b| (*b as usize) < GAME_BLOCKS && !real_worlds.contains(b)).map(|b| b as usize).collect()
 }
 
-/// The numbers for a new block, in the order in which they are taken.
-pub fn new_block_numbers(arc_dir: &str, sd_dir: &str) -> Vec<usize> {
+/// The numbers for a new block, in the order in which they are taken: the ones after the last block of the game. A block
+/// of the game is never taken, also not one that only the test world has (block 0 is the one of the first test maps).
+pub fn new_block_numbers(sd_dir: &str) -> Vec<usize> {
     let land = crate::plugin_dir::maps(sd_dir, "land");
-    let mut numbers = recyclable_blocks(arc_dir);
-    numbers.extend((GAME_BLOCKS..BLOCK_NUMBERS_END).filter(|id| !land.join(format!("{id}.bin")).exists()));
-    numbers
+    (GAME_BLOCKS..BLOCK_NUMBERS_END).filter(|id| !land.join(format!("{id}.bin")).exists()).collect()
 }
 
 /// Writes the file of a map (a zone) on the SD card for a map that the tool makes. It is a copy of the
@@ -707,11 +713,53 @@ pub fn write_zone_table(arc_dir: &str, sd_dir: &str, map: usize) -> Result<(), S
         Err(_) if compressed => unpack(game)?,
         Err(_) => game.clone(),
     };
+    // A map after the maps of the game: the table has room for MAP_LIMIT maps (the plugin accepts this size only).
+    if map >= number && table.len() < MAP_LIMIT * SIZE {
+        table.resize(MAP_LIMIT * SIZE, 0);
+    }
     table.get_mut(map * SIZE..(map + 1) * SIZE).ok_or("the table of the maps is too short")?.copy_from_slice(settings);
     let bytes = if compressed { sango_core::lz::compress_lz11(&table) } else { table };
     let path = folder.join(format!("{number}.bin"));
     sango_core::write_whole(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-    crate::edit::write_index(&folder, number, bytes.len())
+    crate::edit::write_index(&folder, number, bytes.len())?;
+    if let Some(name) = english_place_name(arc_dir, sd_dir, usize::from(u16_at(settings, 28) & 0x3ff)) {
+        put_map_name(&folder, map, &name)?;
+    }
+    Ok(())
+}
+
+/// The list of the names of the new maps (`<map>,<name>`) in the folder `zone`: the plugin shows these names in its list
+/// of the maps, in place of the name of the map of the game that had the number.
+const MAP_NAMES: &str = "names.csv";
+
+fn put_map_name(folder: &std::path::Path, map: usize, name: &str) -> Result<(), String> {
+    let path = folder.join(MAP_NAMES);
+    let start = format!("{map},");
+    let mut lines: Vec<String> = std::fs::read_to_string(&path).unwrap_or_default().lines().filter(|l| !l.starts_with(&start)).map(str::to_string).collect();
+    lines.push(format!("{start}{name}"));
+    sango_core::write_whole(&path, (lines.join("\n") + "\n").as_bytes()).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Changes the name of a new map in the list of the plugin. A map that is not in the list stays out of it.
+pub fn rename_map(folder: &std::path::Path, map: usize, name: &str) -> Result<(), String> {
+    let list = std::fs::read_to_string(folder.join(MAP_NAMES)).unwrap_or_default();
+    if list.lines().any(|l| l.starts_with(&format!("{map},"))) {
+        put_map_name(folder, map, name)?;
+    }
+    Ok(())
+}
+
+/// The English place name of a line: the file of the SD card, else the one of the game.
+fn english_place_name(arc_dir: &str, sd_dir: &str, line: usize) -> Option<String> {
+    use sango_core::text::{sd_path, TextFile, LANGUAGES};
+    const ENGLISH: usize = 2;
+    let on_card = sango_core::SdCard::open(sd_dir).ok().and_then(|sd| sd.read(&sd_path(ENGLISH, PLACE_NAMES)));
+    let bytes = on_card.or_else(|| {
+        let dump = sango_core::Dump::open(arc_dir).ok()?;
+        let garc = sango_core::Garc::open(&dump.archive(LANGUAGES[ENGLISH].archive)).ok()?;
+        garc.first_file(PLACE_NAMES).map(<[u8]>::to_vec)
+    })?;
+    TextFile::from_bytes(&bytes).ok()?.text(line).filter(|name| !name.is_empty())
 }
 
 /// Gives a matrix its blocks of the game again.
@@ -765,7 +813,7 @@ pub fn blocks_of_map(arc_dir: &str, matrix: usize, map: usize) -> Vec<usize> {
 pub fn maps_of_matrix(arc_dir: &str, matrix: usize) -> Result<Vec<usize>, String> {
     let maps = garc::read(&crate::garc::locate(arc_dir, crate::garc::Archive::Maps))?;
     let mut found = Vec::new();
-    for map in 0..maps.len() {
+    for map in 0..MAP_LIMIT {
         let Some(raw) = zone_bytes(&maps, map) else { continue };
         let Ok(parts) = map_parts(&raw) else { continue };
         if parts.first().filter(|p| p.len() >= 6).map_or(false, |p| u16_at(p, 4) as usize == matrix) {
@@ -1231,14 +1279,14 @@ mod new_block_test {
     fn a_new_block_is_read_from_the_sd_card() {
         let Ok(dir) = std::env::var("SANGO_DUMP") else { return };
         let sd = std::env::temp_dir().join(format!("sango_new_block_{}", std::process::id()));
-        let numbers = new_block_numbers(&dir, sd.to_str().unwrap());
-        assert_eq!(numbers[..3], [0, GAME_BLOCKS, GAME_BLOCKS + 1]);
+        let numbers = new_block_numbers(sd.to_str().unwrap());
+        assert_eq!(numbers[..2], [GAME_BLOCKS, GAME_BLOCKS + 1]);
         let mut copy = crate::edit::EditableBlock::load_game(&dir, 1).unwrap();
         copy.id = GAME_BLOCKS;
         let file = copy.save(sd.to_str().unwrap()).unwrap();
         let again = crate::edit::EditableBlock::from_file(&file, GAME_BLOCKS).unwrap();
         assert_eq!(again.to_bytes().unwrap(), copy.to_bytes().unwrap());
-        assert!(!new_block_numbers(&dir, sd.to_str().unwrap()).contains(&GAME_BLOCKS));
+        assert!(!new_block_numbers(sd.to_str().unwrap()).contains(&GAME_BLOCKS));
         std::fs::remove_dir_all(sd).unwrap();
     }
 }
@@ -1259,5 +1307,32 @@ mod place_name_tests {
             assert_eq!((file.len(), file.text(line).as_deref()), (6, Some("Route 1")));
         }
         assert_eq!(super::place_name_line(&mut files, "Route 1").unwrap(), 4);
+    }
+}
+
+#[cfg(test)]
+mod map_after_the_game_test {
+    use super::*;
+
+    /// With the dump of the game: a map after the maps of the game has its file, and the table of the settings grows to the
+    /// size that the plugin accepts.
+    #[test]
+    fn a_map_after_the_game_makes_the_table_grow() {
+        let Ok(dir) = std::env::var("SANGO_DUMP") else { return };
+        let sd = std::env::temp_dir().join(format!("sango_new_map_{}", std::process::id()));
+        let sd_text = sd.to_str().unwrap();
+        assert_eq!(new_map_numbers(sd_text)[0], FIRST_NEW_MAP);
+        write_zone_pack(&dir, sd_text, FIRST_NEW_MAP, 6, 6, &MapEvents::default()).unwrap();
+        write_zone_table(&dir, sd_text, FIRST_NEW_MAP).unwrap();
+        let table = std::fs::read(sd.join("zone/536.bin")).unwrap();
+        assert_eq!(table.len(), MAP_LIMIT * 56);
+        let pack = unpack(&std::fs::read(sd.join("zone/538.bin")).unwrap()).unwrap();
+        let (_, parts) = sango_core::bundle::split(&pack).unwrap();
+        assert_eq!(&table[FIRST_NEW_MAP * 56..FIRST_NEW_MAP * 56 + 56], &parts[0][..56]);
+        // The map before it is the one of the game.
+        assert_eq!(new_map_numbers(sd_text)[0], FIRST_NEW_MAP + 1);
+        let index = std::fs::read(sd.join("zone/index.bin")).unwrap();
+        assert!(sango_core::file_lists::parse_index(&index).unwrap().contains(&(536, (MAP_LIMIT * 56) as u32)));
+        std::fs::remove_dir_all(sd).unwrap();
     }
 }

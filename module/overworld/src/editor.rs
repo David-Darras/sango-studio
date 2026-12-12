@@ -128,6 +128,9 @@ const FLATTEN_MARK: (usize, usize) = (crate::edit::NO_ORIGIN, 2);
 /// The mark of a cluster that takes ledge models away (it holds nothing).
 const LEDGE_ERASER: (usize, usize) = (crate::edit::NO_ORIGIN, 1);
 
+/// The mark of a cluster that makes the grass of the ground plain (it holds nothing).
+const PLAIN_MARK: (usize, usize) = (crate::edit::NO_ORIGIN, 4);
+
 /// True when an object is made of tall grass only (or of nothing).
 fn grass_only(object: &Portable) -> bool {
     object.parts.iter().all(|p| is_grass_material(&p.material))
@@ -680,7 +683,9 @@ impl Editor {
         let mut lifts: Vec<((usize, usize), f32)> = Vec::new();
         for i in self.instances.iter().filter(|i| i.copy && !i.deleted) {
             if let Some(cell) = i.replaces {
-                if self.cluster_is_flatten(i.cluster) {
+                if self.cluster_is_plain(i.cluster) {
+                    block.plain_ground()?;
+                } else if self.cluster_is_flatten(i.cluster) {
                     flatten = true;
                 } else if self.cluster_is_raise(i.cluster) {
                     lifts.push((cell, i.offset[1]));
@@ -1331,7 +1336,8 @@ impl Editor {
     /// Says whether the block has, for each piece of an object, a mesh with
     /// the same shape of vertices (needed to add the piece).
     pub fn has_layouts(&self, object: &Portable) -> bool {
-        object.parts.iter().all(|p| self.original.meshes.iter().any(|(part, m)| *part == 1 && m.places.layout == p.layout))
+        // A piece whose material the block has can take the shape of its mesh.
+        object.parts.iter().all(|p| self.original.meshes.iter().any(|(part, m)| *part == 1 && (m.places.layout == p.layout || m.material == p.material)))
     }
 
     /// Says whether this block can take an object from a block.
@@ -1452,6 +1458,8 @@ impl Editor {
             for part in object.parts.iter_mut().filter(|p| is_grass_material(&p.material)) {
                 part.material = name.clone();
             }
+            // The grass of some blocks has a normal at each vertex, the grass of others has none.
+            self.original.fit(&mut object);
         }
         let new_grass = grass_only(&object);
         // The grass has to go in a mesh of grass that the block has. A tile of ground that the
@@ -1511,7 +1519,7 @@ impl Editor {
 
     /// True when the cluster is made of tall grass only (or of nothing).
     fn cluster_is_grass(&self, cluster: usize) -> bool {
-        self.clusters[cluster].foreign.as_ref().map_or(false, |o| grass_only(o) && o.origin != LEDGE_ERASER && o.origin != FLATTEN_MARK && o.origin != RAISE_MARK)
+        self.clusters[cluster].foreign.as_ref().map_or(false, |o| grass_only(o) && o.origin != LEDGE_ERASER && o.origin != FLATTEN_MARK && o.origin != RAISE_MARK && o.origin != PLAIN_MARK)
     }
 
     fn cluster_is_raise(&self, cluster: usize) -> bool {
@@ -1543,6 +1551,28 @@ impl Editor {
                 }
             }
         })
+    }
+
+    fn cluster_is_plain(&self, cluster: usize) -> bool {
+        self.clusters[cluster].foreign.as_ref().is_some_and(|o| o.parts.is_empty() && o.origin == PLAIN_MARK)
+    }
+
+    /// Makes the grass of the whole block one plain light grass (one step for the undo), see
+    /// `EditableBlock::plain_ground`. What is drawn afterwards keeps its own colors.
+    pub fn plain_ground(&mut self) -> Result<(), String> {
+        if self.instances.iter().any(|i| i.copy && !i.deleted && self.cluster_is_plain(i.cluster)) {
+            return Ok(());
+        }
+        // Fails here, with its reason, on a block that does not have this grass.
+        self.original.clone().plain_ground()?;
+        let cluster = self.clusters.len();
+        let nothing = Portable { origin: PLAIN_MARK, low: [0.0; 3], high: [0.0; 3], parts: Vec::new() };
+        self.clusters.push(Cluster { parts: Vec::new(), low: [0.0; 3], high: [0.0; 3], foreign: Some(nothing) });
+        let result = self.change(|v| v.push(Instance { cluster, offset: [0.0; 3], yaw: 0.0, copy: true, deleted: false, only: None, replaces: Some((usize::MAX, 0)) }));
+        if result.is_err() {
+            self.clusters.pop();
+        }
+        result
     }
 
     fn cluster_is_flatten(&self, cluster: usize) -> bool {
@@ -2079,11 +2109,22 @@ impl Editor {
         let path = self.built.save(Path::new(out_dir).to_str().unwrap_or(out_dir))?;
         let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         let mut message = format!("written {} ({} bytes)", path.display(), size);
-        if let (Some(tileset), false) = (self.tileset, self.pictures.is_empty()) {
+        let loaded = self.built.compacted_pack()?.len();
+        if loaded >= BLOCK_ROOM {
+            message = format!("TOO BIG FOR THE GAME, it will freeze: this block takes {} KB and the game has room for {} KB. Take objects or tall grass away. {message}", loaded / 1024, BLOCK_ROOM / 1024);
+        }
+        // Only the pictures that something of the block still shows: an object that was deleted leaves none.
+        let shown: std::collections::HashSet<&str> = self.built.meshes.iter().filter(|(_, m)| !m.indices.is_empty()).map(|(_, m)| m.texture.as_str()).collect();
+        let wanted: Vec<crate::bch_edit::TextureBlob> = self.pictures.iter().filter(|p| shown.contains(p.name.as_str())).cloned().collect();
+        if let Some(tileset) = self.tileset {
+            if drop_unused_pictures(&self.arc_dir, out_dir, tileset)? {
+                message += &format!("; tileset {tileset} is back to the one of the game, no block uses the added pictures");
+            }
+        }
+        if let (Some(tileset), false) = (self.tileset, wanted.is_empty()) {
             let (pack, compressed) = crate::data::tileset_pack_with_sd(&self.arc_dir, out_dir, tileset)?;
             let (_, parts) = sango_core::bundle::split(&pack)?;
             let part = parts.get(crate::data::TILESET_PICTURES).ok_or("the tileset has no pictures")?;
-            let wanted: Vec<crate::bch_edit::TextureBlob> = self.pictures.clone();
             let bigger = crate::bch_edit::add_textures(part, &wanted)?;
             if bigger.len() != part.len() {
                 let mut padded = bigger;
@@ -2101,8 +2142,139 @@ impl Editor {
     }
 }
 
+/// The room that the game has for a block of the overworld, once it is not compressed.
+const BLOCK_ROOM: usize = 0x10_0000;
+
+/// Takes away the tileset that the tool wrote on the SD card when no block of the SD card shows one of the pictures
+/// that it adds: more pictures than the game has can make it freeze. True when the file was taken away. A tileset whose
+/// other parts are not the ones of the game, or that lacks a picture of the game, is kept.
+fn drop_unused_pictures(arc_dir: &str, out_dir: &str, tileset: usize) -> Result<bool, String> {
+    let folder = crate::plugin_dir::maps(out_dir, "area");
+    let file = folder.join(format!("{tileset}.bin"));
+    if !file.is_file() {
+        return Ok(false);
+    }
+    let ours_pack = crate::data::tileset_pack_with_sd(arc_dir, out_dir, tileset)?.0;
+    let game_pack = crate::data::tileset_pack(arc_dir, tileset)?.0;
+    let (_, ours) = sango_core::bundle::split(&ours_pack)?;
+    let (_, game) = sango_core::bundle::split(&game_pack)?;
+    let pictures = crate::data::TILESET_PICTURES;
+    if ours.len() != game.len() || ours.iter().zip(&game).enumerate().any(|(i, (a, b))| i != pictures && a != b) {
+        return Ok(false);
+    }
+    let names = |part: &[u8]| Ok::<_, String>(crate::bch::Bch::parse(part)?.textures()?.into_iter().map(|t| t.name).collect::<std::collections::HashSet<String>>());
+    let (mine, theirs) = (names(&ours[pictures])?, names(&game[pictures])?);
+    if !theirs.is_subset(&mine) {
+        return Ok(false);
+    }
+    let added: std::collections::HashSet<&String> = mine.difference(&theirs).collect();
+    let blocks = std::fs::read_dir(crate::plugin_dir::maps(out_dir, "land")).map_err(|e| e.to_string())?;
+    for path in blocks.flatten().map(|entry| entry.path()) {
+        if path.file_name().is_some_and(|n| n == "index.bin") || path.extension().is_none_or(|e| e != "bin") {
+            continue;
+        }
+        let block = crate::edit::EditableBlock::from_file(&path, 0)?;
+        if block.meshes.iter().any(|(_, m)| !m.indices.is_empty() && added.contains(&m.texture)) {
+            return Ok(false);
+        }
+    }
+    std::fs::remove_file(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    crate::edit::remove_index(&folder, tileset)?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_was_deleted_is_not_an_object_when_the_block_is_opened_again() {
+        let Ok(dir) = std::env::var("SANGO_DUMP") else { return };
+        let count = |e: &super::Editor| e.instances.iter().filter(|i| !i.deleted && i.replaces.is_none()).count();
+        let mut editor = (0..857).filter_map(|id| super::Editor::new_from_game(&dir, id).ok()).find(|e| count(e) > 5).unwrap();
+        let block = editor.block_id();
+        let all: std::collections::HashSet<(usize, usize)> = (0..40).flat_map(|c| (0..40).map(move |r| (c, r))).collect();
+        editor.erase_tiles(&all).unwrap();
+        let left = count(&editor);
+        let file = std::env::temp_dir().join("sango_deleted_objects.bin");
+        std::fs::write(&file, editor.built.to_bytes().unwrap()).unwrap();
+        let again = crate::edit::EditableBlock::from_file(&file, block).unwrap();
+        let again = super::Editor::from_block(again, &dir, false).unwrap();
+        assert!(count(&again) <= left, "{} objects for {left}", count(&again));
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn a_tileset_whose_added_pictures_no_block_shows_goes_back_to_the_game() {
+        let Ok(dir) = std::env::var("SANGO_DUMP") else { return };
+        let out = std::env::temp_dir().join("sango_unused_pictures");
+        let _ = std::fs::remove_dir_all(&out);
+        let out_dir = out.to_str().unwrap();
+        let (area, land) = (crate::plugin_dir::maps(out_dir, "area"), crate::plugin_dir::maps(out_dir, "land"));
+        std::fs::create_dir_all(&area).unwrap();
+        std::fs::create_dir_all(&land).unwrap();
+        // The tileset of the game with one picture of another tileset.
+        let (pack, _) = crate::data::tileset_pack(&dir, 8).unwrap();
+        let (_, parts) = sango_core::bundle::split(&pack).unwrap();
+        let part = &parts[crate::data::TILESET_PICTURES];
+        let have = crate::data::tileset_textures(&dir, 8).unwrap();
+        let other = crate::data::tileset_textures(&dir, 11).unwrap().into_keys().find(|name| !have.contains_key(name)).unwrap();
+        let mut bigger = crate::bch_edit::add_textures(part, &crate::data::tileset_texture_blobs(&dir, 11, &[other]).unwrap()).unwrap();
+        bigger.resize(bigger.len().div_ceil(sango_core::bundle::ALIGNMENT) * sango_core::bundle::ALIGNMENT, 0);
+        let made = sango_core::bundle::replace_part(&pack, crate::data::TILESET_PICTURES, &bigger).unwrap();
+        std::fs::write(area.join("8.bin"), &made).unwrap();
+        crate::edit::write_index(&area, 8, made.len()).unwrap();
+        assert!(super::drop_unused_pictures(&dir, out_dir, 8).unwrap());
+        assert!(!area.join("8.bin").exists() && !area.join("index.bin").exists());
+        let _ = std::fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn tall_grass_takes_the_shape_of_the_grass_of_the_block() {
+        let Ok(dir) = std::env::var("SANGO_DUMP") else { return };
+        let grass = |e: &super::Editor| e.meshes().iter().filter(|(_, m)| is_grass_material(&m.material)).map(|(_, m)| m.indices.len() / 3).sum::<usize>();
+        let layout = |e: &super::Editor| e.meshes().iter().find(|(_, m)| is_grass_material(&m.material)).map(|(_, m)| m.places.layout.clone());
+        let blocks = || (0..857).filter_map(|id| super::Editor::new_from_game(&dir, id).ok());
+        let sample = blocks().find_map(|e| e.grass_sample()).unwrap();
+        // A block whose grass is made another way than the one of the sample.
+        let mut editor = blocks().find(|e| layout(e).is_some_and(|l| l != sample.parts[0].layout)).unwrap();
+        let before = grass(&editor);
+        editor.stamp_grass(Some(&sample), 20, 20, 0.0).unwrap();
+        assert!(grass(&editor) > before);
+    }
+
+    #[test]
+    fn the_plain_grass_removes_the_shade_and_can_be_undone() {
+        let Ok(dir) = std::env::var("SANGO_DUMP") else { return };
+        // The first block of the game whose grass has shade painted on it.
+        let shaded = |editor: &super::Editor| editor.meshes().iter().any(|(_, m)| m.texture == "chip_kusa_a" && !m.indices.is_empty() && m.colors.iter().any(|&c| c != [255; 4]));
+        let has_pale = |editor: &super::Editor| editor.meshes().iter().any(|(_, m)| m.texture == "chip_kusa_b" && !m.indices.is_empty());
+        let mut editor = (0..400).filter_map(|block| super::Editor::new_from_game(&dir, block).ok()).find(|e| shaded(e) && has_pale(e)).unwrap();
+        let pale = editor.meshes().iter().filter(|(_, m)| m.texture == "chip_kusa_b").map(|(_, m)| m.positions.len()).sum::<usize>();
+        assert!(pale > 0);
+        let grass = |editor: &super::Editor| editor.meshes().iter().filter(|(_, m)| m.texture == "chip_kusa_a").flat_map(|(_, m)| m.colors.clone()).collect::<Vec<_>>();
+        let before = grass(&editor);
+        assert!(before.iter().any(|&c| c != [255; 4]));
+        editor.plain_ground().unwrap();
+        assert!(grass(&editor).iter().all(|&c| c == [255; 4]));
+        assert!(!has_pale(&editor));
+        assert!(editor.pending());
+        // The file that is written says the same: the patches are grass, with the picture placed as around them.
+        let out = std::env::temp_dir().join(format!("sango-plain-{}", std::process::id()));
+        let block = editor.block_id();
+        let file = editor.export_as(out.to_str().unwrap(), block).unwrap();
+        let saved = crate::edit::EditableBlock::from_file(&file, block).unwrap();
+        let _ = std::fs::remove_dir_all(&out);
+        assert!(saved.meshes.iter().all(|(_, m)| m.texture != "chip_kusa_b" || m.indices.is_empty()));
+        let mut seen = Vec::new();
+        for (_, m) in saved.meshes.iter().filter(|(_, m)| m.texture == "chip_kusa_a" && !m.indices.is_empty()) {
+            // The number of repeats of the picture for one unit of the ground, the same on every grass mesh.
+            let (a, b) = (m.indices[0] as usize, m.indices.iter().map(|&i| i as usize).find(|&i| (m.positions[i][0] - m.positions[m.indices[0] as usize][0]).abs() > 1.0).unwrap());
+            seen.push((m.uvs[b][0] - m.uvs[a][0]) / (m.positions[b][0] - m.positions[a][0]));
+        }
+        assert!(seen.len() > 1 && seen.iter().all(|s| (s - seen[0]).abs() < 0.001), "{seen:?}");
+        editor.undo().unwrap();
+        assert_eq!(grass(&editor), before);
+    }
+
     use super::*;
 
     /// Where a vertex is, for the turn and the offset of an instance.

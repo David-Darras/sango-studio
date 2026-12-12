@@ -912,3 +912,41 @@ pub const MAP_NAMES: [&str; 536] = [
     "Sootopolis City C",
     "Soaring In The Sky",
 ];
+
+/// The names of the new maps (the file `names.csv` of the folder `zone`), read again at most once a second.
+static NEW_NAMES: std::sync::Mutex<Option<(std::time::Instant, std::collections::HashMap<usize, String>)>> = std::sync::Mutex::new(None);
+
+/// The name of a map: the one of the list of the game, or the one that the tool gave to a new map that has this number.
+pub fn map_name(map: usize) -> String {
+    let own = NEW_NAMES.lock().ok().and_then(|mut slot| {
+        let old = slot.as_ref().is_none_or(|(at, _)| at.elapsed() > std::time::Duration::from_secs(1));
+        if old {
+            let list = std::fs::read_to_string(crate::plugin_dir::maps("", "zone").join("names.csv")).unwrap_or_default();
+            let names = list.lines().filter_map(|l| l.split_once(',')).filter_map(|(m, name)| Some((m.trim().parse().ok()?, name.to_string()))).collect();
+            *slot = Some((std::time::Instant::now(), names));
+        }
+        slot.as_ref().and_then(|(_, names)| names.get(&map).cloned())
+    });
+    own.unwrap_or_else(|| MAP_NAMES.get(map).map_or_else(|| format!("Map {map}"), |name| name.to_string()))
+}
+
+/// The maps that Sango Studio made: the files of the maps of the SD card (the folder `overworld/zone`) with a number after the
+/// ones of the game.
+pub fn made_maps(zone_folder: &std::path::Path) -> Vec<usize> {
+    let Ok(entries) = std::fs::read_dir(zone_folder) else { return Vec::new() };
+    let mut found: Vec<usize> = entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str().and_then(|name| name.strip_suffix(".bin")).and_then(|n| n.parse().ok()))
+        .filter(|&map| (crate::events::FIRST_NEW_MAP..crate::events::MAP_LIMIT).contains(&map))
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+/// The numbers of the new maps that have a name in `names.csv`, after the maps of the game.
+pub fn new_map_numbers() -> Vec<usize> {
+    let _ = map_name(0);
+    let mut found: Vec<usize> = NEW_NAMES.lock().ok().and_then(|slot| slot.as_ref().map(|(_, names)| names.keys().copied().filter(|&m| m >= MAP_NAMES.len()).collect())).unwrap_or_default();
+    found.sort_unstable();
+    found
+}
