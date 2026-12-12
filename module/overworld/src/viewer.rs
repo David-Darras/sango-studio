@@ -1191,7 +1191,6 @@ pub struct Viewer {
     /// The grid of the world changed and is not written yet.
     matrix_dirty: bool,
     /// Fill: only the tiles that are free to walk.
-    fill_free_only: bool,
     /// The event that was copied (Ctrl+C with an event selected).
     event_clip: Option<events_view::EventClip>,
     /// What goes with the object that was copied out (its door...), and with the one that is being placed.
@@ -1201,8 +1200,6 @@ pub struct Viewer {
     favorites: std::collections::HashSet<String>,
     /// True while the tool of the ground tiles works.
     ground_mode: bool,
-    /// The next click on the map copies the ground tile under it into the catalogue.
-    take_tile: bool,
     /// In the question before clearing a block: free the blocked tiles too.
     clear_blocked: bool,
     /// The tileset to use for the next block that opens (the one of the world).
@@ -1231,19 +1228,13 @@ pub struct Viewer {
     cam_goal: Option<CamGoal>,
     help_open: bool,
     confirm: Option<Confirm>,
-    show_inspector: bool,
     models: crate::models::ModelBank,
     npcs: events_view::NpcPanel,
-    /// The catalogue of the ground tiles.
-    tile_catalog: CatalogPanel,
     /// True when the panel shows the tiles.
-    tile_tab: bool,
     /// The tool that draws the map from above.
     draw: draw::DrawState,
     /// True when the panel shows the characters (NPCs).
     npc_tab: bool,
-    /// The tile of the catalogue that a click puts on the ground.
-    stamp: Option<usize>,
     /// The other blocks of the world that were opened: they keep their changes
     /// until the user writes them (the block that is open is `editor`).
     world: HashMap<usize, Editor>,
@@ -1286,8 +1277,6 @@ struct CatalogPanel {
     /// For each entry: can this block take it? (None until computed.)
     fits: Option<Vec<bool>>,
     /// Tiles: show only those that can fill the whole block.
-    fill_only: bool,
-    fill_fits: Option<Vec<bool>>,
     /// Show only the starred entries.
     fav_only: bool,
     /// The entries that the user made (from the map): their places in `entries`.
@@ -1301,8 +1290,8 @@ fn config_dir() -> std::path::PathBuf {
 }
 
 /// The key of an entry of the catalogue in the list of the stars.
-fn fav_key(tiles: bool, entry: &crate::catalog::Entry) -> String {
-    format!("{}|{}|{}|{}", if tiles { 't' } else { 'o' }, entry.name, entry.donor, entry.occurrences)
+fn fav_key(entry: &crate::catalog::Entry) -> String {
+    format!("o|{}|{}|{}", entry.name, entry.donor, entry.occurrences)
 }
 
 fn load_favorites() -> std::collections::HashSet<String> {
@@ -1317,20 +1306,20 @@ fn save_favorites(set: &std::collections::HashSet<String>) {
 }
 
 /// The file of the entries that the user made.
-fn mine_path(tiles: bool) -> std::path::PathBuf {
-    config_dir().join(if tiles { "mine_tiles.bin" } else { "mine_objects.bin" })
+fn mine_path() -> std::path::PathBuf {
+    config_dir().join("mine_objects.bin")
 }
 
-fn save_mine(tiles: bool, panel: &CatalogPanel) {
+fn save_mine(panel: &CatalogPanel) {
     let list: Vec<crate::catalog::Entry> = panel.mine.iter().filter_map(|&i| panel.entries.get(i).cloned()).collect();
     let _ = std::fs::create_dir_all(config_dir());
-    let _ = crate::catalog::save(&list, &mine_path(tiles));
+    let _ = crate::catalog::save(&list, &mine_path());
 }
 
 /// The file where the catalogue is kept, outside the project: it holds data
 /// of the game.
-fn catalog_path(tiles: bool) -> std::path::PathBuf {
-    crate::config::folder().join(if tiles { "tiles.bin" } else { "catalog.bin" })
+fn catalog_path() -> std::path::PathBuf {
+    crate::config::folder().join("catalog.bin")
 }
 
 /// Says whether a model is a piece of the ground (a border, a shadow, a cliff)
@@ -1435,11 +1424,9 @@ impl Viewer {
             scripts: Default::default(),
             script_sel: 0,
             scripts_dirty: false,
-            fill_free_only: true,
             placing_imported: false,
             pending_extra: None,
             ground_mode: false,
-            take_tile: false,
             hover_event: None,
             history: Vec::new(),
             future: Vec::new(),
@@ -1456,7 +1443,6 @@ impl Viewer {
             cam_goal: None,
             help_open: false,
             confirm: None,
-            show_inspector: true,
             models: {
                 let mut bank = crate::models::ModelBank::new(&arc_for_models);
                 // The models of X and Y for ORAS are in `sango` (or in `sango_off`, when the folder is switched off).
@@ -1468,11 +1454,8 @@ impl Viewer {
             },
             npcs: Default::default(),
             catalog: CatalogPanel { hide_ground: true, only_fit: true, ..Default::default() },
-            tile_catalog: CatalogPanel { only_fit: true, ..Default::default() },
-            tile_tab: false,
             draw: Default::default(),
             npc_tab: false,
-            stamp: None,
             world: HashMap::new(),
             neigh_heights: HashMap::new(),
             grass_tool: None,
@@ -1541,7 +1524,7 @@ impl Viewer {
             .map_or("(choose a world)".to_string(), |a| Self::world_label(a));
         let mut pick: Option<usize> = None;
         ui.horizontal(|ui| {
-            ui.label("World:");
+            ui.label(sango_ui::widget::hint("World"));
             // A list that opens under a button. A click in the search field must not close it:
             // only a click outside, or a choice, does.
             let button = ui.add(egui::Button::new(format!("{selected}   \u{25be}")).min_size(egui::vec2(250.0, 0.0)));
@@ -1612,24 +1595,6 @@ impl Viewer {
         if pick.is_some() {
             self.pending_world = pick;
         }
-    }
-
-    /// The row that says how many blocks of the world are drawn.
-    fn world_blocks_ui(&mut self, ui: &mut egui::Ui) {
-        ui.checkbox(&mut self.ev.only_map, "Only the open map").on_hover_text(events_view::ONLY_MAP_NOTE);
-        ui.add_enabled_ui(!self.ev.only_map, |ui| ui.horizontal(|ui| {
-            ui.label("Blocks of the world drawn:");
-            let mut radius = self.ev.neigh_radius.min(64);
-            if chrome::spin_with(ui, &mut radius, 0.0, 64.0, |d| d.custom_formatter(|v, _| if v >= 64.0 { "all".to_string() } else { format!("{v}") })) {
-                self.ev.neigh_radius = radius;
-            }
-            if ui.button("All").clicked() {
-                self.ev.neigh_radius = 64;
-            }
-            if ui.button("None").clicked() {
-                self.ev.neigh_radius = 0;
-            }
-        }));
     }
 
     /// Does what the user confirmed.
@@ -1814,7 +1779,6 @@ impl Viewer {
         self.visible.clear();
         self.selected.clear();
         self.placing = false;
-        self.stamp = None;
         self.heights = None;
         self.draw.object = None;
         self.reset_events_state();
@@ -1858,8 +1822,6 @@ impl Viewer {
         self.textures = scene.textures;
         // What the catalogues computed for the block that was open is not true for this one.
         self.catalog.fits = None;
-        self.tile_catalog.fits = None;
-        self.tile_catalog.fill_fits = None;
         // The block that was open waits with its changes. Its events are read again from the files: they are written first.
         if let Err(message) = self.write_events() {
             self.status = format!("Save failed: {message}");
@@ -1950,15 +1912,15 @@ impl Viewer {
     }
 
     /// Adds the entries that the user made (kept in a file) to the catalogue, once.
-    fn ensure_mine(&mut self, tiles: bool) {
-        let panel = if tiles { &mut self.tile_catalog } else { &mut self.catalog };
+    fn ensure_mine(&mut self) {
+        let panel = &mut self.catalog;
         if panel.mine_loaded || panel.entries.is_empty() || panel.building.is_some() {
             return;
         }
         panel.mine_loaded = true;
-        if let Ok(list) = crate::catalog::load(&mine_path(tiles)) {
+        if let Ok(list) = crate::catalog::load(&mine_path()) {
             for entry in list {
-                self.favorites.insert(fav_key(tiles, &entry));
+                self.favorites.insert(fav_key(&entry));
                 panel.mine.push(panel.entries.len());
                 panel.entries.push(entry);
             }
@@ -1967,13 +1929,13 @@ impl Viewer {
     }
 
     /// Puts an entry in the catalogue with a star, and keeps it for the next runs.
-    fn add_mine(&mut self, tiles: bool, entry: crate::catalog::Entry) -> Result<usize, String> {
-        let panel = if tiles { &mut self.tile_catalog } else { &mut self.catalog };
+    fn add_mine(&mut self, entry: crate::catalog::Entry) -> Result<usize, String> {
+        let panel = &mut self.catalog;
         if panel.entries.is_empty() || panel.building.is_some() {
             return Err("the catalogue is not ready: open it (C) and wait for it to load".into());
         }
-        let key = fav_key(tiles, &entry);
-        if let Some(index) = panel.entries.iter().position(|e| fav_key(tiles, e) == key) {
+        let key = fav_key(&entry);
+        if let Some(index) = panel.entries.iter().position(|e| fav_key(e) == key) {
             self.favorites.insert(key);
             save_favorites(&self.favorites);
             return Ok(index);
@@ -1984,7 +1946,7 @@ impl Viewer {
         panel.fits = None;
         self.favorites.insert(key);
         save_favorites(&self.favorites);
-        save_mine(tiles, panel);
+        save_mine(panel);
         Ok(index)
     }
 
@@ -2271,35 +2233,6 @@ impl Viewer {
         }
     }
 
-    /// Puts the armed tile of the catalogue on the tiles of the block.
-    fn fill_block(&mut self, frame: &Frame) {
-        let Some(entry) = self.stamp.and_then(|i| self.tile_catalog.entries.get(i)) else {
-            self.status = "Choose a tile in the catalogue first.".into();
-            return;
-        };
-        let object = entry.portable.clone();
-        let name = entry.name.clone();
-        let (width, height) = self.editor.grid();
-        let corners = self.heights.clone().unwrap_or_else(|| self.ground_heights());
-        let mut cells: Vec<(usize, usize, f32)> = Vec::new();
-        for row in 0..height {
-            for column in 0..width {
-                if self.fill_free_only && self.editor.tiles[row * width + column] >> 24 != 0 {
-                    continue;
-                }
-                let at = |i: usize, j: usize| corners[j * (width + 1) + i];
-                let ground = (at(column, row) + at(column + 1, row) + at(column, row + 1) + at(column + 1, row + 1)) / 4.0;
-                cells.push((column, row, ground));
-            }
-        }
-        self.status = match self.editor.stamp_tiles(object, &cells) {
-            Ok(n) => format!("{n} tiles of the block are now {name}."),
-            Err(message) => format!("Cannot fill: {message}"),
-        };
-        self.selected.clear();
-        self.refresh(frame);
-    }
-
     /// Keeps the selected objects in the catalogue, with a star.
     fn favorite_selection(&mut self) {
         let Some((low, high)) = self.selection_box() else {
@@ -2328,46 +2261,10 @@ impl Viewer {
         let block = self.editor.block_id();
         let tileset = self.ev.at().and_then(|at| crate::events::map_tileset(&self.arc_dir, at.map));
         let entry = crate::catalog::Entry { name: names.join(" + "), portable, preview, tileset, donor: block, occurrences: 1, variants: 1, blocks: vec![block] };
-        self.status = match self.add_mine(false, entry) {
+        self.status = match self.add_mine(entry) {
             Ok(_) => "The object is in the catalogue with a star (Catalogue > Objects, \u{2605} only).".into(),
             Err(message) => format!("Cannot keep it: {message}"),
         };
-    }
-
-    /// Copies the ground tile under a point into the catalogue (with a star) and arms it.
-    fn take_tile_at(&mut self, point: Vec3) {
-        let (column, row) = (((point.x + BLOCK_HALF) / TILE).floor() as i32, ((point.z + BLOCK_HALF) / TILE).floor() as i32);
-        let objects = self.editor.tile_objects(false);
-        let cell = |v: f32| ((v + BLOCK_HALF) / TILE).floor() as i32;
-        let found = objects.iter().enumerate().find(|(_, o)| (cell((o.low[0] + o.high[0]) / 2.0), cell((o.low[2] + o.high[2]) / 2.0)) == (column, row));
-        let Some((index, object)) = found else {
-            self.status = "There is no ground tile here to copy.".into();
-            return;
-        };
-        let preview = self.editor.preview_of(object);
-        let portable = match self.editor.portable_of_catalog(object, index) {
-            Ok(portable) if portable.parts.iter().all(|p| p.blob.is_some()) => portable,
-            Ok(_) => {
-                self.status = "Cannot copy this tile: its material is not known.".into();
-                return;
-            }
-            Err(message) => {
-                self.status = format!("Cannot copy this tile: {message}");
-                return;
-            }
-        };
-        let name = portable.parts.iter().map(|p| p.material.as_str()).collect::<Vec<_>>().join(" + ");
-        let block = self.editor.block_id();
-        let tileset = self.ev.at().and_then(|at| crate::events::map_tileset(&self.arc_dir, at.map));
-        let entry = crate::catalog::Entry { name: name.clone(), portable, preview, tileset, donor: block, occurrences: 1, variants: 1, blocks: vec![block] };
-        match self.add_mine(true, entry) {
-            Ok(slot) => {
-                self.stamp = Some(slot);
-                self.take_tile = false;
-                self.status = format!("Tile {name} copied (with a star in the catalogue). Click the ground to put it.");
-            }
-            Err(message) => self.status = format!("Cannot copy this tile: {message}"),
-        }
     }
 
     /// Empties the open block: the objects, the tall grass and the events of
@@ -2375,7 +2272,6 @@ impl Viewer {
     fn clear_block(&mut self, frame: &Frame) {
         self.selected.clear();
         self.placing = false;
-        self.stamp = None;
         let objects = self.editor.change(|v| {
             for instance in v.iter_mut() {
                 if instance.replaces.is_none() {
@@ -2456,8 +2352,7 @@ impl Viewer {
             self.visible.clear();
             self.selected.clear();
             self.placing = false;
-            self.stamp = None;
-            self.heights = None;
+                self.heights = None;
         }
         Ok(())
     }
@@ -2589,8 +2484,7 @@ impl Viewer {
                 self.visible.clear();
                 self.selected.clear();
                 self.placing = false;
-                self.stamp = None;
-                self.heights = None;
+                        self.heights = None;
                 self.ev.neigh_key = None;
                 self.refresh(frame);
                 self.refresh_neighbours(frame);
@@ -2628,8 +2522,7 @@ impl Viewer {
                 self.visible.clear();
                 self.selected.clear();
                 self.placing = false;
-                self.stamp = None;
-                self.heights = None;
+                        self.heights = None;
                 self.ev.neigh_key = None;
                 self.refresh(frame);
                 self.refresh_neighbours(frame);
@@ -2871,8 +2764,7 @@ impl Viewer {
         if self.events_mode {
             self.selected.clear();
             self.placing = false;
-            self.stamp = None;
-            if self.tile_mode {
+                if self.tile_mode {
                 self.tile_mode = false;
                 self.toggle_tiles(frame);
             }
@@ -2916,7 +2808,7 @@ impl Viewer {
 
     /// A drag that starts on the selection moves it, by whole tiles with the snap. Gives the move when the button is released.
     fn drag_object(&mut self, ctx: &egui::Context, rect: egui::Rect, response: &egui::Response) -> Option<[f32; 3]> {
-        let tool = !self.ground_mode && !self.tile_mode && !self.placing && self.stamp.is_none() && !self.take_tile && self.ev.put.is_none() && !self.ev.moving;
+        let tool = !self.ground_mode && !self.tile_mode && !self.placing && self.ev.put.is_none() && !self.ev.moving;
         let (plain, origin_of_press, down, escape) = ctx.input(|i| (!i.modifiers.shift && !i.modifiers.alt, i.pointer.press_origin(), i.pointer.primary_down(), i.key_pressed(egui::Key::Escape)));
         if tool && plain && response.drag_started_by(egui::PointerButton::Primary) {
             if let (Some(position), Some((low, _))) = (origin_of_press, self.selection_box()) {
@@ -3380,8 +3272,8 @@ impl Viewer {
 
     /// Takes an object of the catalogue into the block. The user then clicks
     /// on the ground to put it down.
-    fn drop_entry(&mut self, tiles: bool, index: usize, frame: &Frame) {
-        let panel = if tiles { &mut self.tile_catalog } else { &mut self.catalog };
+    fn drop_entry(&mut self, index: usize, frame: &Frame) {
+        let panel = &mut self.catalog;
         let Some(entry) = panel.entries.get(index) else { return };
         let object = entry.portable.clone();
         let name = entry.name.clone();
@@ -3412,19 +3304,10 @@ impl Viewer {
                 Err(e) => warning = format!(" Warning: cannot read the pictures ({e}): the game may show a black screen."),
             }
         }
-        if !tiles && self.ground_mode {
+        if self.ground_mode {
             // The tool that draws keeps the object: each drag puts copies of it.
             self.draw.object = Some((object, name.clone()));
             self.status = format!("Object {name}: drag on the map to draw it.{warning}");
-            self.refresh(frame);
-            return;
-        }
-        if tiles {
-            self.draw.object = None;
-            self.stamp = Some(index);
-            self.placing = false;
-            self.selected.clear();
-            self.status = format!("Tile {name}: drag on the map to draw it.{warning}");
             self.refresh(frame);
             return;
         }
@@ -3436,43 +3319,6 @@ impl Viewer {
             self.pending_extra = None;
         }
         self.report(result, &format!("{name}: click on the ground to put it down.{warning}"));
-        self.refresh(frame);
-    }
-
-    /// Puts the tile of the catalogue that is armed on the tile under the click.
-    fn stamp_at(&mut self, point: Vec3, frame: &Frame) {
-        let Some(entry) = self.stamp.and_then(|i| self.tile_catalog.entries.get(i)) else { return };
-        let object = entry.portable.clone();
-        let (column, row) = ((point.x + BLOCK_HALF).div_euclid(TILE), (point.z + BLOCK_HALF).div_euclid(TILE));
-        let (width, height) = self.editor.grid();
-        if column < 0.0 || row < 0.0 || column as usize >= width || row as usize >= height {
-            self.status = "This is outside the block.".into();
-            return;
-        }
-        let has_grass = object.parts.iter().any(|p| crate::editor::is_grass_material(&p.material));
-        let result = self.editor.stamp_tile(object, column as usize, row as usize, Some(point.y));
-        let ok = result.is_ok();
-        self.report(result, &format!("Tile put in ({}, {}).", column as usize, row as usize));
-        if ok {
-            // The encounters follow the picture: a tile with tall grass is a tile of tall grass.
-            let at = row as usize * width + column as usize;
-            let old = self.editor.tiles[at];
-            let is_grass = |v: u32| (31..=37).contains(&(v >> 24));
-            let value = if has_grass {
-                let common = self.editor.tiles.iter().copied().filter(|&v| is_grass(v)).max_by_key(|&v| self.editor.tiles.iter().filter(|&&w| w == v).count());
-                Some(common.unwrap_or((32 << 24) | (self.plain_value() & 0x00FF_FFFF)))
-            } else if is_grass(old) {
-                Some(self.plain_value())
-            } else {
-                None
-            };
-            if let Some(value) = value.filter(|&v| v != old) {
-                self.editor.begin_stroke();
-                self.editor.paint(column as usize, row as usize, 1, value);
-                self.editor.end_stroke();
-                self.status = format!("Tile put in ({}, {}): {}.", column as usize, row as usize, tile_style(value).0);
-            }
-        }
         self.refresh(frame);
     }
 
@@ -3807,47 +3653,35 @@ impl Viewer {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.placing = false;
                 self.placing_imported = false;
-                self.stamp = None;
-                self.pending_extra = None;
-                self.take_tile = false;
+                        self.pending_extra = None;
                 self.selected.clear();
                 self.refresh(frame);
             }
         }
 
-        self.menu_bar(ui, &mut cmd);
-        self.toolbar(ui, &mut cmd);
+        let drawn_changed = self.top_bar(ui, &mut cmd);
         self.status_bar(ui);
 
-        let mut dropped: Option<(bool, usize)> = None;
+        let mut dropped: Option<usize> = None;
         let mut npc_pick: Option<u16> = None;
-        let mut events_changed = false;
-        let fill_now = false;
+        let mut events_changed = drawn_changed;
         let mut create_map_now = false;
 
         self.follow_side_tab();
         if self.catalog_open && !self.npc_tab {
-            self.catalog_start(false);
-            self.ensure_mine(false);
+            self.catalog_start();
+            self.ensure_mine();
         }
         // The side panel is on the right: the 3D view keeps the left and the middle of the page.
-        if self.show_inspector {
+        {
             egui::SidePanel::right("side").frame(chrome::panel_frame()).resizable(true).default_width(400.0).width_range(320.0..=720.0).show_inside(ui, |ui| {
-                // The world, the map and what is drawn come first: they are the same for every tab.
-                self.world_ui(ui);
                 if self.ground_mode {
-                    events_changed |= self.map_choice_ui(ui);
                     self.versions_ui(ui);
                     ui.separator();
                     dropped = self.draw_ui(ctx, ui);
                     return;
                 }
-                let reset = egui::Button::new(egui::RichText::new("Reset the world").color(egui::Color32::from_rgb(230, 120, 110)));
-                if ui.add(reset).on_hover_text("All the maps, all the blocks and the grid of this world go back to the game (asks first)").clicked() {
-                    self.confirm = Some(Confirm::ResetWorld);
-                }
                 self.versions_ui(ui);
-                events_changed |= self.map_choice_ui(ui);
                 ui.add_space(4.0);
                 let tool = self.tool();
                 let names = [if tool == Tool::Properties { "Ground" } else { "Objects" }, "Events", "Catalogue", "World", "Meshes"];
@@ -3868,7 +3702,7 @@ impl Viewer {
                         if self.npc_tab {
                             npc_pick = self.npc_ui(ctx, ui);
                         } else {
-                            dropped = self.catalog_ui(ctx, ui, false).map(|i| (false, i));
+                            dropped = self.catalog_ui(ctx, ui);
                         }
                     }
                     side => {
@@ -3998,6 +3832,8 @@ impl Viewer {
                                     events_changed = self.events_ui(ui);
                                 }
                                 3 => {
+                                    self.block_tools_ui(ui);
+                                    ui.add_space(6.0);
                                     ui.label(chrome::section_title("Grid of the world"));
                                     if self.new_map_ui(ui) {
                                         create_map_now = true;
@@ -4006,6 +3842,10 @@ impl Viewer {
                                     events_changed |= self.matrix_ui(ui);
                                 }
                                 _ => {
+                                    if ui.checkbox(&mut self.show_objects, "Movable objects (marks)").changed() {
+                                        cmd.refresh = true;
+                                    }
+                                    ui.checkbox(&mut self.direct_v, "Pictures: direct V");
                                     egui::CollapsingHeader::new(chrome::section_title("Meshes")).default_open(true).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             if ui.button("All").clicked() {
@@ -4043,13 +3883,10 @@ impl Viewer {
         if events_changed {
             self.refresh_events(frame);
         }
-        if fill_now {
-            self.fill_block(frame);
-        }
         if create_map_now {
             self.create_map(frame);
         }
-        if self.events_mode || self.side_tab == 3 {
+        if drawn_changed || self.events_mode || self.side_tab == 3 {
             self.refresh_neighbours(frame);
         }
 
@@ -4089,7 +3926,7 @@ impl Viewer {
             self.matrix = self.view_matrix(rect);
             self.update_hover(rect, &response);
             let primary_down = ctx.input(|i| i.pointer.primary_down());
-            if (self.ground_mode && !self.take_tile && !self.ev.moving && self.ev.put.is_none()) || self.tile_mode {
+            if (self.ground_mode && !self.ev.moving && self.ev.put.is_none()) || self.tile_mode {
                 let (shift, pressed) = ctx.input(|i| (i.modifiers.shift, i.pointer.primary_pressed()));
                 // With Shift, the left button slides the view.
                 let ray = response.hover_pos().filter(|_| !shift).map(|pos| self.ray(rect, pos));
@@ -4118,8 +3955,8 @@ impl Viewer {
             self.drag_overlay(ui.painter(), rect);
         });
 
-        if let Some((tiles, index)) = dropped {
-            self.drop_entry(tiles, index, frame);
+        if let Some(index) = dropped {
+            self.drop_entry(index, frame);
         }
         if let Some(model) = npc_pick {
             self.arm_npc(model, frame);
@@ -4155,22 +3992,6 @@ impl Viewer {
         if let Some((origin, direction)) = click {
             if self.ev.put.is_some() || self.ev.moving {
                 self.events_click(origin, direction, frame);
-            } else if self.take_tile {
-                if let Some(hit) = self.ground_hit(origin, direction) {
-                    self.take_tile_at(hit.point);
-                }
-            } else if self.stamp.is_some() {
-                let mut origin = origin;
-                let mut hit = self.ground_hit(origin, direction);
-                if hit.is_none() {
-                    if let Some(shift) = self.enter_world_block(origin, direction, frame) {
-                        origin -= shift;
-                        hit = self.ground_hit(origin, direction);
-                    }
-                }
-                if let Some(hit) = hit {
-                    self.stamp_at(hit.point, frame);
-                }
             } else if self.placing {
                 let mut origin = origin;
                 let mut hit = self.ground_hit(origin, direction);
@@ -4331,13 +4152,13 @@ impl Viewer {
 
 impl Viewer {
     /// Reads the catalogue from its file, or starts to build it.
-    fn catalog_start(&mut self, tiles: bool) {
-        let panel = if tiles { &mut self.tile_catalog } else { &mut self.catalog };
+    fn catalog_start(&mut self) {
+        let panel = &mut self.catalog;
         if let Some(building) = &panel.building {
             let finished = building.1.lock().ok().and_then(|mut slot| slot.take());
             match finished {
                 Some(Ok(entries)) => {
-                    let path = catalog_path(tiles);
+                    let path = catalog_path();
                     panel.message = match crate::catalog::save(&entries, &path) {
                         Ok(()) => format!("{} models, kept in {}", entries.len(), path.display()),
                         Err(e) => format!("{} models (cannot keep them: {e})", entries.len()),
@@ -4357,7 +4178,7 @@ impl Viewer {
         if !panel.entries.is_empty() || !panel.message.is_empty() {
             return;
         }
-        match crate::catalog::load(&catalog_path(tiles)) {
+        match crate::catalog::load(&catalog_path()) {
             Ok(entries) => {
                 panel.message = format!("{} models.", entries.len());
                 panel.entries = entries;
@@ -4368,11 +4189,7 @@ impl Viewer {
                 let arc_dir = self.arc_dir.clone();
                 std::thread::spawn(move || {
                     let progress = |block: usize| work.0.store(block, std::sync::atomic::Ordering::Relaxed);
-                    let result = if tiles {
-                        crate::catalog::build_tiles(&arc_dir, None, progress)
-                    } else {
-                        crate::catalog::build(&arc_dir, None, progress)
-                    };
+                    let result = crate::catalog::build(&arc_dir, None, progress);
                     if let Ok(mut slot) = work.1.lock() {
                         *slot = Some(result);
                     }
@@ -4383,13 +4200,12 @@ impl Viewer {
     }
 
     /// The panel of the catalogue. Returns the model that the user clicked.
-    fn catalog_ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, tiles: bool) -> Option<usize> {
+    fn catalog_ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) -> Option<usize> {
         const THUMB: usize = 96;
-        // The tiles that this block can take: its ground meshes have their picture.
         // A model is safe when this block has the shape of its vertices and
         // the tileset of the block has its pictures: else the game shows a black
         // screen or stops.
-        let wanted = if tiles { &self.tile_catalog } else { &self.catalog };
+        let wanted = &self.catalog;
         let need = wanted.only_fit && wanted.fits.as_ref().map_or(true, |f| f.len() != wanted.entries.len());
         let computed: Option<Vec<bool>> = need.then(|| {
             wanted
@@ -4400,14 +4216,8 @@ impl Viewer {
                 })
                 .collect()
         });
-        let need_fill = tiles && wanted.fill_only && wanted.fill_fits.as_ref().map_or(true, |f| f.len() != wanted.entries.len());
-        let (width, height) = self.editor.grid();
-        let fill_computed: Option<Vec<bool>> = need_fill.then(|| wanted.entries.iter().map(|e| self.editor.fill_check(&e.portable, width * height).is_ok()).collect());
         let favorites = self.favorites.clone();
-        let panel = if tiles { &mut self.tile_catalog } else { &mut self.catalog };
-        if fill_computed.is_some() {
-            panel.fill_fits = fill_computed;
-        }
+        let panel = &mut self.catalog;
         if let Some(building) = &panel.building {
             let block = building.0.load(std::sync::atomic::Ordering::Relaxed);
             ui.label(format!("Building the catalogue from all the blocks (one time only): block {block} of 857..."));
@@ -4419,27 +4229,21 @@ impl Viewer {
             ui.label("Search:");
             ui.text_edit_singleline(&mut panel.search);
         });
-        if !tiles {
-            ui.checkbox(&mut panel.hide_ground, "Hide pieces of ground (borders, shadows, cliffs, paths)");
-        }
+        ui.checkbox(&mut panel.hide_ground, "Hide pieces of ground (borders, shadows, cliffs, paths)");
         ui.checkbox(&mut panel.fav_only, "\u{2605} Favorites only");
-        if tiles {
-            ui.checkbox(&mut panel.fill_only, "Only the tiles that can fill this block").on_hover_text("The tiles that the button \"Fill the block\" can put (the block has their mesh)");
-        }
         ui.checkbox(&mut panel.only_fit, "Only the models that this block can take (same shape of vertices)");
         if computed.is_some() {
             panel.fits = computed;
         }
         let words: Vec<String> = panel.search.to_lowercase().split_whitespace().map(String::from).collect();
-        let is_starred = |entry: &crate::catalog::Entry| favorites.contains(&fav_key(tiles, entry));
+        let is_starred = |entry: &crate::catalog::Entry| favorites.contains(&fav_key(entry));
         let mut shown: Vec<usize> = (0..panel.entries.len())
             .filter(|&i| {
                 let name = panel.entries[i].name.to_lowercase();
                 words.iter().all(|w| name.contains(w))
-                    && !(panel.hide_ground && !tiles && is_ground_piece(&name))
+                    && !(panel.hide_ground && is_ground_piece(&name))
                     && !(panel.only_fit && !panel.fits.as_ref().is_some_and(|f| f[i]))
                     && !(panel.fav_only && !is_starred(&panel.entries[i]))
-                    && !(tiles && panel.fill_only && !panel.fill_fits.as_ref().is_some_and(|f| f.get(i).copied().unwrap_or(false)))
             })
             .collect();
         // The starred ones come first.
@@ -4502,7 +4306,7 @@ impl Viewer {
                         // The star: it keeps the entry as a favorite.
                         let starred = is_starred(&panel.entries[index]);
                         let star_area = egui::Rect::from_min_size(card.right_top() + egui::vec2(-24.0, 2.0), egui::vec2(22.0, 22.0));
-                        let star = ui.interact(star_area, ui.id().with(("star", tiles, index)), egui::Sense::click());
+                        let star = ui.interact(star_area, ui.id().with(("star", index)), egui::Sense::click());
                         let backdrop = if star.hovered() { egui::Color32::from_black_alpha(190) } else { egui::Color32::from_black_alpha(110) };
                         ui.painter().rect_filled(star_area, 4.0, backdrop);
                         ui.painter().text(
@@ -4520,7 +4324,7 @@ impl Viewer {
             }
         });
         if let Some(index) = toggled {
-            let key = fav_key(tiles, &panel.entries[index]);
+            let key = fav_key(&panel.entries[index]);
             let starred = if self.favorites.remove(&key) {
                 false
             } else {
@@ -4540,9 +4344,8 @@ impl Viewer {
                     }
                     panel.thumbs.clear();
                     panel.fits = None;
-                    save_mine(tiles, panel);
-                    self.stamp = None;
-                    clicked = None;
+                    save_mine(panel);
+                                clicked = None;
                 }
             }
         }

@@ -62,8 +62,6 @@ pub(super) struct DrawState {
     pub(super) plain_asked: bool,
     /// The picture that is traced on the map.
     pub(super) plan: Option<super::plan::Plan>,
-    /// True when the catalogue of the panel shows the objects.
-    objects_tab: bool,
     /// The tiles of the drag that goes on, in the order in which the pointer met them.
     cells: Vec<(usize, usize)>,
     /// True during a drag that started on the map: it draws, also after it went out of the block and came back.
@@ -218,14 +216,7 @@ impl Viewer {
                         self.draw.dragging = false;
                         return;
                     }
-                    let heights = self.draw_heights();
-                    let width = grid.0 + 1;
-                    let y = heights.get(cell.1 * width + cell.0).copied().unwrap_or(0.0);
-                    let middle = |i: usize| -BLOCK_HALF + TILE * (i as f32 + 0.5);
-                    self.draw.object = None;
-                    self.take_tile_at(Vec3::new(middle(cell.0), y, middle(cell.1)));
-                    self.draw.brush = Brush::Pencil;
-                    // Nor the press that took the tile.
+                    self.status = "There is no object here to take.".into();
                     self.draw.dragging = false;
                     return;
                 }
@@ -381,11 +372,9 @@ impl Viewer {
         let wall = self.cliff_wall()?;
         let wanted: HashSet<(usize, usize)> = cells.iter().copied().collect();
         let level = self.draw.level.unwrap_or(1) as i32;
-        // The tile for a place where the ground has no tile of its own.
-        let fallback = self.stamp.and_then(|i| self.tile_catalog.entries.get(i)).map(|e| e.portable.clone()).filter(|_| self.draw.object.is_none());
         let mut moved = 0;
         self.editor.grouped(|editor| {
-            moved = editor.set_level(&wall, &wanted, level, fallback.as_ref())?;
+            moved = editor.set_level(&wall, &wanted, level, None)?;
             Ok(())
         })?;
         Ok(format!("{moved} tiles are now at level {level}."))
@@ -523,9 +512,9 @@ impl Viewer {
             self.editor.import_many(object, &places).map(|n| format!("{n} times {name}."))
         } else {
             // The tall grass is put tile by tile, as a tile of the catalogue: it has its encounters.
-            let chosen = self.draw.object.clone().or_else(|| self.stamp.and_then(|i| self.tile_catalog.entries.get(i)).map(|entry| (entry.portable.clone(), entry.name.clone())));
+            let chosen = self.draw.object.clone();
             let Some((object, name)) = chosen else {
-                self.status = "Choose a tile or an object in the catalogue first.".into();
+                self.status = "Choose an object in the list first.".into();
                 return;
             };
             let grassy = object.parts.iter().any(|p| crate::editor::is_grass_material(&p.material));
@@ -591,7 +580,7 @@ impl Viewer {
     }
 
     /// The panel of the tool: the brush, then the catalogue. Returns the entry of the catalogue that was clicked.
-    pub(super) fn draw_ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) -> Option<(bool, usize)> {
+    pub(super) fn draw_ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) -> Option<usize> {
         let mut brush = ALL_BRUSHES.iter().position(|&b| b == self.draw.brush).unwrap_or(0);
         if sango_ui::widget::tabs(ui, "draw_brush", &BRUSHES, &mut brush) {
             self.draw.brush = ALL_BRUSHES[brush];
@@ -641,13 +630,12 @@ impl Viewer {
                 chrome::spin_with(ui, &mut self.draw.size, 1.0, 9.0, |d| d);
             });
         }
-        let chosen = match (&self.draw.object, self.stamp.and_then(|i| self.tile_catalog.entries.get(i))) {
-            (Some((object, name)), _) => {
+        let chosen = match &self.draw.object {
+            Some((object, name)) => {
                 let (w, h) = footprint(object);
                 format!("Drawing the object {name} ({w} x {h} tiles).")
             }
-            (None, Some(entry)) => format!("Drawing the tile {}.", entry.name),
-            (None, None) => "Choose a tile or an object below.".to_string(),
+            None => "Choose an object below.".to_string(),
         };
         if self.draw.brush == Brush::Stairs {
             ui.label("Click a tile next to a cliff of one level. Click it again to take the stairs away.");
@@ -661,13 +649,10 @@ impl Viewer {
         ui.separator();
         self.plan_ui(ctx, ui);
         ui.separator();
-        let mut tab = usize::from(self.draw.objects_tab);
-        sango_ui::widget::tabs(ui, "draw_catalog", &["Ground tiles", "Objects"], &mut tab);
-        self.draw.objects_tab = tab == 1;
-        let tiles = !self.draw.objects_tab;
-        self.catalog_start(tiles);
-        self.ensure_mine(tiles);
-        self.catalog_ui(ctx, ui, tiles).map(|i| (tiles, i))
+        ui.label(super::chrome::section_title("Objects"));
+        self.catalog_start();
+        self.ensure_mine();
+        self.catalog_ui(ctx, ui)
     }
 
     /// Opens or leaves the tool.

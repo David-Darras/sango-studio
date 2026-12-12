@@ -122,6 +122,7 @@ const ISO_PITCH: f32 = 0.7;
 
 /// The colors of the window are the ones of Sango Studio.
 use sango_ui::theme::color;
+use sango_ui::{history, widget};
 const ACCENT: egui::Color32 = color::ACCENT;
 
 /// The frame of the bars and of the panels: a light surface with a thin border, like the cards of the other pages.
@@ -132,29 +133,6 @@ pub fn panel_frame() -> egui::Frame {
 /// A title of a section of the panels.
 pub fn section_title(text: &str) -> egui::RichText {
     sango_ui::widget::title(text).size(15.0)
-}
-
-/// A button of a tool: pressed when the tool works.
-fn tool_button(ui: &mut egui::Ui, current: Tool, tool: Tool, label: &str, tip: &str) -> bool {
-    let selected = current == tool;
-    let mut text = egui::RichText::new(label).strong();
-    if selected {
-        text = text.color(egui::Color32::WHITE);
-    }
-    let mut button = egui::Button::new(text).min_size(egui::vec2(78.0, 30.0));
-    if selected {
-        button = button.fill(color::ACCENT);
-    }
-    ui.add(button).on_hover_text(tip).clicked()
-}
-
-/// A button with its shortcut, in a menu.
-fn menu_item(ui: &mut egui::Ui, text: &str, shortcut: &str, enabled: bool) -> bool {
-    let clicked = ui.add_enabled(enabled, egui::Button::new(text).shortcut_text(shortcut)).clicked();
-    if clicked {
-        ui.close_menu();
-    }
-    clicked
 }
 
 impl Viewer {
@@ -171,9 +149,6 @@ impl Viewer {
     /// Keeps the tab of the side panel and the switch of the catalogue together. The tab follows what the user picks: an event opens the
     /// tab of the events, an object the tab of the objects.
     pub(super) fn follow_side_tab(&mut self) {
-        if self.catalog_open && !self.show_inspector {
-            self.show_inspector = true;
-        }
         if self.catalog_open != (self.side_tab == 2) {
             self.side_tab = if self.catalog_open { 2 } else { 0 };
         }
@@ -211,8 +186,6 @@ impl Viewer {
         }
         if self.ground_mode && tool != Tool::Ground {
             self.ground_mode = false;
-            self.take_tile = false;
-            self.stamp = None;
             self.draw.object = None;
             self.refresh(frame);
         }
@@ -225,7 +198,6 @@ impl Viewer {
             Tool::Properties => {
                 self.tile_mode = true;
                 self.placing = false;
-                self.stamp = None;
                 self.toggle_tiles(frame);
             }
             Tool::Ground => {
@@ -233,9 +205,7 @@ impl Viewer {
                 self.placing = false;
                 self.selected.clear();
                 self.catalog_open = true;
-                self.tile_tab = true;
                 self.npc_tab = false;
-                self.show_inspector = true;
                 self.draw_view();
                 self.refresh(frame);
             }
@@ -243,7 +213,7 @@ impl Viewer {
         self.status = match tool {
             Tool::Select => "Objects: click an object or an event. Ctrl+click takes a whole building.".into(),
             Tool::Properties => "Ground properties: draw with the left button, slide the view with the right button.".into(),
-            Tool::Ground => "Draw: choose a tile or an object in the catalogue, then drag on the map.".into(),
+            Tool::Ground => "Draw: choose a brush and what to draw, then drag on the map.".into(),
         };
     }
 
@@ -254,12 +224,6 @@ impl Viewer {
         }
         let (ctrl, shift, alt) = ctx.input(|i| (i.modifiers.command, i.modifiers.shift, i.modifiers.alt));
         let pressed = |key: egui::Key| ctx.input(|i| i.key_pressed(key));
-        if ctrl && shift && pressed(egui::Key::O) {
-            cmd.action = Some(Action::ImportModels);
-        }
-        if ctrl && shift && pressed(egui::Key::E) {
-            cmd.action = Some(Action::ExportModels);
-        }
         // Undo and redo work whatever is selected (an object or an event).
         if ctrl && pressed(egui::Key::Z) {
             cmd.action = Some(if shift { Action::Redo } else { Action::Undo });
@@ -326,160 +290,98 @@ impl Viewer {
         }
     }
 
-    // ------------------------------------------------------------ the menu
+    // ------------------------------------------------------------ the top bar
 
-    pub(super) fn menu_bar(&mut self, parent: &mut egui::Ui, cmd: &mut Commands) {
-        let ctx = parent.ctx().clone();
-        let ctx = &ctx;
-        egui::TopBottomPanel::top("menu_bar").frame(panel_frame()).show_inside(parent, |ui| {
-            egui::menu::bar(ui, |ui| {
-                ui.menu_button("File", |ui| {
-                    if menu_item(ui, "Save", "Ctrl+S", self.unsaved()) {
-                        cmd.action = Some(Action::Save);
+    /// The bar at the top: the world and the map, the buttons of every page, and the tools. Gives true when what is drawn changed.
+    pub(super) fn top_bar(&mut self, parent: &mut egui::Ui, cmd: &mut Commands) -> bool {
+        let mut changed = false;
+        egui::TopBottomPanel::top("top_bar").frame(panel_frame()).show_inside(parent, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                self.world_ui(ui);
+                changed |= self.map_choice_ui(ui);
+                let whole = !self.ev.only_map;
+                let reset = if whole { "Puts this world back to the game: maps, blocks and grid (asks first)." } else { "Puts this map back to the game (asks first)." };
+                let clicks = widget::action_bar(
+                    ui,
+                    widget::ActionBar {
+                        export: Some(true),
+                        import: Some(true),
+                        reset: Some(self.ev.at().is_some()),
+                        notes: widget::ActionNotes { export: "Writes the blocks that are drawn as a 3D model (glTF).", import: "Brings back the objects that a 3D program moved (glTF).", reset, ..Default::default() },
+                        ..Default::default()
+                    },
+                );
+                if clicks.export {
+                    cmd.action = Some(Action::ExportModels);
+                }
+                if clicks.import {
+                    cmd.action = Some(Action::ImportModels);
+                }
+                if clicks.reset {
+                    self.confirm = Some(if whole { Confirm::ResetWorld } else { Confirm::ResetMap });
+                }
+                let unsaved = self.unsaved();
+                if ui.add_enabled(unsaved, egui::Button::new("Save")).on_hover_text("Write the maps that changed (Ctrl+S)").on_disabled_hover_text("Everything is saved").clicked() {
+                    cmd.action = Some(Action::Save);
+                }
+                match history::buttons(ui, self.can_undo(), self.can_redo()) {
+                    Some(history::Step::Undo) => cmd.action = Some(Action::Undo),
+                    Some(history::Step::Redo) => cmd.action = Some(Action::Redo),
+                    None => {}
+                }
+                let mut world = whole;
+                if widget::checkbox(ui, &mut world, "Whole world").on_hover_text("Draw all the maps of the world, not only the open one").changed() {
+                    self.ev.only_map = !world;
+                    if world {
+                        self.ev.neigh_radius = super::events_view::ALL_BLOCKS;
                     }
-                    ui.separator();
-                    if menu_item(ui, "Export the map as glTF", "Ctrl+Shift+E", true) {
-                        cmd.action = Some(Action::ExportModels);
+                    changed = true;
+                }
+                if widget::button(ui, "Help") {
+                    self.help_open = true;
+                }
+                if unsaved {
+                    widget::badge(ui, "Not saved", color::AMBER);
+                }
+            });
+            ui.horizontal(|ui| {
+                let tools = [
+                    (Tool::Select, "Objects", "The 3D objects and the events: select, move, copy and delete them (S)"),
+                    (Tool::Properties, "Ground", "What the ground allows: free to walk, blocked, tall grass, ledge, water, and its height (P)"),
+                    (Tool::Ground, "Draw", "From above: draw the ground and the objects with a pencil, a rectangle or a fill (D)"),
+                ];
+                for (tool, name, tip) in tools {
+                    let on = self.tool() == tool;
+                    let text = egui::RichText::new(name);
+                    let (text, fill) = if on { (text.color(egui::Color32::WHITE), Some(color::ACCENT)) } else { (text, None) };
+                    let (response, clicked) = widget::button_response(ui, text, fill);
+                    response.on_hover_text(tip);
+                    if clicked && !on {
+                        cmd.tool = Some(tool);
                     }
-                    if menu_item(ui, "Import the map from glTF", "Ctrl+Shift+O", true) {
-                        cmd.action = Some(Action::ImportModels);
-                    }
-                    ui.separator();
-                    ui.separator();
-                    if menu_item(ui, "Quit", "", true) {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                });
-                ui.menu_button("Edit", |ui| {
-                    let selected = !self.selected.is_empty();
-                    if menu_item(ui, "Undo", "Ctrl+Z", self.can_undo()) {
-                        cmd.action = Some(Action::Undo);
-                    }
-                    if menu_item(ui, "Redo", "Ctrl+Y", self.can_redo()) {
-                        cmd.action = Some(Action::Redo);
-                    }
-                    ui.separator();
-                    if menu_item(ui, "Copy (in the block)", "D", selected) {
-                        cmd.action = Some(Action::Duplicate);
-                    }
-                    if menu_item(ui, "Copy out (to another block)", "Ctrl+C", selected) {
-                        cmd.action = Some(Action::CopyOut);
-                    }
-                    if menu_item(ui, "Paste", "Ctrl+V", true) {
-                        cmd.action = Some(Action::Paste);
-                    }
-                    if menu_item(ui, "Delete", "Del", selected) {
-                        cmd.action = Some(Action::Delete);
-                    }
-                    ui.separator();
-                    if menu_item(ui, "Flatten the terrain...", "", true) {
-                        self.confirm = Some(Confirm::FlattenBlock);
-                    }
-                    if menu_item(ui, "Turn the block 90\u{b0} to the right", "", true) {
-                        self.confirm = Some(Confirm::RotateRight);
-                    }
-                    if menu_item(ui, "Turn the block 90\u{b0} to the left", "", true) {
-                        self.confirm = Some(Confirm::RotateLeft);
-                    }
-                    if menu_item(ui, "Cut what goes out of the block", "", true) {
-                        self.confirm = Some(Confirm::CutOutside);
-                    }
-                    if menu_item(ui, "Clear the whole block...", "", true) {
-                        self.confirm = Some(Confirm::ClearBlock);
-                    }
-                    if menu_item(ui, "Restore the original block...", "", true) {
-                        self.confirm = Some(Confirm::ResetBlock);
-                    }
-                    ui.separator();
-                    if menu_item(ui, "Grow the selection", "E", selected) {
-                        cmd.action = Some(Action::Grow);
-                    }
-                    if menu_item(ui, "Select nothing", "Esc", selected) {
-                        self.selected.clear();
-                    }
-                });
-                ui.menu_button("View", |ui| {
-                    if menu_item(ui, "Fit the block", "Home", true) {
-                        self.fit_block();
-                    }
-                    if menu_item(ui, "Fit the whole world", "Shift+Home", true) {
-                        self.fit_world();
-                    }
-                    if menu_item(ui, "Focus the selection", "F", true) {
-                        self.focus_selection();
-                    }
-                    if menu_item(ui, "View from above", "1", true) {
-                        self.top_view();
-                    }
-                    if menu_item(ui, "Isometric view", "2", true) {
-                        self.go_to_view(None, Some(ISO_YAW), Some(ISO_PITCH));
-                    }
-                    ui.separator();
-                    ui.checkbox(&mut self.show_inspector, "Side panel");
-                    ui.checkbox(&mut self.catalog_open, "Catalogue (C)");
-                    if ui.checkbox(&mut self.show_objects, "Movable objects (marks)").changed() {
-                        cmd.refresh = true;
-                    }
-                    ui.checkbox(&mut self.direct_v, "Pictures: direct V");
-                    ui.separator();
-                    ui.checkbox(&mut self.ev.only_map, "Only the open map").on_hover_text(super::events_view::ONLY_MAP_NOTE);
-                    ui.label("Blocks of the world drawn:");
-                    ui.add_enabled_ui(!self.ev.only_map, |ui| ui.horizontal(|ui| {
-                        if ui.button("All").clicked() {
-                            self.ev.neigh_radius = 64;
-                        }
-                        if ui.button("None").clicked() {
-                            self.ev.neigh_radius = 0;
-                        }
-                    }));
-                });
-                ui.menu_button("Tools", |ui| {
-                    if menu_item(ui, "Objects and events", "S", true) {
-                        cmd.tool = Some(Tool::Select);
-                    }
-                    if menu_item(ui, "Ground", "P", true) {
-                        cmd.tool = Some(Tool::Properties);
-                    }
-                });
-                ui.menu_button("Help", |ui| {
-                    if menu_item(ui, "Keyboard and mouse", "F1", true) {
-                        self.help_open = true;
-                    }
-                });
+                }
             });
         });
+        changed
     }
 
-    // ------------------------------------------------------------ the tool bar
-
-    pub(super) fn toolbar(&mut self, parent: &mut egui::Ui, cmd: &mut Commands) {
-        egui::TopBottomPanel::top("tool_bar").frame(panel_frame()).show_inside(parent, |ui| {
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                let current = self.tool();
-                if tool_button(ui, current, Tool::Select, "Objects", "The 3D objects and the events: select, move, copy and delete them (S)") {
-                    cmd.tool = Some(Tool::Select);
+    /// What changes the whole open block.
+    pub(super) fn block_tools_ui(&mut self, ui: &mut egui::Ui) {
+        ui.label(section_title("Open block"));
+        ui.horizontal_wrapped(|ui| {
+            let tools = [
+                ("Flatten", "Gives all the ground of the block the same height (asks first)", Confirm::FlattenBlock),
+                ("Turn left", "Turns the block a quarter to the left", Confirm::RotateLeft),
+                ("Turn right", "Turns the block a quarter to the right", Confirm::RotateRight),
+                ("Cut outside", "Cuts what goes out of the block", Confirm::CutOutside),
+                ("Clear", "Takes away every object, the tall grass and the events of the block (asks first)", Confirm::ClearBlock),
+                ("Restore", "The block goes back to the game (asks first)", Confirm::ResetBlock),
+            ];
+            for (name, tip, what) in tools {
+                if ui.button(name).on_hover_text(tip).clicked() {
+                    self.confirm = Some(what);
                 }
-                if tool_button(ui, current, Tool::Properties, "Ground", "What the ground allows: free to walk, blocked, tall grass, ledge, water, and its height (P)") {
-                    cmd.tool = Some(Tool::Properties);
-                }
-                if tool_button(ui, current, Tool::Ground, "Draw", "From above: draw the tiles of the ground and the trees with a pencil, a rectangle or a fill (D)") {
-                    cmd.tool = Some(Tool::Ground);
-                }
-                ui.separator();
-                if ui.add_enabled(self.can_undo(), egui::Button::new("Undo").min_size(egui::vec2(56.0, 28.0))).on_hover_text("Undo the last change (Ctrl+Z)").clicked() {
-                    cmd.action = Some(Action::Undo);
-                }
-                if ui.add_enabled(self.can_redo(), egui::Button::new("Redo").min_size(egui::vec2(56.0, 28.0))).on_hover_text("Redo (Ctrl+Y)").clicked() {
-                    cmd.action = Some(Action::Redo);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add_enabled(self.unsaved(), egui::Button::new("Save").min_size(egui::vec2(72.0, 28.0))).on_hover_text("Write the maps that changed (Ctrl+S)").on_disabled_hover_text("Everything is saved").clicked() {
-                        cmd.action = Some(Action::Save);
-                    }
-                });
-            });
-            ui.add_space(2.0);
+            }
         });
     }
 
@@ -562,7 +464,7 @@ impl Viewer {
                     ],
                 ),
                 ("When an event is selected", &[("Click", "select an event (a character, a warp, a sign...)"), ("G then click", "move it to a tile"), ("Arrows", "move one tile"), ("Delete", "remove it")]),
-                ("Project", &[("Ctrl+S", "save the maps that changed"), ("Ctrl+Shift+E / Ctrl+Shift+O", "export the blocks that are drawn as a 3D model (glTF) / bring back the objects that a 3D program moved"), ("Ctrl+Z / Ctrl+Y", "undo / redo")]),
+                ("Project", &[("Ctrl+S", "save the maps that changed"), ("Ctrl+E / Ctrl+I / Ctrl+R", "export a 3D model (glTF) / import it / reset the map"), ("Ctrl+Z / Ctrl+Y", "undo / redo")]),
             ];
             for (title, list) in rows {
                 ui.label(section_title(title));

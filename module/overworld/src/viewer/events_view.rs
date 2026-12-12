@@ -174,7 +174,7 @@ pub struct EventBox {
 }
 
 /// A radius that takes all the blocks of the matrix.
-const ALL_BLOCKS: u32 = 64;
+pub(super) const ALL_BLOCKS: u32 = 64;
 
 const MAX_SIGNS: usize = 40;
 const MAX_TRIGGERS: usize = 40;
@@ -1849,25 +1849,6 @@ impl Viewer {
                 }
             }
         });
-        if ui.checkbox(&mut self.ev.only_map, "Only the open map").on_hover_text(ONLY_MAP_NOTE).changed() {
-            changed = true;
-        }
-        ui.add_enabled_ui(!self.ev.only_map, |ui| ui.horizontal(|ui| {
-            ui.label("Blocks drawn around:");
-            let mut radius = self.ev.neigh_radius.min(ALL_BLOCKS);
-            if super::chrome::spin_with(ui, &mut radius, 0.0, ALL_BLOCKS as f64, |d| d.custom_formatter(|v, _| if v >= ALL_BLOCKS as f64 { "all".to_string() } else { format!("{v}") })) {
-                self.ev.neigh_radius = radius;
-                changed = true;
-            }
-            if ui.button("All the world").clicked() && self.ev.neigh_radius != ALL_BLOCKS {
-                self.ev.neigh_radius = ALL_BLOCKS;
-                changed = true;
-            }
-            if ui.button("None").clicked() && self.ev.neigh_radius != 0 {
-                self.ev.neigh_radius = 0;
-                changed = true;
-            }
-        }));
         changed
     }
 
@@ -1878,7 +1859,9 @@ impl Viewer {
         if self.ev.maps.len() > 1 {
             let before = self.ev.map;
             let text = |z: &MapAt| map_name(z.map as u16);
-            let combo = sango_ui::menu::ComboBox::from_label("Map")
+            ui.label(sango_ui::widget::hint("Map"));
+            let combo = sango_ui::menu::ComboBox::from_id_salt("world_map")
+                .width(220.0)
                 .selected_text(self.ev.at().map_or("-".to_string(), |z| text(z)))
                 .show_ui(ui, |ui| {
                     for (i, z) in self.ev.maps.iter().enumerate() {
@@ -1898,14 +1881,6 @@ impl Viewer {
             }
         } else if let Some(z) = self.ev.at() {
             ui.label(format!("Map: {}", map_name(z.map as u16)));
-        }
-        let mut scope = usize::from(!self.ev.only_map);
-        if sango_ui::widget::tabs(ui, "overworld_scope", &["Only this map", "Whole overworld"], &mut scope) {
-            self.ev.only_map = scope == 0;
-            if !self.ev.only_map {
-                self.ev.neigh_radius = ALL_BLOCKS;
-            }
-            changed = true;
         }
         changed
     }
@@ -1975,9 +1950,6 @@ impl Viewer {
             }
         });
         ui.horizontal(|ui| {
-            if ui.button("Reset the map to the game").on_hover_text("The map chosen above: its events and the blocks where it has events go back to the game").clicked() {
-                self.confirm = Some(super::chrome::Confirm::ResetMap);
-            }
             if ui.button("Restore the events of the world").on_hover_text("All the events of all the maps of this world go back to the game; the blocks are not touched").clicked() {
                 self.confirm = Some(super::chrome::Confirm::ResetEvents);
             }
