@@ -6,17 +6,16 @@ use std::collections::HashSet;
 use eframe::egui;
 use glam::{Vec3, Vec4};
 
-use super::chrome::{self, Tool};
 use super::{tile_under, Viewer, BLOCK_HALF, TILE, TILE_LIFT};
 use crate::edit::Portable;
 
 /// The name of the object that is drawn with the button of the tall grass.
-const TALL_GRASS: &str = "tall grass";
-const SOFT_PATH: &str = "soft dirt path";
+pub(super) const TALL_GRASS: &str = "tall grass";
+pub(super) const SOFT_PATH: &str = "soft dirt path";
 
-const BRUSHES: [&str; 7] = ["Pencil", "Rectangle", "Fill", "Eraser", "Pick", "Cliff", "Stairs"];
+pub(super) const BRUSHES: [&str; 7] = ["Pencil", "Rectangle", "Fill", "Eraser", "Pick", "Cliff", "Stairs"];
 /// The highest level of the cliffs.
-const MAX_LEVEL: usize = 4;
+pub(super) const MAX_LEVEL: usize = 4;
 
 /// An object lower than this, in game units, is part of the ground for the pipette.
 const FLAT: f32 = 6.0;
@@ -33,7 +32,7 @@ pub(super) enum Brush {
     Stairs,
 }
 
-const ALL_BRUSHES: [Brush; 7] = [Brush::Pencil, Brush::Rectangle, Brush::Fill, Brush::Eraser, Brush::Pick, Brush::Cliff, Brush::Stairs];
+pub(super) const ALL_BRUSHES: [Brush; 7] = [Brush::Pencil, Brush::Rectangle, Brush::Fill, Brush::Eraser, Brush::Pick, Brush::Cliff, Brush::Stairs];
 
 #[derive(Default)]
 pub(super) struct DrawState {
@@ -41,17 +40,17 @@ pub(super) struct DrawState {
     /// The brush of Ground properties.
     pub(super) shape: Brush,
     /// The side of the square of the pencil and of the eraser, in tiles.
-    size: usize,
+    pub(super) size: usize,
     /// The object of the catalogue that is drawn, with its name. Without it, the armed tile is drawn.
     pub(super) object: Option<(Portable, String)>,
     /// The level that the cliff brush gives to the ground (None: not chosen yet, so 1).
-    level: Option<usize>,
+    pub(super) level: Option<usize>,
     /// The wall of the cliffs, once it was taken from the game.
     wall: Option<Portable>,
     /// The stairs, once they were taken from the game.
     stairs: Option<Portable>,
     /// True when the drawn tiles are a path that gets a border of grass.
-    borders: bool,
+    pub(super) borders: bool,
     /// What the tiles of the path look like: the last tile that was drawn with a border.
     path_look: String,
     /// The dirt of the soft path, once it was taken from the game.
@@ -63,11 +62,11 @@ pub(super) struct DrawState {
     /// The picture that is traced on the map.
     pub(super) plan: Option<super::plan::Plan>,
     /// The tiles of the drag that goes on, in the order in which the pointer met them.
-    cells: Vec<(usize, usize)>,
+    pub(super) cells: Vec<(usize, usize)>,
     /// True during a drag that started on the map: it draws, also after it went out of the block and came back.
     dragging: bool,
     /// Where the drag of the rectangle started.
-    anchor: Option<(usize, usize)>,
+    pub(super) anchor: Option<(usize, usize)>,
     /// The tile under the pointer.
     hover: Option<(usize, usize)>,
     /// The height of the corners of the tiles of a block, with the number of that block.
@@ -287,7 +286,7 @@ impl Viewer {
     }
 
     /// Takes the dirt of the soft path from the game, with its picture.
-    fn soft_piece(&mut self) -> Result<Portable, String> {
+    pub(super) fn soft_piece(&mut self) -> Result<Portable, String> {
         if let Some(piece) = &self.draw.soft {
             return Ok(piece.clone());
         }
@@ -401,23 +400,6 @@ impl Viewer {
     fn active_brush(&self) -> (Brush, usize) {
         let (brush, size) = if self.tile_mode { (self.draw.shape, self.brush_size) } else { (self.draw.brush, self.draw.size) };
         (brush, if matches!(brush, Brush::Pencil | Brush::Eraser) { size.max(1) } else { 1 })
-    }
-
-    /// The brushes of Ground properties: the ones of Draw that make sense for a value.
-    pub(super) fn ground_shape_ui(&mut self, ui: &mut egui::Ui) {
-        // The brushes of Draw that come first are the ones of Ground properties.
-        let mut shape = ALL_BRUSHES.iter().position(|&b| b == self.draw.shape).unwrap_or(0);
-        if sango_ui::widget::tabs(ui, "ground_brush", &BRUSHES[..5], &mut shape) {
-            self.draw.shape = ALL_BRUSHES[shape];
-            self.draw.cells.clear();
-            self.draw.anchor = None;
-        }
-        if matches!(self.draw.shape, Brush::Pencil | Brush::Eraser) {
-            ui.horizontal(|ui| {
-                ui.label("Size (tiles)");
-                chrome::spin_with(ui, &mut self.brush_size, 1.0, 9.0, |d| d);
-            });
-        }
     }
 
     fn draw_apply(&mut self, cells: &[(usize, usize)], frame: &super::Frame) {
@@ -576,91 +558,6 @@ impl Viewer {
             if let Some(corners) = corners {
                 painter.add(egui::Shape::convex_polygon(corners, color, egui::Stroke::new(1.0f32, egui::Color32::from_rgb(255, 225, 60))));
             }
-        }
-    }
-
-    /// The panel of the tool: the brush, then the catalogue. Returns the entry of the catalogue that was clicked.
-    pub(super) fn draw_ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) -> Option<usize> {
-        let mut brush = ALL_BRUSHES.iter().position(|&b| b == self.draw.brush).unwrap_or(0);
-        if sango_ui::widget::tabs(ui, "draw_brush", &BRUSHES, &mut brush) {
-            self.draw.brush = ALL_BRUSHES[brush];
-            self.draw.cells.clear();
-            self.draw.anchor = None;
-        }
-        if ui.button("Plain grass").on_hover_text("Makes the grass of the whole block one light grass: the shade painted on the ground goes away. Ctrl+Z takes it back.").clicked() {
-            self.draw.plain_asked = true;
-        }
-        let soft = self.draw.object.as_ref().is_some_and(|o| o.1 == SOFT_PATH);
-        if ui.selectable_label(soft, "Soft dirt path").on_hover_text("Draw a path of dirt that melts into the grass, with the pencil, the rectangle or the fill. The eraser takes it away.").clicked() {
-            match self.soft_piece() {
-                Ok(piece) => {
-                    self.draw.object = Some((piece, SOFT_PATH.to_string()));
-                    if !matches!(self.draw.brush, Brush::Pencil | Brush::Rectangle | Brush::Fill) {
-                        self.draw.brush = Brush::Pencil;
-                    }
-                }
-                Err(message) => self.status = format!("Cannot draw the path: {message}"),
-            }
-        }
-        let grass = self.draw.object.as_ref().is_some_and(|o| o.1 == TALL_GRASS);
-        if ui.selectable_label(grass, "Tall grass").on_hover_text("Draw tall grass, where wild Pokémon appear, with the pencil, the rectangle or the fill. The eraser takes it away.").clicked() {
-            match self.grass_sample() {
-                Some(sample) => {
-                    self.draw.object = Some((sample, TALL_GRASS.to_string()));
-                    if !matches!(self.draw.brush, Brush::Pencil | Brush::Rectangle | Brush::Fill) {
-                        self.draw.brush = Brush::Pencil;
-                    }
-                }
-                None => self.status = "No block of the game has tall grass to copy.".into(),
-            }
-        }
-        if self.draw.brush == Brush::Cliff {
-            ui.horizontal(|ui| {
-                ui.label("Level").on_hover_text("The height that the drag gives to the ground, in tiles. 0 is the plain ground.");
-                let mut level = self.draw.level.unwrap_or(1);
-                if chrome::spin_with(ui, &mut level, 0.0, MAX_LEVEL as f64, |d| d) {
-                    self.draw.level = Some(level);
-                }
-            });
-        }
-        if matches!(self.draw.brush, Brush::Pencil | Brush::Eraser) {
-            self.draw.size = self.draw.size.max(1);
-            ui.horizontal(|ui| {
-                ui.label("Size (tiles)");
-                chrome::spin_with(ui, &mut self.draw.size, 1.0, 9.0, |d| d);
-            });
-        }
-        let chosen = match &self.draw.object {
-            Some((object, name)) => {
-                let (w, h) = footprint(object);
-                format!("Drawing the object {name} ({w} x {h} tiles).")
-            }
-            None => "Choose an object below.".to_string(),
-        };
-        if self.draw.brush == Brush::Stairs {
-            ui.label("Click a tile next to a cliff of one level. Click it again to take the stairs away.");
-        }
-        // The cliff brush keeps the ground of each tile, and its borders.
-        if !matches!(self.draw.brush, Brush::Cliff | Brush::Stairs) {
-            ui.label(chosen);
-            ui.checkbox(&mut self.draw.borders, "Path with a border of grass").on_hover_text("The tiles that you draw are a path: strips of grass go along its sides, as in Oldale Town, and follow what you add or erase");
-        }
-        sango_ui::widget::help(ui, "Left button: draw. Right button: slide the view. Wheel: zoom. Ctrl+Z: undo.");
-        ui.separator();
-        self.plan_ui(ctx, ui);
-        ui.separator();
-        ui.label(super::chrome::section_title("Objects"));
-        self.catalog_start();
-        self.ensure_mine();
-        self.catalog_ui(ctx, ui)
-    }
-
-    /// Opens or leaves the tool.
-    pub(super) fn toggle_draw(&self) -> Tool {
-        if self.ground_mode {
-            Tool::Select
-        } else {
-            Tool::Ground
         }
     }
 }

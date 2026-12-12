@@ -1860,7 +1860,8 @@ impl Viewer {
             let before = self.ev.map;
             let text = |z: &MapAt| map_name(z.map as u16);
             ui.label(sango_ui::widget::hint("Map"));
-            let combo = sango_ui::menu::ComboBox::from_id_salt("world_map")
+            // No keyboard focus on this list (nor on the list of the worlds): the keys of this page are for the map.
+            sango_ui::menu::ComboBox::from_id_salt("world_map")
                 .width(220.0)
                 .selected_text(self.ev.at().map_or("-".to_string(), |z| text(z)))
                 .show_ui(ui, |ui| {
@@ -1868,8 +1869,6 @@ impl Viewer {
                         sango_ui::widget::menu_value(ui, &mut self.ev.map, i, text(z));
                     }
                 });
-            let values: Vec<usize> = (0..self.ev.maps.len()).collect();
-            sango_ui::focus::combo_arrows(ui, &combo.response, &mut self.ev.map, &values);
             if self.ev.map != before {
                 let target = self.ev.map;
                 self.ev.map = before;

@@ -336,35 +336,61 @@ pub struct CopyRequest {
     /// The copy turns by this angle (radians) around the vertical axis that
     /// goes through this point (x and z), then moves by `delta`.
     pub centre: [f32; 2],
-    pub yaw: f32,
+    pub pose: Pose,
     pub delta: [f32; 3],
 }
 
-/// Turns the position and the normal of a vertex around a vertical axis,
-/// then moves the position. `bytes` is the vertex as the file stores it.
-pub(crate) fn transform_vertex(bytes: &mut [u8], position: usize, normal: Option<usize>, centre: [f32; 2], yaw: f32, delta: [f32; 3]) {
+/// How an object is turned and resized. The turn is around the vertical axis through the centre of the object. The size grows from
+/// that axis and from `floor`, the lowest point of the object: a tree that grows stays on the ground.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pose {
+    pub yaw: f32,
+    pub scale: [f32; 3],
+    pub floor: f32,
+}
+
+/// The size of an object that is not resized.
+pub const ONE: [f32; 3] = [1.0; 3];
+
+/// A turn alone.
+impl From<f32> for Pose {
+    fn from(yaw: f32) -> Pose {
+        Pose { yaw, scale: ONE, floor: 0.0 }
+    }
+}
+
+/// Turns and resizes the position and the normal of a vertex, then moves the position. `bytes` is the vertex as the file stores it.
+pub(crate) fn transform_vertex(bytes: &mut [u8], position: usize, normal: Option<usize>, centre: [f32; 2], pose: impl Into<Pose>, delta: [f32; 3]) {
+    let Pose { yaw, scale, floor } = pose.into();
     let read = |b: &[u8], at: usize| f32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
-    if yaw == 0.0 {
-        // No turn: only the position moves, and every other byte stays.
-        for (axis, d) in delta.iter().enumerate() {
-            let at = position + 4 * axis;
-            let value = read(bytes, at) + d;
-            bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    let write = |b: &mut [u8], at: usize, values: [f32; 3]| {
+        for (axis, value) in values.iter().enumerate() {
+            b[at + 4 * axis..at + 4 * axis + 4].copy_from_slice(&value.to_le_bytes());
         }
+    };
+    if yaw == 0.0 && scale == ONE {
+        // Only the position moves, and every other byte stays.
+        let moved = std::array::from_fn(|axis| read(bytes, position + 4 * axis) + delta[axis]);
+        write(bytes, position, moved);
         return;
     }
     let (sin, cos) = yaw.sin_cos();
-    let (x, y, z) = (read(bytes, position) - centre[0], read(bytes, position + 4), read(bytes, position + 8) - centre[1]);
-    let turned = [centre[0] + cos * x - sin * z + delta[0], y + delta[1], centre[1] + sin * x + cos * z + delta[2]];
-    for (axis, value) in turned.iter().enumerate() {
-        bytes[position + 4 * axis..position + 4 * axis + 4].copy_from_slice(&value.to_le_bytes());
-    }
+    let x = (read(bytes, position) - centre[0]) * scale[0];
+    let y = floor + (read(bytes, position + 4) - floor) * scale[1];
+    let z = (read(bytes, position + 8) - centre[1]) * scale[2];
+    write(bytes, position, [centre[0] + cos * x - sin * z + delta[0], y + delta[1], centre[1] + sin * x + cos * z + delta[2]]);
     if let Some(at) = normal {
-        let (nx, ny, nz) = (read(bytes, at), read(bytes, at + 4), read(bytes, at + 8));
-        let turned = [cos * nx - sin * nz, ny, sin * nx + cos * nz];
-        for (axis, value) in turned.iter().enumerate() {
-            bytes[at + 4 * axis..at + 4 * axis + 4].copy_from_slice(&value.to_le_bytes());
+        let (mut x, mut y, mut z) = (read(bytes, at), read(bytes, at + 4), read(bytes, at + 8));
+        // A surface that is stretched along an axis leans away from it: the normal shrinks there, and keeps its length.
+        if scale != ONE {
+            let length = (x * x + y * y + z * z).sqrt();
+            (x, y, z) = (x / scale[0], y / scale[1], z / scale[2]);
+            let now = (x * x + y * y + z * z).sqrt();
+            if now > 0.0 {
+                (x, y, z) = (x * length / now, y * length / now, z * length / now);
+            }
         }
+        write(bytes, at, [cos * x - sin * z, y, sin * x + cos * z]);
     }
 }
 
@@ -948,9 +974,10 @@ impl EditableBlock {
         mesh: usize,
         vertices: &[usize],
         centre: [f32; 2],
-        yaw: f32,
+        pose: impl Into<Pose>,
         delta: [f32; 3],
     ) -> Result<(), String> {
+        let pose = pose.into();
         let (part, mesh) = self.meshes.get_mut(mesh).ok_or("no such mesh")?;
         let base = self.ranges[*part].0;
         for &v in vertices {
@@ -960,7 +987,7 @@ impl EditableBlock {
             let from = position.min(normal.unwrap_or(position));
             let to = position.max(normal.unwrap_or(position)) + 12;
             let mut bytes = self.pack[from..to].to_vec();
-            transform_vertex(&mut bytes, position - from, normal.map(|n| n - from), centre, yaw, delta);
+            transform_vertex(&mut bytes, position - from, normal.map(|n| n - from), centre, pose, delta);
             self.pack[from..to].copy_from_slice(&bytes);
             let at = position;
             mesh.positions[v] = [
@@ -1203,9 +1230,10 @@ impl EditableBlock {
         like: usize,
         source: &[(usize, Vec<usize>)],
         centre: [f32; 2],
-        yaw: f32,
+        pose: impl Into<Pose>,
         delta: [f32; 3],
     ) -> Result<usize, String> {
+        let pose = pose.into();
         let (part, like_mesh) = self.meshes.get(like).ok_or("no such mesh")?;
         let part = *part;
         let layout = like_mesh.places.layout.clone();
@@ -1229,7 +1257,7 @@ impl EditableBlock {
                 let mut bytes = self.pack[base + from..base + from + stride].to_vec();
                 let inside = mesh.position_offsets[v] - from;
                 let normal = mesh.normal_offsets.get(v).map(|n| n - from);
-                transform_vertex(&mut bytes, inside, normal, centre, yaw, delta);
+                transform_vertex(&mut bytes, inside, normal, centre, pose, delta);
                 for a in 0..3 {
                     let at = inside + 4 * a;
                     let value = f32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
@@ -1271,13 +1299,13 @@ impl EditableBlock {
     /// as new meshes. A piece whose mesh the block does not have gets its
     /// material too. The pieces turn by `yaw` around the point `centre`, then
     /// move by `delta`. Returns how many meshes were added.
-    pub fn add_foreign_meshes(&mut self, object: &Portable, centre: [f32; 2], yaw: f32, delta: [f32; 3]) -> Result<usize, String> {
-        self.add_foreign_meshes_many(object, &[(centre, yaw, delta)])
+    pub fn add_foreign_meshes(&mut self, object: &Portable, centre: [f32; 2], pose: impl Into<Pose>, delta: [f32; 3]) -> Result<usize, String> {
+        self.add_foreign_meshes_many(object, &[(centre, pose.into(), delta)])
     }
 
     /// Like `add_foreign_meshes`, for many copies of the same object: all the copies go in the
     /// same new mesh (or in as few new meshes as the indices allow). Returns how many meshes were added.
-    pub fn add_foreign_meshes_many(&mut self, object: &Portable, places: &[([f32; 2], f32, [f32; 3])]) -> Result<usize, String> {
+    pub fn add_foreign_meshes_many(&mut self, object: &Portable, places: &[([f32; 2], Pose, [f32; 3])]) -> Result<usize, String> {
         let mut added = 0;
         for piece in &object.parts {
             // The tall grass is in its own model of the block.
@@ -1318,10 +1346,10 @@ impl EditableBlock {
                 let mut vertices = Vec::with_capacity(piece.vertices.len() * chunk.len());
                 let mut indices: Vec<u32> = Vec::with_capacity(piece.indices.len() * chunk.len());
                 let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
-                for (copy, &(centre, yaw, delta)) in chunk.iter().enumerate() {
+                for (copy, &(centre, pose, delta)) in chunk.iter().enumerate() {
                     for vertex in piece.vertices.chunks_exact(piece.stride) {
                         let mut bytes = vertex.to_vec();
-                        transform_vertex(&mut bytes, piece.position_inside, piece.normal_inside, centre, yaw, delta);
+                        transform_vertex(&mut bytes, piece.position_inside, piece.normal_inside, centre, pose, delta);
                         for a in 0..3 {
                             let at = piece.position_inside + 4 * a;
                             let v = f32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
@@ -1500,7 +1528,7 @@ impl EditableBlock {
             let mut indices: Vec<u32> = mesh.indices.clone();
             let mut next = vertex_count;
             for (request, piece) in pieces {
-                let (centre, yaw, delta) = (requests[*request].centre, requests[*request].yaw, requests[*request].delta);
+                let (centre, pose, delta) = (requests[*request].centre, requests[*request].pose, requests[*request].delta);
                 match piece {
                     Piece::Own(chosen) => {
                         let new_id: HashMap<usize, u32> =
@@ -1510,7 +1538,7 @@ impl EditableBlock {
                             let mut bytes = old[from..from + stride].to_vec();
                             let inside = mesh.position_offsets[v] - from;
                             let normal = mesh.normal_offsets.get(v).map(|n| n - from);
-                            transform_vertex(&mut bytes, inside, normal, centre, yaw, delta);
+                            transform_vertex(&mut bytes, inside, normal, centre, pose, delta);
                             data.extend_from_slice(&bytes);
                         }
                         // The triangles of the copy.
@@ -1528,7 +1556,7 @@ impl EditableBlock {
                         let count = piece.vertices.len() / piece.stride;
                         for vertex in piece.vertices.chunks_exact(piece.stride) {
                             let mut bytes = vertex.to_vec();
-                            transform_vertex(&mut bytes, piece.position_inside, piece.normal_inside, centre, yaw, delta);
+                            transform_vertex(&mut bytes, piece.position_inside, piece.normal_inside, centre, pose, delta);
                             data.extend_from_slice(&bytes);
                         }
                         indices.extend(piece.indices.iter().map(|&i| next as u32 + i));
@@ -1698,6 +1726,19 @@ fn save_index(path: &Path, entries: BTreeMap<u32, u32>) -> Result<(), String> {
 #[cfg(test)]
 mod reshape_tests {
     use super::*;
+
+    #[test]
+    fn an_object_that_grows_stays_on_its_floor_and_around_its_centre() {
+        let mut bytes = Vec::new();
+        for n in [12.0f32, 6.0, 22.0, 1.0, 0.0, 0.0] {
+            bytes.extend_from_slice(&n.to_le_bytes());
+        }
+        let pose = Pose { yaw: 0.0, scale: [2.0, 3.0, 2.0], floor: 4.0 };
+        transform_vertex(&mut bytes, 0, Some(12), [10.0, 20.0], pose, [1.0, 0.0, 0.0]);
+        let read = |at: usize| f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        assert_eq!([read(0), read(4), read(8)], [15.0, 10.0, 24.0]);
+        assert_eq!([read(12), read(16), read(20)], [1.0, 0.0, 0.0]);
+    }
 
     #[test]
     fn a_vertex_takes_another_shape() {

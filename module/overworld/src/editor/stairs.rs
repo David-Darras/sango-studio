@@ -208,7 +208,7 @@ impl Editor {
                 a.min(b) as f32 * LEVEL - stairs.low[1],
                 -360.0 + 18.0 * z - (stairs.low[2] + stairs.high[2]) / 2.0,
             ];
-            self.change(|v| v.push(Instance { cluster, offset, yaw, copy: true, deleted: false, only: None, replaces: None }))?;
+            self.change(|v| v.push(Instance { cluster, offset, yaw, scale: crate::edit::ONE, copy: true, deleted: false, only: None, replaces: None }))?;
         } else {
             self.change(|v| there.iter().for_each(|&i| v[i].deleted = true))?;
         }

@@ -33,7 +33,7 @@ pub use border::{border_piece, BORDER_MAP, BORDER_PICTURE};
 use std::path::Path;
 
 use crate::bch::Mesh;
-use crate::edit::{mesh_groups, Attributes, CopyRequest, EditableBlock, Portable, PortablePart, NO_ORIGIN};
+use crate::edit::{Pose, ONE, mesh_groups, Attributes, CopyRequest, EditableBlock, Portable, PortablePart, NO_ORIGIN};
 
 /// A mesh is a mesh of objects, and not of ground, when no group of its
 /// vertices is wider than this (in game units, seen from above).
@@ -78,6 +78,8 @@ pub struct Instance {
     /// The turn around the vertical axis through the centre of the object
     /// (radians).
     pub yaw: f32,
+    /// The size along each axis (1: as in the game).
+    pub scale: [f32; 3],
     pub copy: bool,
     pub deleted: bool,
     /// Only the parts of the object that are in these meshes (numbers of the
@@ -104,6 +106,11 @@ pub struct ObjectMove {
 /// The least move (in game units) and the least turn (radians) that an import takes for a change.
 const MOVE_LEAST: f32 = 0.01;
 const TURN_LEAST: f32 = 0.001;
+
+/// The size at the end of a line of a project: three numbers, or nothing.
+fn scale_of<'a>(words: &mut impl Iterator<Item = &'a str>) -> [f32; 3] {
+    std::array::from_fn(|_| words.next().and_then(|w| w.parse().ok()).unwrap_or(1.0))
+}
 
 /// The offset of an instance after a move. The vertices of the object are at `base + R(yaw) (vertex - base) + offset`, where `base` is
 /// the centre of the original box (seen from above). The 3D program turned the object by `turn` around `centre` (the centre of the
@@ -402,14 +409,14 @@ impl Editor {
         }
 
         let mut instances: Vec<Instance> = (0..clusters.len())
-            .map(|cluster| Instance { cluster, offset: [0.0; 3], yaw: 0.0, copy: false, deleted: false, only: None, replaces: None })
+            .map(|cluster| Instance { cluster, offset: [0.0; 3], yaw: 0.0, scale: ONE, copy: false, deleted: false, only: None, replaces: None })
             .collect();
         let attributes = original.attributes()?;
         let original_props = original.props();
         let native = clusters.len();
         if let Some(saved) = soft {
             clusters.push(Cluster { parts: Vec::new(), low: saved.low, high: saved.high, foreign: Some(saved) });
-            instances.push(Instance { cluster: native, offset: [0.0; 3], yaw: 0.0, copy: true, deleted: false, only: None, replaces: None });
+            instances.push(Instance { cluster: native, offset: [0.0; 3], yaw: 0.0, scale: ONE, copy: true, deleted: false, only: None, replaces: None });
         }
         let mut editor = Editor {
             built: original.clone(),
@@ -500,21 +507,26 @@ impl Editor {
         [(l[0] + h[0]) / 2.0, (l[2] + h[2]) / 2.0]
     }
 
-    /// The box of an instance, with its turn and its offset.
+    /// How an instance is turned and resized.
+    fn pose(&self, instance: &Instance) -> Pose {
+        Pose { yaw: instance.yaw, scale: instance.scale, floor: self.base_bounds(instance).0[1] }
+    }
+
+    /// The box of an instance, with its turn, its size and its offset.
     pub fn instance_bounds(&self, instance: usize) -> ([f32; 3], [f32; 3]) {
         let i = &self.instances[instance];
         let (base_low, base_high) = self.base_bounds(i);
         let centre = [(base_low[0] + base_high[0]) / 2.0, (base_low[2] + base_high[2]) / 2.0];
         let (sin, cos) = i.yaw.sin_cos();
         let mut low = [f32::MAX, base_low[1], f32::MAX];
-        let mut high = [f32::MIN, base_high[1], f32::MIN];
+        let mut high = [f32::MIN, base_low[1] + (base_high[1] - base_low[1]) * i.scale[1], f32::MIN];
         for (x, z) in [
             (base_low[0], base_low[2]),
             (base_low[0], base_high[2]),
             (base_high[0], base_low[2]),
             (base_high[0], base_high[2]),
         ] {
-            let (dx, dz) = (x - centre[0], z - centre[1]);
+            let (dx, dz) = ((x - centre[0]) * i.scale[0], (z - centre[1]) * i.scale[2]);
             let (tx, tz) = (centre[0] + cos * dx - sin * dz, centre[1] + sin * dx + cos * dz);
             low[0] = low[0].min(tx);
             high[0] = high[0].max(tx);
@@ -783,7 +795,7 @@ impl Editor {
                 source: self.active_parts(&self.instances[i]).into_iter().cloned().collect(),
                 foreign: self.clusters[self.instances[i].cluster].foreign.clone(),
                 centre: self.base_centre(&self.instances[i]),
-                yaw: self.instances[i].yaw,
+                pose: self.pose(&self.instances[i]),
                 delta: self.instances[i].offset,
             })
             .collect();
@@ -798,8 +810,8 @@ impl Editor {
             for (mesh, vertices) in self.active_parts(instance) {
                 if instance.deleted {
                     block.delete_group(*mesh, vertices)?;
-                } else if instance.offset != [0.0; 3] || instance.yaw != 0.0 {
-                    block.transform(*mesh, vertices, centre, instance.yaw, instance.offset)?;
+                } else if instance.offset != [0.0; 3] || instance.yaw != 0.0 || instance.scale != ONE {
+                    block.transform(*mesh, vertices, centre, self.pose(instance), instance.offset)?;
                 }
             }
         }
@@ -816,7 +828,7 @@ impl Editor {
             for part in &object.parts {
                 let mut moved = part.clone();
                 for vertex in moved.vertices.chunks_exact_mut(part.stride.max(1)) {
-                    crate::edit::transform_vertex(vertex, part.position_inside, part.normal_inside, self.base_centre(instance), instance.yaw, instance.offset);
+                    crate::edit::transform_vertex(vertex, part.position_inside, part.normal_inside, self.base_centre(instance), self.pose(instance), instance.offset);
                 }
                 match bands.iter_mut().find(|(b, _)| b.material == moved.material && b.layout == moved.layout) {
                     Some((band, _)) => {
@@ -863,9 +875,9 @@ impl Editor {
                 continue;
             }
             let Some(object) = self.clusters[*cluster].foreign.clone() else { continue };
-            let places: Vec<([f32; 2], f32, [f32; 3])> = members
+            let places: Vec<([f32; 2], Pose, [f32; 3])> = members
                 .iter()
-                .map(|&i| (self.base_centre(&self.instances[i]), self.instances[i].yaw, self.instances[i].offset))
+                .map(|&i| (self.base_centre(&self.instances[i]), self.pose(&self.instances[i]), self.instances[i].offset))
                 .collect();
             let before = mesh_keys(&block.meshes);
             block.add_foreign_meshes_many(&object, &places)?;
@@ -885,11 +897,11 @@ impl Editor {
             let Some(object) = self.clusters[instance.cluster].foreign.clone() else {
                 // A copy of an object of this block that does not fit in the meshes that it uses: new meshes.
                 let mut made: Vec<usize> = Vec::new();
-                let (centre, yaw, delta) = (self.base_centre(instance), instance.yaw, instance.offset);
+                let (centre, pose, delta) = (self.base_centre(instance), self.pose(instance), instance.offset);
                 for (mesh, vertices) in self.active_parts(instance) {
                     let like = map[*mesh];
                     let before = mesh_keys(&block.meshes);
-                    block.add_mesh_from_groups_turned(like, &[(like, vertices.clone())], centre, yaw, delta)?;
+                    block.add_mesh_from_groups_turned(like, &[(like, vertices.clone())], centre, pose, delta)?;
                     let (moved, new) = match_meshes(&before, &mesh_keys(&block.meshes))?;
                     for m in map.iter_mut() {
                         *m = moved[*m];
@@ -908,7 +920,7 @@ impl Editor {
                 continue;
             };
             let before = mesh_keys(&block.meshes);
-            block.add_foreign_meshes(&object, self.base_centre(instance), instance.yaw, instance.offset)?;
+            block.add_foreign_meshes(&object, self.base_centre(instance), self.pose(instance), instance.offset)?;
             let (moved, new) = match_meshes(&before, &mesh_keys(&block.meshes))?;
             for m in map.iter_mut() {
                 *m = moved[*m];
@@ -1259,7 +1271,7 @@ impl Editor {
         let result = self.change(|v| {
             for place in places {
                 let offset = [place[0] - (low[0] + high[0]) / 2.0, place[1] - low[1], place[2] - (low[2] + high[2]) / 2.0];
-                v.push(Instance { cluster, offset, yaw: 0.0, copy: true, deleted: false, only: None, replaces: None });
+                v.push(Instance { cluster, offset, yaw: 0.0, scale: ONE, copy: true, deleted: false, only: None, replaces: None });
             }
         });
         match result {
@@ -1473,7 +1485,7 @@ impl Editor {
     pub fn import(&mut self, object: Portable) -> Result<usize, String> {
         let cluster = self.clusters.len();
         self.clusters.push(Cluster { parts: Vec::new(), low: object.low, high: object.high, foreign: Some(object) });
-        let result = self.change(|v| v.push(Instance { cluster, offset: [0.0; 3], yaw: 0.0, copy: true, deleted: false, only: None, replaces: None }));
+        let result = self.change(|v| v.push(Instance { cluster, offset: [0.0; 3], yaw: 0.0, scale: ONE, copy: true, deleted: false, only: None, replaces: None }));
         if let Err(message) = result {
             self.clusters.pop();
             return Err(message);
@@ -1532,7 +1544,7 @@ impl Editor {
                     i.deleted = true;
                 }
             }
-            v.push(Instance { cluster, offset: delta, yaw: 0.0, copy: true, deleted: false, only: None, replaces: Some((column, row)) });
+            v.push(Instance { cluster, offset: delta, yaw: 0.0, scale: ONE, copy: true, deleted: false, only: None, replaces: Some((column, row)) });
         });
         match result {
             Ok(()) => Ok(self.instances.len() - 1),
@@ -1552,7 +1564,7 @@ impl Editor {
         let result = self.change(|v| {
             for row in 0..height {
                 for column in 0..width {
-                    v.push(Instance { cluster, offset: [0.0; 3], yaw: 0.0, copy: true, deleted: false, only: None, replaces: Some((column, row)) });
+                    v.push(Instance { cluster, offset: [0.0; 3], yaw: 0.0, scale: ONE, copy: true, deleted: false, only: None, replaces: Some((column, row)) });
                 }
             }
         });
@@ -1592,7 +1604,7 @@ impl Editor {
                 if let Some(i) = v.iter_mut().find(|i| i.cluster == cluster && i.copy && !i.deleted && i.replaces == Some((column, row))) {
                     i.offset[1] += delta;
                 } else {
-                    v.push(Instance { cluster, offset: [0.0, delta, 0.0], yaw: 0.0, copy: true, deleted: false, only: None, replaces: Some((column, row)) });
+                    v.push(Instance { cluster, offset: [0.0, delta, 0.0], yaw: 0.0, scale: ONE, copy: true, deleted: false, only: None, replaces: Some((column, row)) });
                 }
             }
         })
@@ -1613,7 +1625,7 @@ impl Editor {
         let cluster = self.clusters.len();
         let nothing = Portable { origin: PLAIN_MARK, low: [0.0; 3], high: [0.0; 3], parts: Vec::new() };
         self.clusters.push(Cluster { parts: Vec::new(), low: [0.0; 3], high: [0.0; 3], foreign: Some(nothing) });
-        let result = self.change(|v| v.push(Instance { cluster, offset: [0.0; 3], yaw: 0.0, copy: true, deleted: false, only: None, replaces: Some((usize::MAX, 0)) }));
+        let result = self.change(|v| v.push(Instance { cluster, offset: [0.0; 3], yaw: 0.0, scale: ONE, copy: true, deleted: false, only: None, replaces: Some((usize::MAX, 0)) }));
         if result.is_err() {
             self.clusters.pop();
         }
@@ -1633,7 +1645,7 @@ impl Editor {
         let cluster = self.clusters.len();
         let nothing = Portable { origin: FLATTEN_MARK, low: [0.0; 3], high: [0.0; 3], parts: Vec::new() };
         self.clusters.push(Cluster { parts: Vec::new(), low: [0.0; 3], high: [0.0; 3], foreign: Some(nothing) });
-        let result = self.change(|v| v.push(Instance { cluster, offset: [0.0; 3], yaw: 0.0, copy: true, deleted: false, only: None, replaces: Some((usize::MAX, 0)) }));
+        let result = self.change(|v| v.push(Instance { cluster, offset: [0.0; 3], yaw: 0.0, scale: ONE, copy: true, deleted: false, only: None, replaces: Some((usize::MAX, 0)) }));
         if result.is_err() {
             self.clusters.pop();
         }
@@ -1654,7 +1666,7 @@ impl Editor {
         let result = self.change(|v| {
             for row in 0..height {
                 for column in 0..width {
-                    v.push(Instance { cluster, offset: [0.0; 3], yaw: 0.0, copy: true, deleted: false, only: None, replaces: Some((column, row)) });
+                    v.push(Instance { cluster, offset: [0.0; 3], yaw: 0.0, scale: ONE, copy: true, deleted: false, only: None, replaces: Some((column, row)) });
                 }
             }
         });
@@ -1729,7 +1741,7 @@ impl Editor {
             }
             for &(column, row, ground) in cells {
                 let offset = [18.0 * (column as f32 - source.0), ground - middle, 18.0 * (row as f32 - source.1)];
-                v.push(Instance { cluster, offset, yaw: 0.0, copy: true, deleted: false, only: None, replaces: Some((column, row)) });
+                v.push(Instance { cluster, offset, yaw: 0.0, scale: ONE, copy: true, deleted: false, only: None, replaces: Some((column, row)) });
             }
         });
         match result {
@@ -1951,25 +1963,28 @@ impl Editor {
         for instance in &self.instances {
             let [x, y, z] = instance.offset;
             let yaw = instance.yaw;
+            // The size is written after the turn, only when it is not the one of the game.
+            let size = if instance.scale == ONE { String::new() } else { format!(" {} {} {}", instance.scale[0], instance.scale[1], instance.scale[2]) };
+            let changed = instance.offset != [0.0; 3] || yaw != 0.0 || instance.scale != ONE;
             if let Some(meshes) = &instance.only {
                 // A part of a piece: the meshes that it holds, as a list.
                 let list: Vec<String> = meshes.iter().map(|m| m.to_string()).collect();
                 let list = if list.is_empty() { "-".to_string() } else { list.join(",") };
                 if instance.copy {
-                    let _ = writeln!(out, "mcopy {} {list} {x} {y} {z} {} {yaw}", instance.cluster, u8::from(instance.deleted));
+                    let _ = writeln!(out, "mcopy {} {list} {x} {y} {z} {} {yaw}{size}", instance.cluster, u8::from(instance.deleted));
                 } else if instance.deleted {
                     let _ = writeln!(out, "mdelete {} {list}", instance.cluster);
-                } else if instance.offset != [0.0; 3] || yaw != 0.0 {
-                    let _ = writeln!(out, "mmove {} {list} {x} {y} {z} {yaw}", instance.cluster);
+                } else if changed {
+                    let _ = writeln!(out, "mmove {} {list} {x} {y} {z} {yaw}{size}", instance.cluster);
                 }
                 continue;
             }
             if instance.copy {
-                let _ = writeln!(out, "copy {} {x} {y} {z} {} {yaw}", instance.cluster, u8::from(instance.deleted));
+                let _ = writeln!(out, "copy {} {x} {y} {z} {} {yaw}{size}", instance.cluster, u8::from(instance.deleted));
             } else if instance.deleted {
                 let _ = writeln!(out, "delete {}", instance.cluster);
-            } else if instance.offset != [0.0; 3] || yaw != 0.0 {
-                let _ = writeln!(out, "move {} {x} {y} {z} {yaw}", instance.cluster);
+            } else if changed {
+                let _ = writeln!(out, "move {} {x} {y} {z} {yaw}{size}", instance.cluster);
             }
         }
         for (i, (now, before)) in self.props.iter().zip(&self.original_props).enumerate() {
@@ -1993,13 +2008,13 @@ impl Editor {
             return Err("this is not a project of Sango Editor".into());
         }
         let mut instances: Vec<Instance> = (0..self.native)
-            .map(|cluster| Instance { cluster, offset: [0.0; 3], yaw: 0.0, copy: false, deleted: false, only: None, replaces: None })
+            .map(|cluster| Instance { cluster, offset: [0.0; 3], yaw: 0.0, scale: ONE, copy: false, deleted: false, only: None, replaces: None })
             .collect();
         let mut tiles = self.original_tiles.clone();
         let mut props = self.original_props.clone();
         let mut imported: Vec<Cluster> = Vec::new();
-        // The parts of pieces: (kind, cluster, meshes, offset, yaw, deleted).
-        let mut masked: Vec<(String, usize, Vec<usize>, [f32; 3], f32, bool)> = Vec::new();
+        // The parts of pieces: (kind, cluster, meshes, offset, yaw, size, deleted).
+        let mut masked: Vec<(String, usize, Vec<usize>, [f32; 3], f32, [f32; 3], bool)> = Vec::new();
         let number = |word: Option<&str>| -> Result<f32, String> {
             word.and_then(|w| w.parse().ok()).ok_or_else(|| "a number is wrong in the project".to_string())
         };
@@ -2044,10 +2059,11 @@ impl Editor {
                         instances[cluster].offset = offset;
                         // A project of an older version has no turn.
                         instances[cluster].yaw = words.next().and_then(|w| w.parse().ok()).unwrap_or(0.0);
+                        instances[cluster].scale = scale_of(&mut words);
                     } else {
                         let deleted = number(words.next())? != 0.0;
                         let yaw = words.next().and_then(|w| w.parse().ok()).unwrap_or(0.0);
-                        instances.push(Instance { cluster, offset, yaw, copy: true, deleted, only: None, replaces: None });
+                        instances.push(Instance { cluster, offset, yaw, scale: scale_of(&mut words), copy: true, deleted, only: None, replaces: None });
                     }
                 }
                 Some(kind @ ("mmove" | "mdelete" | "mcopy")) => {
@@ -2061,15 +2077,16 @@ impl Editor {
                     } else {
                         list.split(',').map(|m| m.parse().map_err(|_| "a mesh is wrong in the project".to_string())).collect::<Result<_, _>>()?
                     };
-                    let (mut offset, mut yaw, mut deleted) = ([0.0; 3], 0.0, kind == "mdelete");
+                    let (mut offset, mut yaw, mut scale, mut deleted) = ([0.0; 3], 0.0, ONE, kind == "mdelete");
                     if kind != "mdelete" {
                         offset = [number(words.next())?, number(words.next())?, number(words.next())?];
                         if kind == "mcopy" {
                             deleted = number(words.next())? != 0.0;
                         }
                         yaw = words.next().and_then(|w| w.parse().ok()).unwrap_or(0.0);
+                        scale = scale_of(&mut words);
                     }
-                    masked.push((kind.to_string(), cluster, meshes, offset, yaw, deleted));
+                    masked.push((kind.to_string(), cluster, meshes, offset, yaw, scale, deleted));
                 }
                 Some("door") => {
                     let index = number(words.next())? as usize;
@@ -2104,8 +2121,8 @@ impl Editor {
             let all: Vec<usize> = self.clusters[*cluster].parts.iter().map(|p| p.0).collect();
             instances[*cluster].only = Some(all.into_iter().filter(|m| !meshes.contains(m)).collect());
         }
-        for (kind, cluster, meshes, offset, yaw, deleted) in masked {
-            instances.push(Instance { cluster, offset, yaw, copy: kind == "mcopy", deleted, only: Some(meshes), replaces: None });
+        for (kind, cluster, meshes, offset, yaw, scale, deleted) in masked {
+            instances.push(Instance { cluster, offset, yaw, scale, copy: kind == "mcopy", deleted, only: Some(meshes), replaces: None });
         }
         let before = (std::mem::replace(&mut self.instances, instances), std::mem::replace(&mut self.tiles, tiles));
         let old_doors = std::mem::replace(&mut self.props, props);
@@ -2263,6 +2280,24 @@ fn drop_unused_pictures(arc_dir: &str, out_dir: &str, tileset: usize) -> Result<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_resized_object_is_written_bigger_and_kept_in_the_project() {
+        let Ok(dir) = std::env::var("SANGO_DUMP") else { return };
+        let tall = |e: &super::Editor, i: usize| {
+            let (low, high) = e.instance_bounds(i);
+            high[1] - low[1]
+        };
+        let mut editor = (0..857).filter_map(|id| super::Editor::new_from_game(&dir, id).ok()).find(|e| e.instances.len() > 5).unwrap();
+        let block = editor.block_id();
+        let before = tall(&editor, 0);
+        editor.change(|v| v[0].scale = [2.0; 3]).unwrap();
+        assert!((tall(&editor, 0) - 2.0 * before).abs() < 0.1, "{} for {before}", tall(&editor, 0));
+        let mut again = super::Editor::new_from_game(&dir, block).unwrap();
+        again.load_project(&editor.project_text().unwrap()).unwrap();
+        assert_eq!(again.instances[0].scale, [2.0; 3]);
+        assert_eq!(again.built.to_bytes().unwrap(), editor.built.to_bytes().unwrap());
+    }
+
     #[test]
     fn the_border_of_a_path_takes_the_shape_of_the_vertices_of_the_block() {
         let Ok(dir) = std::env::var("SANGO_DUMP") else { return };

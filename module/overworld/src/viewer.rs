@@ -255,6 +255,9 @@ mod chrome;
 mod draw;
 mod plan;
 mod events_view;
+mod gizmo;
+mod modes;
+mod transform;
 
 /// What the functions of the viewer need of the window: the graphics.
 pub struct Frame {
@@ -267,7 +270,7 @@ impl Frame {
     }
 }
 
-use chrome::{CamGoal, Commands, Confirm, Tool};
+use chrome::{CamGoal, Commands, Confirm};
 
 /// A mesh of the 3D model of a character, already put in its place.
 pub struct PlacedMesh {
@@ -1084,10 +1087,13 @@ struct Row {
 }
 
 enum Action {
+    /// A change of the selection that the numbers of the panel ask.
+    Change(transform::Change),
+    /// The Build mode, to add something else.
+    Build(modes::What),
     Grow,
     CopyOut,
     Paste,
-    Rotate(f32),
     SaveProject,
     /// Keeps the maps of now as a new version.
     SaveVersion,
@@ -1146,9 +1152,6 @@ pub struct Viewer {
     textures: HashMap<String, Texture>,
     /// The names of the pictures that the tileset of the block has.
     tileset_pictures: std::collections::HashSet<String>,
-    catalog_open: bool,
-    /// The tab of the side panel: the tool, the events, the catalogue, the world, the rest.
-    side_tab: usize,
     catalog: CatalogPanel,
     /// True while the user works on the events (characters, warps...).
     events_mode: bool,
@@ -1186,8 +1189,16 @@ pub struct Viewer {
     scripts_dirty: bool,
     /// The events changed since they were written: they are written when the mouse is up.
     events_dirty: bool,
-    /// The selection that the mouse drags: where the drag started, and how far it goes.
-    drag_move: Option<(Vec3, Vec3)>,
+    /// The move, turn or resize that the pointer is making.
+    modal: Option<transform::Modal>,
+    /// The Build mode and what it adds; None in the Free mode.
+    build: Option<modes::What>,
+    /// What the Build mode added the last time.
+    last_what: modes::What,
+    /// The panel shows the tools of the whole map.
+    map_tools: bool,
+    /// The marks of the objects were switched in the panel.
+    marks_changed: bool,
     /// The grid of the world changed and is not written yet.
     matrix_dirty: bool,
     /// Fill: only the tiles that are free to walk.
@@ -1226,6 +1237,12 @@ pub struct Viewer {
     hover: Option<Vec3>,
     /// Where the camera goes (it moves over a few frames).
     cam_goal: Option<CamGoal>,
+    /// The view has no perspective: it looks along an axis.
+    ortho: bool,
+    /// The drag with Alt that is going on, and whether it already snapped the view.
+    snap_drag: Option<(egui::Vec2, bool)>,
+    /// The last pass that drew the 3D view.
+    view_pass: Option<u64>,
     help_open: bool,
     confirm: Option<Confirm>,
     models: crate::models::ModelBank,
@@ -1397,8 +1414,6 @@ impl Viewer {
             palette: Vec::new(),
             tileset_pictures: textures.keys().cloned().collect(),
             textures,
-            catalog_open: false,
-            side_tab: 0,
             events_mode: false,
             show_objects: true,
             last_focus: false,
@@ -1408,7 +1423,11 @@ impl Viewer {
             clipboard_extra: None,
             event_clip: None,
             events_dirty: false,
-            drag_move: None,
+            modal: None,
+            build: None,
+            last_what: Default::default(),
+            map_tools: false,
+            marks_changed: false,
             matrix_dirty: false,
             plugin_folder_text: plugin_folder.to_string_lossy().to_string(),
             newmap_cell: (0, 0),
@@ -1441,6 +1460,9 @@ impl Viewer {
             wanted_map: None,
             hover: None,
             cam_goal: None,
+            ortho: false,
+            snap_drag: None,
+            view_pass: None,
             help_open: false,
             confirm: None,
             models: {
@@ -1531,18 +1553,6 @@ impl Viewer {
             let popup_id = ui.make_persistent_id("world_popup");
             if button.clicked() {
                 ui.memory_mut(|m| m.toggle_popup(popup_id));
-            }
-            // The keys of the button that has the focus: Enter opens the list, the arrows open the world before or after.
-            let open = ui.memory(|m| m.is_popup_open(popup_id));
-            if sango_ui::focus::focus(ui, button.id, button.rect, button.clicked(), true, Some(&button)) && !open {
-                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
-                    ui.memory_mut(|m| m.open_popup(popup_id));
-                }
-                let step = sango_ui::focus::steps(ui, false);
-                let now = self.worlds.iter().position(|a| Some(a.matrix) == current).unwrap_or(0);
-                if let Some(to) = sango_ui::focus::stepped(now, step, self.worlds.len()) {
-                    pick = Some(self.worlds[to].matrix);
-                }
             }
             egui::popup_below_widget(ui, popup_id, &button, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
                 ui.set_min_width(250.0);
@@ -2806,61 +2816,6 @@ impl Viewer {
         gpu.set_highlight(&state.device, lists);
     }
 
-    /// A drag that starts on the selection moves it, by whole tiles with the snap. Gives the move when the button is released.
-    fn drag_object(&mut self, ctx: &egui::Context, rect: egui::Rect, response: &egui::Response) -> Option<[f32; 3]> {
-        let tool = !self.ground_mode && !self.tile_mode && !self.placing && self.ev.put.is_none() && !self.ev.moving;
-        let (plain, origin_of_press, down, escape) = ctx.input(|i| (!i.modifiers.shift && !i.modifiers.alt, i.pointer.press_origin(), i.pointer.primary_down(), i.key_pressed(egui::Key::Escape)));
-        if tool && plain && response.drag_started_by(egui::PointerButton::Primary) {
-            if let (Some(position), Some((low, _))) = (origin_of_press, self.selection_box()) {
-                let (origin, direction) = self.ray(rect, position);
-                let on_selection = self.selected.iter().any(|&i| {
-                    let (low, high) = self.editor.instance_bounds(i);
-                    events_view::ray_box(origin, direction, Vec3::from(low), Vec3::from(high)).is_some()
-                });
-                if let Some(start) = on_plane(origin, direction, low[1]).filter(|_| on_selection) {
-                    self.drag_move = Some((start, Vec3::ZERO));
-                }
-            }
-        }
-        let (start, mut delta) = self.drag_move?;
-        if escape {
-            self.drag_move = None;
-            return None;
-        }
-        if let (Some(position), Some((low, high))) = (response.interact_pointer_pos(), self.selection_box()) {
-            let (origin, direction) = self.ray(rect, position);
-            if let Some(point) = on_plane(origin, direction, start.y) {
-                let snap = |v: f32| if self.snap { (v / TILE).round() * TILE } else { v };
-                delta = Vec3::new(snap(point.x - start.x), 0.0, snap(point.z - start.z));
-                // The object follows the relief of the ground.
-                let ground = |x: f32, z: f32| self.ground_hit(Vec3::new(x, 1000.0, z), Vec3::NEG_Y).map(|hit| hit.point.y);
-                let (x, z) = ((low[0] + high[0]) / 2.0, (low[2] + high[2]) / 2.0);
-                if let (Some(old), Some(new)) = (ground(x, z), ground(x + delta.x, z + delta.z)) {
-                    delta.y = new - old;
-                }
-                self.drag_move = Some((start, delta));
-            }
-        }
-        if down {
-            return None;
-        }
-        self.drag_move = None;
-        (delta.x != 0.0 || delta.z != 0.0).then_some(delta.to_array())
-    }
-
-    /// The place where the dragged selection goes: its square, drawn over the map.
-    fn drag_overlay(&self, painter: &egui::Painter, rect: egui::Rect) {
-        let (Some((_, delta)), Some((low, high))) = (self.drag_move, self.selection_box()) else { return };
-        let screen = |x: f32, z: f32| {
-            let clip = self.matrix * glam::Vec4::new(x + delta.x, low[1] + delta.y + 1.0, z + delta.z, 1.0);
-            (clip.w > 0.0).then(|| rect.min + egui::vec2((clip.x / clip.w + 1.0) / 2.0 * rect.width(), (1.0 - clip.y / clip.w) / 2.0 * rect.height()))
-        };
-        let corners: Option<Vec<egui::Pos2>> = [(low[0], low[2]), (high[0], low[2]), (high[0], high[2]), (low[0], high[2])].iter().map(|&(x, z)| screen(x, z)).collect();
-        if let Some(corners) = corners {
-            painter.add(egui::Shape::closed_line(corners, egui::Stroke::new(2.5_f32, sango_ui::theme::color::ACCENT)));
-        }
-    }
-
     /// The nearest triangle that a ray hits. With `ground`, the objects are
     /// ignored.
     fn pick(&self, origin: Vec3, direction: Vec3, ground: bool) -> Option<Hit> {
@@ -2999,33 +2954,6 @@ impl Viewer {
         })
     }
 
-    fn describe_selection(&self) -> String {
-        let Some((low, high)) = self.selection_box() else { return "Nothing selected.".into() };
-        let mut names: Vec<String> = Vec::new();
-        for &i in &self.selected {
-            for (name, _) in self.editor.instance_parts(i) {
-                if !names.contains(&name) {
-                    names.push(name);
-                }
-            }
-        }
-        let what = if self.selected.len() == 1 {
-            if self.editor.instances[self.selected[0]].copy { "Copy".to_string() } else { "Object".to_string() }
-        } else {
-            format!("{} pieces", self.selected.len())
-        };
-        format!(
-            "{what}: {}\nat X {:.0}, Z {:.0}, size {:.0} x {:.0}, Height {:.0} to {:.0}",
-            names.join(", "),
-            (low[0] + high[0]) / 2.0,
-            (low[2] + high[2]) / 2.0,
-            high[0] - low[0],
-            high[2] - low[2],
-            low[1],
-            high[1]
-        )
-    }
-
     /// Called when the mode of the tiles starts or stops.
     fn toggle_tiles(&mut self, frame: &Frame) {
         if self.tile_mode {
@@ -3035,13 +2963,15 @@ impl Viewer {
             }
             // Seen from above, as in Draw.
             self.draw_view();
-            self.status = "Ground properties: draw with the left button, slide the view with the right button.".into();
+            self.status = "Ground properties: draw with the left button, slide the view with Shift and the middle button.".into();
         }
         self.refresh(frame);
     }
 
     fn apply(&mut self, action: Action, frame: &Frame) {
         match action {
+            Action::Change(change) => return self.make_change(change, frame),
+            Action::Build(what) => return self.set_build(Some(what), frame),
             Action::Undo => {
                 if let Some(entry) = self.history.pop() {
                     let mut result = Ok(());
@@ -3147,6 +3077,7 @@ impl Viewer {
                             cluster: source.cluster,
                             offset: [source.offset[0] + step, source.offset[1], source.offset[2]],
                             yaw: source.yaw,
+                            scale: source.scale,
                             copy: true,
                             deleted: false,
                             only: source.only.clone(),
@@ -3211,30 +3142,6 @@ impl Viewer {
                     format!("{} pieces added to the selection.", extra.len())
                 };
                 self.selected.extend(extra);
-            }
-            Action::Rotate(angle) => {
-                let Some((low, high)) = self.selection_box() else { return };
-                let centre = [(low[0] + high[0]) / 2.0, (low[2] + high[2]) / 2.0];
-                let (sin, cos) = angle.sin_cos();
-                // The pieces turn around the centre of the selection.
-                let places: Vec<(usize, [f32; 2])> = self
-                    .selected
-                    .iter()
-                    .map(|&i| {
-                        let (l, h) = self.editor.instance_bounds(i);
-                        (i, [(l[0] + h[0]) / 2.0, (l[2] + h[2]) / 2.0])
-                    })
-                    .collect();
-                let result = self.editor.change(|v| {
-                    for (i, c) in &places {
-                        let (dx, dz) = (c[0] - centre[0], c[1] - centre[1]);
-                        v[*i].offset[0] += centre[0] + cos * dx - sin * dz - c[0];
-                        v[*i].offset[2] += centre[1] + sin * dx + cos * dz - c[1];
-                        let turned = v[*i].yaw + angle;
-                        v[*i].yaw = (turned + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-                    }
-                });
-                self.report(result, "Turned.");
             }
             Action::Delete => {
                 let doomed = self.selected.clone();
@@ -3576,8 +3483,6 @@ impl Viewer {
         let mut frame_value = Frame { state: Some(self.state.clone()) };
         let frame = &mut frame_value;
         let mut action: Option<Action> = None;
-        let tiles_toggled = false;
-        let mut select_mesh: Option<usize> = None;
 
         if !self.ev.loaded {
             // The maps of the block: the list of the worlds shows the world that is open.
@@ -3599,9 +3504,19 @@ impl Viewer {
             sango_ui::widget::claim_arrows(ctx);
         }
         let mut cmd = Commands::default();
-        self.global_keys(ctx, &mut cmd);
+        // (While a change is in progress, the digits and the signs are the value that is typed.)
+        if self.modal.is_none() {
+            self.global_keys(ctx, &mut cmd);
+        }
         let alt = ctx.input(|i| i.modifiers.alt);
-        if !ctx.wants_keyboard_input() && !alt && self.events_mode {
+        if self.selected.is_empty() {
+            self.modal = None;
+        }
+        if self.modal.is_some() {
+            if let Some(end) = self.modal_keys(ctx) {
+                self.end_modal(end, frame);
+            }
+        } else if !ctx.wants_keyboard_input() && !alt && self.events_mode {
             self.events_keys(ctx, frame);
         } else if !ctx.wants_keyboard_input() && !alt {
             ctx.input(|i| {
@@ -3616,9 +3531,6 @@ impl Viewer {
                     action = Some(Action::Delete);
                 } else if i.key_pressed(egui::Key::D) {
                     action = Some(Action::Duplicate);
-                } else if i.key_pressed(egui::Key::R) {
-                    let quarter = std::f32::consts::FRAC_PI_2;
-                    action = Some(Action::Rotate(if i.modifiers.shift { -quarter } else { quarter }));
                 } else if i.key_pressed(egui::Key::ArrowLeft) {
                     action = Some(Action::Nudge([-step, 0.0, 0.0]));
                 } else if i.key_pressed(egui::Key::ArrowRight) {
@@ -3639,9 +3551,10 @@ impl Viewer {
             if ctx.input(|i| i.key_pressed(egui::Key::E)) && !self.selected.is_empty() {
                 action = Some(Action::Grow);
             }
-            if ctx.input(|i| i.key_pressed(egui::Key::G)) && !self.selected.is_empty() {
-                self.placing = !self.placing;
-                self.status = if self.placing { "Click on the ground to place the object.".into() } else { "Cancelled.".into() };
+            for (kind, key) in [(transform::Kind::Move, egui::Key::G), (transform::Kind::Turn, egui::Key::R), (transform::Kind::Size, egui::Key::S)] {
+                if !self.tile_mode && !self.ground_mode && ctx.input(|i| !i.modifiers.command && i.key_pressed(key)) && !self.selected.is_empty() {
+                    self.start_modal(kind);
+                }
             }
             // Enter: the object stays where it is (it is already there: the arrows move it at once).
             if ctx.input(|i| i.key_pressed(egui::Key::Enter)) && self.placing {
@@ -3662,222 +3575,18 @@ impl Viewer {
         let drawn_changed = self.top_bar(ui, &mut cmd);
         self.status_bar(ui);
 
-        let mut dropped: Option<usize> = None;
-        let mut npc_pick: Option<u16> = None;
         let mut events_changed = drawn_changed;
-        let mut create_map_now = false;
 
-        self.follow_side_tab();
-        if self.catalog_open && !self.npc_tab {
-            self.catalog_start();
-            self.ensure_mine();
-        }
+        let mut side = modes::Side::default();
         // The side panel is on the right: the 3D view keeps the left and the middle of the page.
-        {
-            egui::SidePanel::right("side").frame(chrome::panel_frame()).resizable(true).default_width(400.0).width_range(320.0..=720.0).show_inside(ui, |ui| {
-                if self.ground_mode {
-                    self.versions_ui(ui);
-                    ui.separator();
-                    dropped = self.draw_ui(ctx, ui);
-                    return;
-                }
-                self.versions_ui(ui);
-                ui.add_space(4.0);
-                let tool = self.tool();
-                let names = [if tool == Tool::Properties { "Ground" } else { "Objects" }, "Events", "Catalogue", "World", "Meshes"];
-                let mut tab = self.side_tab;
-                sango_ui::widget::tabs(ui, "overworld_side", &names, &mut tab);
-                if tab != self.side_tab {
-                    self.side_tab = tab;
-                    self.catalog_open = tab == 2;
-                }
-                ui.separator();
-                match self.side_tab {
-                    // The catalogue has its own list that scrolls.
-                    2 => {
-                        let mut sub = usize::from(self.npc_tab);
-                        sango_ui::widget::tabs(ui, "overworld_catalog", &["Objects", "Characters"], &mut sub);
-                        self.npc_tab = sub == 1;
-                        ui.add_space(4.0);
-                        if self.npc_tab {
-                            npc_pick = self.npc_ui(ctx, ui);
-                        } else {
-                            dropped = self.catalog_ui(ctx, ui);
-                        }
-                    }
-                    side => {
-                        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
-                            match side {
-                                0 if tool == Tool::Properties => {
-                                    ui.label(chrome::section_title("Ground properties"));
-                                self.ground_shape_ui(ui);
-                                sango_ui::widget::help(ui, "Left button: draw. Right button: slide the view. Wheel: zoom. Ctrl+Z: undo.");
-                                self.plan_ui(ctx, ui);
-                                ui.separator();
-                                ui.horizontal(|ui| {
-                                    if ui.selectable_label(self.grass_tool == Some(true), "Tall grass").on_hover_text("Paint tall grass: the picture and the encounters (only in the bands of grass that the block has)").clicked() {
-                                        self.grass_tool = if self.grass_tool == Some(true) { None } else { Some(true) };
-                                        self.height_tool = None;
-                                    }
-                                    if ui.selectable_label(self.grass_tool == Some(false), "Remove grass").on_hover_text("Take the tall grass away: the picture and the encounters").clicked() {
-                                        self.grass_tool = if self.grass_tool == Some(false) { None } else { Some(false) };
-                                        self.height_tool = None;
-                                    }
-                                });
-                                self.wild_ground_ui(ui);
-                                ui.horizontal(|ui| {
-                                    if ui.selectable_label(self.height_tool == Some(1.0), "Raise the ground").on_hover_text("Click or drag: the corners of the tiles go up (the walking height too)").clicked() {
-                                        self.height_tool = if self.height_tool == Some(1.0) { None } else { Some(1.0) };
-                                        self.grass_tool = None;
-                                    }
-                                    if ui.selectable_label(self.height_tool == Some(-1.0), "Lower the ground").on_hover_text("Click or drag: the corners of the tiles go down (the walking height too)").clicked() {
-                                        self.height_tool = if self.height_tool == Some(-1.0) { None } else { Some(-1.0) };
-                                        self.grass_tool = None;
-                                    }
-                                    ui.label("by");
-                                    chrome::spin_with(ui, &mut self.height_step, 1.0, 20.0, |d| d);
-                                });
-                                ui.label(match (self.height_tool, self.grass_tool) {
-                                    (Some(sign), _) => format!("Giving: ground {} by {:.0}", if sign > 0.0 { "up" } else { "down" }, self.height_step),
-                                    (None, Some(true)) => "Giving: tall grass".to_string(),
-                                    (None, Some(false)) => "Giving: no grass".to_string(),
-                                    (None, None) => format!("Giving: {} ({:08x})", tile_style(self.brush).0, self.brush),
-                                });
-                                ui.label(egui::RichText::new("Values in this block (click to take):").weak());
-                                let mut counts: std::collections::BTreeMap<u32, usize> = Default::default();
-                                for &value in &self.editor.tiles {
-                                    *counts.entry(value).or_default() += 1;
-                                }
-                                let mut list: Vec<(u32, usize)> = counts.into_iter().collect();
-                                for &(value, count) in &self.palette {
-                                    if !list.iter().any(|(v, _)| *v == value) {
-                                        list.push((value, count));
-                                    }
-                                }
-                                list.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
-                                egui::ScrollArea::vertical().max_height(220.0).id_salt("tile_values").show(ui, |ui| {
-                                    for (value, count) in list {
-                                        let (name, colour) = tile_style(value);
-                                        let swatch = egui::Color32::from_rgb(colour[0], colour[1], colour[2]);
-                                        let text = egui::RichText::new(format!("{value:08x}  {name}  ({count})")).color(swatch);
-                                        if ui.selectable_label(self.brush == value && self.grass_tool.is_none(), text).clicked() {
-                                            self.brush = value;
-                                            self.grass_tool = None;
-                                            self.height_tool = None;
-                                        }
-                                    }
-                                });
-                                if ui.button("Add the values of all the blocks").clicked() {
-                                    match crate::data::attribute_values(&self.arc_dir) {
-                                        Ok(values) => {
-                                            self.palette = values.into_iter().take(60).collect();
-                                            self.status = format!("{} values from all the blocks.", self.palette.len());
-                                        }
-                                        Err(message) => self.status = format!("Cannot read the blocks: {message}"),
-                                    }
-                                }
-
-                                }
-                                0 => {
-                                    ui.label(chrome::section_title("Selection"));
-                                let has_selection = !self.selected.is_empty();
-                                ui.group(|ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.label(self.describe_selection());
-                                });
-                                ui.horizontal_wrapped(|ui| {
-                                    if ui.add_enabled(has_selection, egui::Button::new("Copy")).on_hover_text("Copy the selection next to it (D)").clicked() {
-                                        action = Some(Action::Duplicate);
-                                    }
-                                    if ui.add_enabled(has_selection, egui::Button::new("Place")).on_hover_text("Click the ground to put the selection there (G)").clicked() {
-                                        self.placing = true;
-                                        self.status = "Click on the ground to place the object.".into();
-                                    }
-                                    if ui.add_enabled(has_selection, egui::Button::new("Delete")).on_hover_text("Delete the selection (Del or X)").clicked() {
-                                        action = Some(Action::Delete);
-                                    }
-                                });
-                                ui.horizontal_wrapped(|ui| {
-                                    let quarter = std::f32::consts::FRAC_PI_2;
-                                    if ui.add_enabled(has_selection, egui::Button::new("Turn left")).on_hover_text("Turn a quarter to the left (Shift+R)").clicked() {
-                                        action = Some(Action::Rotate(-quarter));
-                                    }
-                                    if ui.add_enabled(has_selection, egui::Button::new("Turn right")).on_hover_text("Turn a quarter to the right (R)").clicked() {
-                                        action = Some(Action::Rotate(quarter));
-                                    }
-                                    if ui.add_enabled(has_selection, egui::Button::new("Grow")).on_hover_text("Add the pieces that touch the selection: for a house (E)").clicked() {
-                                        action = Some(Action::Grow);
-                                    }
-                                });
-                                ui.horizontal_wrapped(|ui| {
-                                    if ui.add_enabled(has_selection, egui::Button::new("Copy out")).on_hover_text("Keep the selection to paste it in another block (Ctrl+C)").clicked() {
-                                        action = Some(Action::CopyOut);
-                                    }
-                                    if ui.button("Paste").on_hover_text("Put the copied object in this block (Ctrl+V)").clicked() {
-                                        action = Some(Action::Paste);
-                                    }
-                                });
-                                if ui.add_enabled(has_selection, egui::Button::new("\u{2605} Add to the favorites")).on_hover_text("Keep the selection in the catalogue (Objects), with a star, to put it again anywhere").clicked() {
-                                    self.favorite_selection();
-                                }
-
-                                    ui.add_space(6.0);
-                                    ui.label(chrome::section_title("When you move an object"));
-                                ui.checkbox(&mut self.snap, "Snap to the tiles").on_hover_text("An object that you place goes to the middle of a tile");
-                                ui.checkbox(&mut self.walls_follow, "Blocked tiles follow the objects").on_hover_text("The blocked tiles (where one cannot walk) under an object move with it");
-                                ui.checkbox(&mut self.events_follow, "Events follow the objects").on_hover_text("The warps, signs, props and characters under an object move with it");
-
-                                }
-                                1 => {
-                                    events_changed = self.events_ui(ui);
-                                }
-                                3 => {
-                                    self.block_tools_ui(ui);
-                                    ui.add_space(6.0);
-                                    ui.label(chrome::section_title("Grid of the world"));
-                                    if self.new_map_ui(ui) {
-                                        create_map_now = true;
-                                    }
-                                    ui.add_space(6.0);
-                                    events_changed |= self.matrix_ui(ui);
-                                }
-                                _ => {
-                                    if ui.checkbox(&mut self.show_objects, "Movable objects (marks)").changed() {
-                                        cmd.refresh = true;
-                                    }
-                                    ui.checkbox(&mut self.direct_v, "Pictures: direct V");
-                                    egui::CollapsingHeader::new(chrome::section_title("Meshes")).default_open(true).show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            if ui.button("All").clicked() {
-                                self.visible.iter_mut().for_each(|v| *v = true);
-                            }
-                            if ui.button("None").clicked() {
-                                self.visible.iter_mut().for_each(|v| *v = false);
-                            }
-                        });
-                        egui::ScrollArea::vertical().max_height(320.0).id_salt("meshes").show(ui, |ui| {
-                            for (i, row) in self.rows.iter().enumerate() {
-                                let mark = if row.selectable { "" } else { "  (ground)" };
-                                let text = format!("{}  ({}){mark}", row.name, self.editor.meshes()[i].1.indices.len() / 3);
-                                let text = if row.has_picture { egui::RichText::new(text) } else { egui::RichText::new(text).weak() };
-                                ui.horizontal(|ui| {
-                                    if row.selectable && ui.small_button("Select").on_hover_text("Select only this mesh: pieces that have other meshes are cut in two (Shift adds)").clicked() {
-                                        select_mesh = Some(i);
-                                    }
-                                    if let Some(v) = self.visible.get_mut(i) {
-                                        ui.checkbox(v, text);
-                                    }
-                                });
-                            }
-                        });
-
-                                    });
-                                }
-                            }
-                        });
-                    }
-                }
-            });
+        egui::SidePanel::right("side").frame(chrome::panel_frame()).resizable(true).default_width(400.0).width_range(320.0..=720.0).show_inside(ui, |ui| self.side_panel(ctx, ui, &mut side));
+        if side.action.is_some() {
+            action = side.action.take();
+        }
+        let (dropped, npc_pick, create_map_now) = (side.dropped, side.npc_pick, side.create_map);
+        events_changed |= side.events_changed;
+        if std::mem::take(&mut self.marks_changed) {
+            cmd.refresh = true;
         }
 
         if events_changed {
@@ -3886,13 +3595,13 @@ impl Viewer {
         if create_map_now {
             self.create_map(frame);
         }
-        if drawn_changed || self.events_mode || self.side_tab == 3 {
+        if drawn_changed || self.events_mode || self.map_tools {
             self.refresh_neighbours(frame);
         }
 
         // What the menu, the tool bar and the keys asked for.
-        if let Some(tool) = cmd.tool.take() {
-            self.set_tool(tool, frame);
+        if let Some(build) = cmd.build.take() {
+            self.set_build(build, frame);
         }
         if cmd.refresh {
             self.refresh(frame);
@@ -3906,8 +3615,8 @@ impl Viewer {
         }
 
         let mut click: Option<(Vec3, Vec3)> = None;
-        let mut dragged: Option<[f32; 3]> = None;
         let mut drawing: Option<draw::Pointer> = None;
+        let mut modal_end: Option<transform::End> = None;
         egui::CentralPanel::default().frame(egui::Frame::none()).show_inside(ui, |ui| {
             let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
             // A dark blue-grey background behind the 3D scene (the colors of the ground and of the objects stand out on it), a little lighter
@@ -3921,14 +3630,19 @@ impl Viewer {
             sky.add_triangle(0, 1, 2);
             sky.add_triangle(0, 2, 3);
             ui.painter().add(egui::Shape::mesh(sky));
-            dragged = self.drag_object(ctx, rect, &response);
-            self.camera_input(ctx, rect, &response);
+            // While a change is in progress, the pointer changes the objects: it does not move the view or select.
+            let changing = self.modal.is_some();
+            if !changing {
+                self.camera_input(ctx, rect, &response);
+            }
             self.matrix = self.view_matrix(rect);
             self.update_hover(rect, &response);
             let primary_down = ctx.input(|i| i.pointer.primary_down());
-            if (self.ground_mode && !self.ev.moving && self.ev.put.is_none()) || self.tile_mode {
-                let (shift, pressed) = ctx.input(|i| (i.modifiers.shift, i.pointer.primary_pressed()));
-                // With Shift, the left button slides the view.
+            if changing {
+                modal_end = self.modal_pointer(ctx, rect, &response);
+            } else if (self.ground_mode && !self.ev.moving && self.ev.put.is_none()) || self.tile_mode {
+                let (shift, pressed) = ctx.input(|i| (i.modifiers.shift || i.modifiers.alt, i.pointer.primary_pressed()));
+                // With Shift or Alt, the left button moves the view.
                 let ray = response.hover_pos().filter(|_| !shift).map(|pos| self.ray(rect, pos));
                 drawing = Some(draw::Pointer { ray, pressed: pressed && response.hovered() && !shift, down: primary_down });
             } else if response.clicked_by(egui::PointerButton::Primary) {
@@ -3937,6 +3651,12 @@ impl Viewer {
                 }
             }
             self.camera_overlay(ctx, rect);
+            self.compass(ctx, rect);
+            self.keep_keys_on_view(ui, rect);
+            // (A right click that cancels a change does not open the menu.)
+            if !changing && self.build.is_none() && !self.events_mode {
+                response.context_menu(|ui| self.selection_menu(ui, &mut action));
+            }
             ui.painter().add(egui_wgpu::Callback::new_paint_callback(
                 rect,
                 SceneCallback {
@@ -3948,42 +3668,22 @@ impl Viewer {
                     show_neighbours: self.draws_around(),
                 },
             ));
+            self.axes_overlay(ui.painter(), rect);
             if self.ground_mode || self.tile_mode {
                 self.plan_overlay(ui.painter(), rect);
                 self.draw_overlay(ui.painter(), rect);
             }
-            self.drag_overlay(ui.painter(), rect);
+            self.modal_overlay(ui.painter(), rect);
         });
+        if let Some(end) = modal_end {
+            self.end_modal(end, frame);
+        }
 
         if let Some(index) = dropped {
             self.drop_entry(index, frame);
         }
         if let Some(model) = npc_pick {
             self.arm_npc(model, frame);
-        }
-        if let Some(mesh) = select_mesh {
-            let original = self.editor.original_mesh(mesh);
-            let pieces = match original.ok_or_else(|| "this mesh was added by an import: click the object instead".to_string()).and_then(|m| self.editor.isolate_meshes(&[m])) {
-                Ok(pieces) => pieces,
-                Err(message) => {
-                    self.status = format!("Cannot select: {message}");
-                    Vec::new()
-                }
-            };
-            if ctx.input(|i| i.modifiers.shift) {
-                for p in pieces {
-                    if !self.selected.contains(&p) {
-                        self.selected.push(p);
-                    }
-                }
-            } else {
-                self.selected = pieces;
-            }
-            self.status = format!("{} pieces selected from the mesh.", self.selected.len());
-            self.refresh(frame);
-        }
-        if tiles_toggled {
-            self.toggle_tiles(frame);
         }
         if let Some(pointer) = drawing {
             self.draw_pointer(pointer, frame);
@@ -4105,9 +3805,6 @@ impl Viewer {
                 self.refresh(frame);
             }
         }
-        if let Some(delta) = dragged {
-            self.apply(Action::Nudge(delta), frame);
-        }
         if let Some(action) = action {
             self.apply(action, frame);
         }
@@ -4169,7 +3866,6 @@ impl Viewer {
                 Some(Err(message)) => {
                     panel.message = format!("Cannot build the catalogue: {message}");
                     panel.building = None;
-                    self.catalog_open = false;
                 }
                 None => {}
             }

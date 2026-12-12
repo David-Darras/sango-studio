@@ -105,7 +105,7 @@ impl Editor {
                 let height = ground(side.0 as f32 / 2.0, side.1 as f32 / 2.0);
                 // The strip lies a little above the ground, as in the game.
                 let offset = [-360.0 + 18.0 * x - center[0], height + 0.2 - low[1], -360.0 + 18.0 * z - center[1]];
-                Some(Instance { cluster, offset, yaw, copy: true, deleted: false, only: None, replaces: None })
+                Some(Instance { cluster, offset, yaw, scale: crate::edit::ONE, copy: true, deleted: false, only: None, replaces: None })
             })
             .collect();
         let count = strips.len();

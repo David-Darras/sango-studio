@@ -218,7 +218,7 @@ impl Editor {
                 }
             }
             if let Some(cluster) = cluster {
-                v.push(Instance { cluster, offset: [0.0; 3], yaw: 0.0, copy: true, deleted: false, only: None, replaces: None });
+                v.push(Instance { cluster, offset: [0.0; 3], yaw: 0.0, scale: crate::edit::ONE, copy: true, deleted: false, only: None, replaces: None });
             }
         })
     }

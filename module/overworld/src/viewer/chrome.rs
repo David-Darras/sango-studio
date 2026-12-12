@@ -16,6 +16,7 @@
 //! The frame of the window: the theme, the menu, the tool bar, the status bar,
 //! the camera of the mouse and of the keyboard, the help and the questions.
 
+use super::gizmo::TOP_PITCH;
 use super::*;
 
 /// The tools of the window. Only one tool works at a time.
@@ -76,7 +77,7 @@ pub fn spin<N: egui::emath::Numeric>(ui: &mut egui::Ui, value: &mut N) -> bool {
 #[derive(Default)]
 pub struct Commands {
     pub action: Option<Action>,
-    pub tool: Option<Tool>,
+    pub build: Option<Option<super::modes::What>>,
     /// The scene must be sent again to the graphics card.
     pub refresh: bool,
 }
@@ -114,7 +115,6 @@ const MAX_DISTANCE: f32 = 14000.0;
 const FIELD_OF_VIEW: f32 = 45.0;
 /// The views that the keys 1 and 2 give.
 /// Straight down, but for the little angle that keeps the direction of the camera defined.
-const TOP_PITCH: f32 = 1.5707;
 /// The turn of the camera that puts the north at the top of the window.
 const NORTH_UP: f32 = std::f32::consts::FRAC_PI_2;
 const ISO_YAW: f32 = 0.8;
@@ -143,19 +143,6 @@ impl Viewer {
             Tool::Ground
         } else {
             Tool::Select
-        }
-    }
-
-    /// Keeps the tab of the side panel and the switch of the catalogue together. The tab follows what the user picks: an event opens the
-    /// tab of the events, an object the tab of the objects.
-    pub(super) fn follow_side_tab(&mut self) {
-        if self.catalog_open != (self.side_tab == 2) {
-            self.side_tab = if self.catalog_open { 2 } else { 0 };
-        }
-        let focus_changed = self.events_mode != self.last_focus;
-        self.last_focus = self.events_mode;
-        if focus_changed && self.side_tab <= 1 {
-            self.side_tab = usize::from(self.events_mode);
         }
     }
 
@@ -204,16 +191,14 @@ impl Viewer {
                 self.ground_mode = true;
                 self.placing = false;
                 self.selected.clear();
-                self.catalog_open = true;
-                self.npc_tab = false;
                 self.draw_view();
                 self.refresh(frame);
             }
         }
         self.status = match tool {
-            Tool::Select => "Objects: click an object or an event. Ctrl+click takes a whole building.".into(),
-            Tool::Properties => "Ground properties: draw with the left button, slide the view with the right button.".into(),
-            Tool::Ground => "Draw: choose a brush and what to draw, then drag on the map.".into(),
+            Tool::Select => "Click an object or an event. Ctrl+click takes a whole building.".into(),
+            Tool::Properties => "Draw with the left button, slide the view with Shift and the middle button.".into(),
+            Tool::Ground => "Choose how to draw, then drag on the map.".into(),
         };
     }
 
@@ -276,17 +261,8 @@ impl Viewer {
         if pressed(egui::Key::Minus) {
             self.zoom_by(1.25, None);
         }
-        if pressed(egui::Key::C) {
-            self.catalog_open = !self.catalog_open;
-        }
-        if pressed(egui::Key::S) && !ctrl {
-            cmd.tool = Some(Tool::Select);
-        }
-        if pressed(egui::Key::D) && !ctrl {
-            cmd.tool = Some(self.toggle_draw());
-        }
-        if pressed(egui::Key::P) {
-            cmd.tool = Some(if self.tool() == Tool::Properties { Tool::Select } else { Tool::Properties });
+        if pressed(egui::Key::B) {
+            cmd.build = Some(if self.build.is_some() { None } else { Some(self.last_what) });
         }
     }
 
@@ -337,28 +313,12 @@ impl Viewer {
                     }
                     changed = true;
                 }
+                self.mode_buttons(ui, cmd);
                 if widget::button(ui, "Help") {
                     self.help_open = true;
                 }
                 if unsaved {
                     widget::badge(ui, "Not saved", color::AMBER);
-                }
-            });
-            ui.horizontal(|ui| {
-                let tools = [
-                    (Tool::Select, "Objects", "The 3D objects and the events: select, move, copy and delete them (S)"),
-                    (Tool::Properties, "Ground", "What the ground allows: free to walk, blocked, tall grass, ledge, water, and its height (P)"),
-                    (Tool::Ground, "Draw", "From above: draw the ground and the objects with a pencil, a rectangle or a fill (D)"),
-                ];
-                for (tool, name, tip) in tools {
-                    let on = self.tool() == tool;
-                    let text = egui::RichText::new(name);
-                    let (text, fill) = if on { (text.color(egui::Color32::WHITE), Some(color::ACCENT)) } else { (text, None) };
-                    let (response, clicked) = widget::button_response(ui, text, fill);
-                    response.on_hover_text(tip);
-                    if clicked && !on {
-                        cmd.tool = Some(tool);
-                    }
                 }
             });
         });
@@ -407,9 +367,9 @@ impl Viewer {
     /// What the tool does with the mouse.
     fn tool_hint(&self) -> &'static str {
         match self.tool() {
-            Tool::Select => "click: select an object or an event  \u{b7}  Ctrl+click: building  \u{b7}  Shift+click: add  \u{b7}  G: place",
-            Tool::Properties => "left button: paint  \u{b7}  right button: turn the view",
-            Tool::Ground => "drag: draw  \u{b7}  Esc: stop  \u{b7}  right button: slide the view",
+            Tool::Select => "Ctrl+click: building  \u{b7}  Shift+click: add  \u{b7}  G, R, S: move, rotate, resize",
+            Tool::Properties => "left: paint  \u{b7}  Shift+middle: slide  \u{b7}  middle: turn",
+            Tool::Ground => "drag: draw  \u{b7}  Esc: stop  \u{b7}  Shift+middle: slide the view",
         }
     }
 
@@ -439,8 +399,10 @@ impl Viewer {
                 (
                     "Camera",
                     &[
-                        ("Left button drag", "turn around the map (in the Ground properties tool: right button)"),
-                        ("Right or middle button drag, Shift + left drag", "slide the view over the ground"),
+                        ("Middle button drag, Alt + left drag", "turn around the map"),
+                        ("Alt + middle drag", "look along an axis: down is the view from above, a side is the next side"),
+                        ("The compass (top right)", "click the end of an axis to look from that side; drag it to turn"),
+                        ("Shift + middle drag, Shift + left drag", "slide the view over the ground"), ("Right click", "the menu of the selection (Free mode)"),
                         ("Mouse wheel", "zoom toward the pointer"),
                         ("Home / Shift+Home", "fit the block / fit the whole world"),
                         ("F", "go to the selection"),
@@ -450,15 +412,15 @@ impl Viewer {
                 ),
                 (
                     "Tools and panels",
-                    &[("S / P / D", "Objects / Ground / Draw"), ("C", "catalogue"), ("F1", "this help"), ("Esc", "stop what is armed and select nothing")],
+                    &[("B", "Free or Build"), ("F1", "this help"), ("Esc", "stop what is armed and select nothing")],
                 ),
                 (
-                    "Select tool",
+                    "Free mode",
                     &[
                         ("Click, Shift+click", "select an object, add or remove one"),
                         ("Ctrl+click", "take the whole building"),
                         ("Arrows, Page up/down", "move one tile (Shift: 2 units), change the height"),
-                        ("D / G / R / Shift+R / E", "copy / place by click / turn / turn back / grow the selection"),
+                        ("G / R / S", "move / rotate / resize with the pointer: click to confirm, Esc to cancel"), ("then X, Y or Z, or Ctrl", "one axis (Y is the height), snap"), ("then the arrows, Enter", "one tile, 15\u{b0} or 10 % at a time (Shift: finer), confirm"), ("then Shift + mouse", "change slowly and precisely"), ("then a number", "G: tiles (height for Y), R: degrees, S: how many times"), ("D / E", "duplicate / grow the selection"),
                         ("Delete or X", "delete"),
                         ("Ctrl+C, Ctrl+V", "copy to another block, paste"),
                     ],
@@ -597,6 +559,7 @@ impl Viewer {
             pitch: pitch.unwrap_or(self.pitch),
         };
         self.cam_goal = Some(goal);
+        self.ortho = false;
     }
 
     /// Sees the map from above, north at the top: the sides of the map are along the sides of the window.
@@ -716,19 +679,16 @@ impl Viewer {
     /// Reads the mouse and moves the camera.
     pub(super) fn camera_input(&mut self, ctx: &egui::Context, rect: egui::Rect, response: &egui::Response) {
         let (shift, alt) = ctx.input(|i| (i.modifiers.shift, i.modifiers.alt));
-        // Turn around the map.
-        // Ground properties and Draw look from above and do not turn: their left button draws.
-        let turning = !self.ground_mode && !self.tile_mode && ((response.dragged_by(egui::PointerButton::Primary) && !shift) || (alt && response.dragged_by(egui::PointerButton::Primary)));
-        if turning {
-            let d = response.drag_delta();
-            self.yaw -= d.x * 0.006;
-            self.pitch = (self.pitch + d.y * 0.006).clamp(0.04, 1.52);
-            self.cam_goal = None;
+        // As in a 3D modeller: the middle button turns around the map, and slides the view with Shift. Without a middle button, Alt
+        // and the left button do the same. The right button opens the menu of the selection: it does not move the view.
+        let snapping = alt && !shift && response.dragged_by(egui::PointerButton::Middle);
+        self.snap_input(response, snapping);
+        let middle = (response.dragged_by(egui::PointerButton::Middle) && !snapping) || (alt && response.dragged_by(egui::PointerButton::Primary));
+        if middle && !shift {
+            self.orbit(response.drag_delta());
         }
         // Slide over the ground: the point that is grabbed follows the pointer.
-        let sliding = response.dragged_by(egui::PointerButton::Middle)
-            || response.dragged_by(egui::PointerButton::Secondary)
-            || (shift && response.dragged_by(egui::PointerButton::Primary));
+        let sliding = (middle && shift) || (shift && response.dragged_by(egui::PointerButton::Primary));
         if sliding {
             let d = response.drag_delta();
             let per_pixel = self.units_per_pixel(rect);
@@ -747,7 +707,7 @@ impl Viewer {
 
     /// The matrix of the camera, from the target, the distance and the angles.
     pub(super) fn view_matrix(&self, rect: egui::Rect) -> Mat4 {
-        camera_matrix(self.target, self.distance, self.yaw, self.pitch, (rect.width() / rect.height().max(1.0)).max(0.01))
+        camera_matrix(self.target, self.distance, self.yaw, self.pitch, (rect.width() / rect.height().max(1.0)).max(0.01), self.ortho)
     }
 
     /// The point of the map under the pointer, for the status bar.
@@ -797,10 +757,16 @@ impl Viewer {
 }
 
 /// The matrix of a camera that looks at `target` from a distance, with a turn (`yaw`) and a height (`pitch`).
-fn camera_matrix(target: Vec3, distance: f32, yaw: f32, pitch: f32, aspect: f32) -> Mat4 {
+fn camera_matrix(target: Vec3, distance: f32, yaw: f32, pitch: f32, aspect: f32, ortho: bool) -> Mat4 {
     let eye = target + Vec3::new(pitch.cos() * yaw.cos(), pitch.sin(), pitch.cos() * yaw.sin()) * distance;
-    let near = (distance * 0.01).clamp(0.3, 4.0);
-    Mat4::perspective_rh(FIELD_OF_VIEW.to_radians(), aspect, near, 60000.0) * Mat4::look_at_rh(eye, target, Vec3::Y)
+    let projection = if ortho {
+        // What is at the distance of the target keeps its size.
+        let half = distance * (FIELD_OF_VIEW.to_radians() / 2.0).tan();
+        Mat4::orthographic_rh(-half * aspect, half * aspect, -half, half, -30000.0, 30000.0)
+    } else {
+        Mat4::perspective_rh(FIELD_OF_VIEW.to_radians(), aspect, (distance * 0.01).clamp(0.3, 4.0), 60000.0)
+    };
+    projection * Mat4::look_at_rh(eye, target, Vec3::Y)
 }
 
 #[cfg(test)]
@@ -810,7 +776,7 @@ mod test_camera {
     /// From above, a line from west to east is level and a line from north to south is upright, also far from the middle.
     #[test]
     fn the_view_from_above_is_straight() {
-        let matrix = camera_matrix(Vec3::ZERO, 1500.0, NORTH_UP, TOP_PITCH, 1.4);
+        let matrix = camera_matrix(Vec3::ZERO, 1500.0, NORTH_UP, TOP_PITCH, 1.4, false);
         let screen = |x: f32, z: f32| {
             let p = matrix.project_point3(Vec3::new(x, 0.0, z));
             (p.x, p.y)

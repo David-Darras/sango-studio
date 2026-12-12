@@ -350,7 +350,7 @@ impl Editor {
                     step as f32 * LEVEL - piece.low[1],
                     -360.0 + 18.0 * z - center[1] - moved * out.0 as f32,
                 ];
-                added.push(Instance { cluster, offset, yaw, copy: true, deleted: false, only: None, replaces: None });
+                added.push(Instance { cluster, offset, yaw, scale: crate::edit::ONE, copy: true, deleted: false, only: None, replaces: None });
             }
             blocked.insert(((mx + out.0 as f32 * 0.5).floor() as usize, (mz + out.1 as f32 * 0.5).floor() as usize));
         }
