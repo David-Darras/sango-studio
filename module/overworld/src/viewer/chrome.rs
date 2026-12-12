@@ -727,7 +727,7 @@ impl Viewer {
 
     /// Small buttons over the map to move the camera with the mouse only.
     pub(super) fn camera_overlay(&mut self, ctx: &egui::Context, rect: egui::Rect) {
-        egui::Area::new(egui::Id::new("camera_overlay")).fixed_pos(rect.right_top() + egui::vec2(-232.0, 10.0)).order(egui::Order::Foreground).show(ctx, |ui| {
+        egui::Area::new(egui::Id::new("camera_overlay")).fixed_pos(rect.right_top() + egui::vec2(-298.0, 10.0)).order(egui::Order::Foreground).show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
@@ -743,6 +743,9 @@ impl Viewer {
                     if ui.small_button("Iso").on_hover_text("Isometric view (2)").clicked() {
                         self.go_to_view(None, Some(ISO_YAW), Some(ISO_PITCH));
                     }
+                    if ui.add(egui::Button::new("Picture").small().selected(self.plan_open)).on_hover_text("Picture to trace: a picture shown over the ground, to copy it tile by tile").clicked() {
+                        self.plan_open = !self.plan_open;
+                    }
                     ui.separator();
                     if ui.small_button(" - ").on_hover_text("Zoom out (-)").clicked() {
                         self.zoom_by(1.3, None);
@@ -753,6 +756,16 @@ impl Viewer {
                 });
             });
         });
+        if self.plan_open {
+            // Under the buttons, at the left of the compass: the map stays in sight to set the place of the picture.
+            egui::Area::new(egui::Id::new("plan_panel")).fixed_pos(rect.right_top() + egui::vec2(-420.0, 52.0)).order(egui::Order::Foreground).show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_width(290.0);
+                    ui.label(section_title("Picture to trace"));
+                    self.plan_ui(ctx, ui);
+                });
+            });
+        }
     }
 }
 

@@ -343,7 +343,6 @@ impl Viewer {
         match what {
             What::Objects => {
                 widget::checkbox(ui, &mut self.draw.borders, "Path with a border of grass").on_hover_text("The tiles that you draw are a path: strips of grass go along its sides and follow what you add or erase");
-                self.plan_section(ctx, ui);
                 self.catalog_start();
                 self.ensure_mine();
                 side.dropped = self.catalog_ui(ctx, ui);
@@ -394,7 +393,6 @@ impl Viewer {
                         }
                         _ => {}
                     }
-                    self.plan_section(ctx, ui);
                 });
             }
         }
@@ -432,9 +430,6 @@ impl Viewer {
         }
     }
 
-    fn plan_section(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
-        egui::CollapsingHeader::new("Picture to trace").show(ui, |ui| self.plan_ui(ctx, ui));
-    }
 
     /// The value that the brush gives to the tiles.
     fn ground_values_ui(&mut self, ui: &mut egui::Ui) {

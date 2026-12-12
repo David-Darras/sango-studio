@@ -1241,6 +1241,8 @@ pub struct Viewer {
     ortho: bool,
     /// The drag with Alt that is going on, and whether it already snapped the view.
     snap_drag: Option<(egui::Vec2, bool)>,
+    /// The panel of the picture to trace is open.
+    plan_open: bool,
     /// The last pass that drew the 3D view.
     view_pass: Option<u64>,
     help_open: bool,
@@ -1506,6 +1508,7 @@ impl Viewer {
             ortho: false,
             snap_drag: None,
             view_pass: None,
+            plan_open: false,
             help_open: false,
             confirm: None,
             models: {
@@ -3734,8 +3737,8 @@ impl Viewer {
                 },
             ));
             self.axes_overlay(ui.painter(), rect);
+            self.plan_overlay(ui.painter(), rect);
             if self.ground_mode || self.tile_mode {
-                self.plan_overlay(ui.painter(), rect);
                 self.draw_overlay(ui.painter(), rect);
             }
             self.modal_overlay(ui.painter(), rect);

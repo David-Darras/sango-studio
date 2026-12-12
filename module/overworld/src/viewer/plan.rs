@@ -40,7 +40,7 @@ impl Viewer {
 
     /// Asks for a picture and puts its top left corner on the one of the block.
     fn load_plan(&mut self, ctx: &egui::Context) {
-        let Some(path) = rfd::FileDialog::new().set_title("Plan to trace").add_filter("Picture", &["png", "jpg", "jpeg"]).pick_file() else { return };
+        let Some(path) = rfd::FileDialog::new().set_title("Picture to trace").add_filter("Picture", &["png", "jpg", "jpeg"]).pick_file() else { return };
         let picture = match image::open(&path) {
             Ok(picture) => picture,
             Err(error) => {
@@ -56,22 +56,22 @@ impl Viewer {
         let before = self.draw.plan.as_ref().map(|plan| (plan.per_tile, plan.opacity));
         let (per_tile, opacity) = before.unwrap_or((16.0, 50));
         self.draw.plan = Some(Plan { texture, size, per_tile, origin: self.block_origin(), opacity, shown: true });
-        self.status = "The plan is on the map. Set its scale and its place in the panel.".into();
+        self.status = "The picture is on the map. Set its scale and its place in the panel.".into();
     }
 
     pub(super) fn plan_ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         let mut load = false;
         let mut remove = false;
         ui.horizontal(|ui| {
-            load = ui.button(if self.draw.plan.is_some() { "Change the plan" } else { "Load a plan" }).on_hover_text("A picture to trace: it is shown over the map, only here").clicked();
+            load = ui.button(if self.draw.plan.is_some() { "Change the picture" } else { "Load a picture" }).on_hover_text("A picture to trace: it is shown over the map, only here").clicked();
             if self.draw.plan.is_some() {
-                remove = ui.button("Remove the plan").clicked();
+                remove = ui.button("Remove the picture").clicked();
             }
         });
         let block = self.block_origin();
         if let Some(plan) = &mut self.draw.plan {
             // Folded away once it is set, to leave the room to the catalogue.
-            egui::CollapsingHeader::new("Settings of the plan").default_open(true).show(ui, |ui| {
+            egui::CollapsingHeader::new("Settings of the picture").default_open(true).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut plan.shown, "Show");
                     ui.label("Opacity");
