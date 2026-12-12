@@ -297,7 +297,7 @@ impl Viewer {
                     self.confirm = Some(if whole { Confirm::ResetWorld } else { Confirm::ResetMap });
                 }
                 let unsaved = self.unsaved();
-                if ui.add_enabled(unsaved, egui::Button::new("Save")).on_hover_text("Write the maps that changed (Ctrl+S)").on_disabled_hover_text("Everything is saved").clicked() {
+                if ui.add_enabled(unsaved, egui::Button::new(egui::RichText::new("Save").color(egui::Color32::WHITE)).fill(sango_ui::theme::color::ACCENT)).on_hover_text("Write the maps that changed (Ctrl+S)").on_disabled_hover_text("Everything is saved").clicked() {
                     cmd.action = Some(Action::Save);
                 }
                 match history::buttons(ui, self.can_undo(), self.can_redo()) {

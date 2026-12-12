@@ -1285,7 +1285,10 @@ struct CatalogPanel {
     /// reads, and the result when it ends.
     building: Option<std::sync::Arc<(std::sync::atomic::AtomicUsize, std::sync::Mutex<Option<Result<Vec<crate::catalog::Entry>, String>>>)>>,
     search: String,
-    hide_ground: bool,
+    /// The grid shows what is hidden (to bring a model back), and not the objects.
+    show_hidden: bool,
+    /// What the user sorted by hand, by name: true is hidden. It goes before the sorting of the Studio.
+    sorted: HashMap<String, bool>,
     thumbs: HashMap<usize, egui::TextureHandle>,
     tilesets: HashMap<usize, HashMap<String, Texture>>,
     message: String,
@@ -1320,6 +1323,46 @@ fn save_favorites(set: &std::collections::HashSet<String>) {
     lines.sort();
     let _ = std::fs::create_dir_all(config_dir());
     let _ = std::fs::write(config_dir().join("favorites.txt"), lines.iter().map(|l| l.as_str()).collect::<Vec<_>>().join("\n"));
+}
+
+/// The models that are not objects (pieces of walls, of mountains, of caves, floors, outlines, effects), as sorted by eye: one
+/// name a line.
+fn hidden_by_studio() -> &'static std::collections::HashSet<&'static str> {
+    static NAMES: std::sync::OnceLock<std::collections::HashSet<&'static str>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| include_str!("hidden_objects.txt").lines().collect())
+}
+
+/// The models that look the same and have the same size, one group a line: the grid shows one of each group. (The first of the
+/// group that the open block can take, so that a group is never lost.)
+fn same_models() -> &'static HashMap<&'static str, Vec<&'static str>> {
+    static GROUPS: std::sync::OnceLock<HashMap<&'static str, Vec<&'static str>>> = std::sync::OnceLock::new();
+    GROUPS.get_or_init(|| {
+        include_str!("same_objects.txt")
+            .lines()
+            .flat_map(|line| {
+                let group: Vec<&str> = line.split('\t').collect();
+                group.clone().into_iter().map(move |name| (name, group.clone()))
+            })
+            .collect()
+    })
+}
+
+/// True when the grid of the objects does not show a model: the choice of the user, else the sorting of the Studio.
+fn is_hidden(name: &str, sorted: &HashMap<String, bool>) -> bool {
+    sorted.get(name).copied().unwrap_or_else(|| hidden_by_studio().contains(name) || is_ground_piece(&name.to_lowercase()))
+}
+
+/// The choices of the user: `-name` is hidden, `+name` is shown.
+fn load_sorted() -> HashMap<String, bool> {
+    let text = std::fs::read_to_string(config_dir().join("objects_sorted.txt")).unwrap_or_default();
+    text.lines().filter_map(|line| line.strip_prefix('-').map(|name| (name.to_string(), true)).or_else(|| line.strip_prefix('+').map(|name| (name.to_string(), false)))).collect()
+}
+
+fn save_sorted(sorted: &HashMap<String, bool>) {
+    let mut lines: Vec<String> = sorted.iter().map(|(name, hidden)| format!("{}{name}", if *hidden { '-' } else { '+' })).collect();
+    lines.sort();
+    let _ = std::fs::create_dir_all(config_dir());
+    let _ = std::fs::write(config_dir().join("objects_sorted.txt"), lines.join("\n"));
 }
 
 /// The file of the entries that the user made.
@@ -1475,7 +1518,7 @@ impl Viewer {
                 bank
             },
             npcs: Default::default(),
-            catalog: CatalogPanel { hide_ground: true, only_fit: true, ..Default::default() },
+            catalog: CatalogPanel { sorted: load_sorted(), only_fit: true, ..Default::default() },
             draw: Default::default(),
             npc_tab: false,
             world: HashMap::new(),
@@ -3947,9 +3990,10 @@ impl Viewer {
             ui.label("Search:");
             ui.text_edit_singleline(&mut panel.search);
         });
-        ui.checkbox(&mut panel.hide_ground, "Hide pieces of ground (borders, shadows, cliffs, paths)");
-        ui.checkbox(&mut panel.fav_only, "\u{2605} Favorites only");
-        ui.checkbox(&mut panel.only_fit, "Only the models that this block can take (same shape of vertices)");
+        sango_ui::widget::checkbox(ui, &mut panel.fav_only, "\u{2605} Favorites only");
+        sango_ui::widget::checkbox(ui, &mut panel.only_fit, "Only the models that this block can take (same shape of vertices)");
+        sango_ui::widget::checkbox(ui, &mut panel.show_hidden, "Show what is hidden")
+            .on_hover_text("Pieces of walls, mountains, caves and floors, outlines and effects. Bring back a model with its \u{2714}.");
         if computed.is_some() {
             panel.fits = computed;
         }
@@ -3959,14 +4003,22 @@ impl Viewer {
             .filter(|&i| {
                 let name = panel.entries[i].name.to_lowercase();
                 words.iter().all(|w| name.contains(w))
-                    && !(panel.hide_ground && is_ground_piece(&name))
+                    // (A favorite stays with the objects.)
+                    && (is_hidden(&panel.entries[i].name, &panel.sorted) && !is_starred(&panel.entries[i])) == panel.show_hidden
                     && !(panel.only_fit && !panel.fits.as_ref().is_some_and(|f| f[i]))
                     && !(panel.fav_only && !is_starred(&panel.entries[i]))
             })
             .collect();
         // The starred ones come first.
         shown.sort_by_key(|&i| !is_starred(&panel.entries[i]));
-        ui.label(format!("{} of {} models. Click one to put it in the map.", shown.len(), panel.entries.len()));
+        // One model of each group of models that look the same. (All the favorites stay.)
+        let mut seen: std::collections::HashSet<&str> = Default::default();
+        shown.retain(|&i| {
+            let entry = &panel.entries[i];
+            same_models().get(entry.name.as_str()).is_none_or(|group| seen.insert(group[0]) || is_starred(entry))
+        });
+        let kind = if panel.show_hidden { "hidden models" } else { "objects" };
+        ui.label(format!("{} {kind}. Click one to put it in the map.", shown.len()));
         if !panel.message.is_empty() {
             ui.label(egui::RichText::new(&panel.message).weak());
         }
@@ -3975,6 +4027,7 @@ impl Viewer {
         let row_height = THUMB as f32 + 8.0;
         let mut clicked = None;
         let mut toggled: Option<usize> = None;
+        let mut sorted: Option<usize> = None;
         let mut made = 0;
         let arc_dir = self.arc_dir.clone();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, row_height, rows, |ui, range| {
@@ -4021,6 +4074,19 @@ impl Viewer {
                         if response.on_hover_text(tip).clicked() {
                             clicked = Some(index);
                         }
+                        // The corner at the left: it hides the model, or brings it back. Only under the pointer, not to cover the pictures.
+                        if ui.rect_contains_pointer(card) {
+                            let area = egui::Rect::from_min_size(card.left_top() + egui::vec2(2.0, 2.0), egui::vec2(22.0, 22.0));
+                            let button = ui.interact(area, ui.id().with(("sort", index)), egui::Sense::click());
+                            let backdrop = if button.hovered() { egui::Color32::from_black_alpha(190) } else { egui::Color32::from_black_alpha(110) };
+                            let (mark, tip) = if panel.show_hidden { ("\u{2714}", "This is an object: show it with the objects") } else { ("\u{2716}", "Not an object: hide it") };
+                            ui.painter().rect_filled(area, 4.0, backdrop);
+                            ui.painter().text(area.center(), egui::Align2::CENTER_CENTER, mark, egui::FontId::proportional(14.0), egui::Color32::WHITE);
+                            if button.on_hover_text(tip).clicked() {
+                                sorted = Some(index);
+                                clicked = None;
+                            }
+                        }
                         // The star: it keeps the entry as a favorite.
                         let starred = is_starred(&panel.entries[index]);
                         let star_area = egui::Rect::from_min_size(card.right_top() + egui::vec2(-24.0, 2.0), egui::vec2(22.0, 22.0));
@@ -4041,6 +4107,15 @@ impl Viewer {
                 });
             }
         });
+        if let Some(index) = sorted {
+            // The choice goes to all the models that look the same: none of them takes the place of this one.
+            let name = panel.entries[index].name.clone();
+            let group = same_models().get(name.as_str()).map(|group| group.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+            for name in group.unwrap_or_else(|| vec![name]) {
+                panel.sorted.insert(name, !panel.show_hidden);
+            }
+            save_sorted(&panel.sorted);
+        }
         if let Some(index) = toggled {
             let key = fav_key(&panel.entries[index]);
             let starred = if self.favorites.remove(&key) {
