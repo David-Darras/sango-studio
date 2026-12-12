@@ -20,6 +20,7 @@
 //! the plugin plays it in place of the file of the game. Some sounds share their file: a change shows for all of them. The sound
 //! effects are in the tab "Sound effects" (see `effects.rs`).
 
+use crate::custom;
 use crate::bcsar::{Archive, Kind, Place};
 use crate::bcstm::{self, Music};
 use crate::{ids, names, wav};
@@ -48,12 +49,17 @@ struct Entry {
     shared: usize,
     /// True for a jingle.
     jingle: bool,
+    /// The number of a music that the user added: see [`custom`].
+    custom: Option<u16>,
 }
 
 impl Entry {
     /// The text of the list: the name, then the number between parentheses.
     fn title(&self) -> String {
-        format!("{} ({})", self.name, self.id & 0xFFFF)
+        match self.custom {
+            Some(_) => self.name.clone(),
+            None => format!("{} ({})", self.name, self.id & 0xFFFF),
+        }
     }
 
     /// A name for a file: the name in lower case with letters and digits only, then the number.
@@ -122,6 +128,10 @@ pub struct MusicPage {
     /// The flag that stops the sound that plays.
     playing: Option<Arc<AtomicBool>>,
     job: Option<Receiver<Outcome>>,
+    /// The name that the user types: the text keeps its spaces while the field has the keyboard.
+    name_typed: Option<(u16, String)>,
+    /// The number of the music that the running import adds.
+    adding: Option<u16>,
     /// The loop of an imported sound.
     loop_on: bool,
     loop_seconds: f32,
@@ -144,7 +154,7 @@ fn read_entries(folder: &Path) -> Result<Vec<Entry>, String> {
                 _ => "Music".to_string(),
             }
         };
-        entries.push(Entry { name, id, file: file.clone(), shared: 0, jingle });
+        entries.push(Entry { name, id, file: file.clone(), shared: 0, jingle, custom: None });
     }
     // One row for each name: the sounds that share a file keep their own name, and the count tells it.
     let counts: Vec<usize> = entries.iter().map(|e| entries.iter().filter(|o| o.file == e.file).count()).collect();
@@ -211,6 +221,74 @@ impl MusicPage {
         self.playing.as_ref().is_some_and(|flag| !flag.load(Ordering::Relaxed))
     }
 
+    /// Puts the musics of the user after the ones of the game in the list.
+    fn read_custom(&mut self, sd: &SdCard) {
+        let chosen = self.selected.and_then(|i| self.entries.get(i)).and_then(|e| e.custom);
+        self.entries.retain(|e| e.custom.is_none());
+        for music in custom::list(sd) {
+            self.entries.push(Entry { name: music.name, id: custom::id(music.number), file: custom::file(music.number), shared: 1, jingle: false, custom: Some(music.number) });
+        }
+        if let Some(number) = chosen {
+            self.selected = self.entries.iter().position(|e| e.custom == Some(number));
+        }
+        if self.selected.is_some_and(|i| i >= self.entries.len()) {
+            self.selected = None;
+        }
+    }
+
+    /// Adds a music of the user from a sound file: it loops from its start, unless the file has its own loop.
+    fn start_add(&mut self, path: PathBuf, sd: &SdCard) {
+        let Some(folder) = self.folder.clone() else { return };
+        let number = custom::free_number(sd);
+        let name = path.file_stem().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let sd = sd.clone();
+        let (sender, receiver) = channel();
+        std::thread::spawn(move || {
+            let outcome = (|| -> Outcome {
+                let template = std::fs::read(folder.join(custom::TEMPLATE)).map_err(|e| format!("{}: {e}", custom::TEMPLATE))?;
+                let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                let imported = wav::read(&bytes)?;
+                let start = imported.loop_start.map_or(0, |s| (s as u64 * RATE as u64 / imported.rate.max(1) as u64) as u32);
+                let music = wav::resample(&bcstm::with_channels(&imported, bcstm::channel_count(&template)?), RATE);
+                let encoded = bcstm::encode(&template, &Music { loop_start: Some(start), ..music })?;
+                custom::add(&sd, number, &name, &encoded)?;
+                Ok("The music is added. Choose it for a map in the page Map Data.".to_string())
+            })();
+            let _ = sender.send(outcome);
+        });
+        self.adding = Some(number);
+        self.job = Some(receiver);
+        self.status = None;
+    }
+
+    fn delete(&mut self, number: u16, sd: &SdCard) {
+        self.stop();
+        self.selected = None;
+        self.shown = None;
+        // The steps have the places of the musics in the list.
+        self.steps.clear();
+        let done = custom::remove(sd, number);
+        self.read_custom(sd);
+        self.status = Some(match done {
+            Ok(()) => (true, "The music is deleted. A map that had it is now silent: choose another one in the page Map Data.".to_string()),
+            Err(message) => (false, message),
+        });
+    }
+
+    /// The button that adds a music, when no music is chosen.
+    fn new_button(&mut self, ui: &mut egui::Ui, sd: &SdCard) {
+        let clicks = widget::action_bar(ui, widget::ActionBar { new: Some(("+ New music", self.job.is_none())), ..Default::default() });
+        if clicks.new {
+            self.choose_new(sd);
+        }
+    }
+
+    fn choose_new(&mut self, sd: &SdCard) {
+        if let Some(path) = rfd::FileDialog::new().add_filter("Sound", &["wav", "mp3"]).pick_file() {
+            self.start_add(path, sd);
+        }
+    }
+
     /// Reads the sound of an entry, and sets the loop of an import from it.
     fn select(&mut self, index: usize, sd: Option<&SdCard>) {
         self.stop();
@@ -231,13 +309,15 @@ impl MusicPage {
         let Some(folder) = self.folder.clone() else { return };
         let file = self.entries[index].file.clone();
         let target = sd.bgm_folder().join(&file);
+        // A music of the user has no file in the game: it takes the layout of the file that the game plays for it.
+        let layout = if self.entries[index].custom.is_some() { custom::TEMPLATE.to_string() } else { file.clone() };
         let (loop_on, loop_seconds) = (self.loop_on, self.loop_seconds);
         // Without the old bytes, the import still runs: it has no step in the history.
         self.before = read_if_there(&target).ok().map(|bytes| Replaced { index, path: target.clone(), bytes });
         let (sender, receiver) = channel();
         std::thread::spawn(move || {
             let outcome = (|| -> Outcome {
-                let template = std::fs::read(folder.join(&file)).map_err(|e| format!("{file}: {e}"))?;
+                let template = std::fs::read(folder.join(&layout)).map_err(|e| format!("{layout}: {e}"))?;
                 let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
                 let imported = wav::read(&bytes)?;
                 let from_file = imported.loop_start;
@@ -335,7 +415,9 @@ impl MusicPage {
         ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search").desired_width(220.0));
         ui.add_space(4.0);
         let needle = self.search.to_lowercase();
-        let rows: Vec<usize> = (0..self.entries.len()).filter(|&i| self.entries[i].jingle == self.jingles && (needle.is_empty() || self.entries[i].title().to_lowercase().contains(&needle))).collect();
+        let mut rows: Vec<usize> = (0..self.entries.len()).filter(|&i| self.entries[i].jingle == self.jingles && (needle.is_empty() || self.entries[i].title().to_lowercase().contains(&needle))).collect();
+        // The musics of the user come first.
+        rows.sort_by_key(|&i| self.entries[i].custom.is_none());
         let mut chosen = None;
         egui::ScrollArea::vertical().id_salt("music_list").max_height(560.0).auto_shrink([false, true]).show_rows(ui, 24.0, rows.len(), |ui, range| {
             for &i in &rows[range] {
@@ -345,7 +427,9 @@ impl MusicPage {
                     if ui.selectable_label(self.selected == Some(i), text).clicked() {
                         chosen = Some(i);
                     }
-                    if on_card {
+                    if self.entries[i].custom.is_some() {
+                        widget::badge(ui, "Yours", color::ACCENT);
+                    } else if on_card {
                         widget::badge(ui, "Replaced", color::TEAL);
                     }
                 });
@@ -358,14 +442,44 @@ impl MusicPage {
 
     fn detail(&mut self, ui: &mut egui::Ui, sd: &SdCard) {
         let Some(index) = self.selected else {
+            if !self.effects_tab && !self.jingles {
+                self.new_button(ui, sd);
+            }
             ui.label(widget::hint("Choose a music in the list."));
+            if self.job.is_some() {
+                ui.spinner();
+            }
+            if let Some((ok, message)) = &self.status {
+                ui.label(egui::RichText::new(message).color(if *ok { color::GREEN } else { color::ROSE }));
+            }
             return;
         };
         let entry = self.entries[index].clone();
         let busy = self.job.is_some();
         widget::card(ui, |ui| {
             ui.label(widget::title(&entry.title()));
-            ui.label(widget::hint(&format!("File: {}{}", entry.file, if entry.shared > 1 { format!(" (used by {} sounds: a change shows for all of them)", entry.shared) } else { String::new() })));
+            match entry.custom {
+                Some(number) => {
+                    ui.horizontal(|ui| {
+                        ui.label("Name");
+                        let mut name = match &self.name_typed {
+                            Some((typed, text)) if *typed == number => text.clone(),
+                            _ => entry.name.clone(),
+                        };
+                        let field = ui.add(egui::TextEdit::singleline(&mut name).id_salt("music_name").desired_width(260.0));
+                        if field.changed() {
+                            match custom::rename(sd, number, &name) {
+                                Ok(()) => self.read_custom(sd),
+                                Err(message) => self.status = Some((false, message)),
+                            }
+                        }
+                        self.name_typed = (field.has_focus() || field.changed()).then_some((number, name));
+                    });
+                }
+                None => {
+                    ui.label(widget::hint(&format!("File: {}{}", entry.file, if entry.shared > 1 { format!(" (used by {} sounds: a change shows for all of them)", entry.shared) } else { String::new() })));
+                }
+            }
             match &self.shown {
                 Some((i, Ok(music), from_card)) if *i == index => {
                     ui.horizontal(|ui| {
@@ -398,13 +512,26 @@ impl MusicPage {
                     }
                 }
                 ui.separator();
-                let replaced = sd.bgm_folder().join(&entry.file).exists();
+                let replaced = entry.custom.is_none() && sd.bgm_folder().join(&entry.file).exists();
                 // The file is written at once by an import: there is no Save.
-                let clicks = widget::action_bar(ui, widget::ActionBar { export: Some(true), import: Some(!busy), reset: Some(replaced && !busy), ..Default::default() });
+                let clicks = widget::action_bar(ui, widget::ActionBar {
+                    new: (!entry.jingle).then_some(("+ New music", !busy)),
+                    delete: entry.custom.map(|_| !busy),
+                    export: Some(true),
+                    import: Some(!busy),
+                    reset: entry.custom.is_none().then_some(replaced && !busy),
+                    ..Default::default()
+                });
+                if clicks.new {
+                    self.choose_new(sd);
+                }
+                if let Some(number) = entry.custom.filter(|_| clicks.delete) {
+                    self.delete(number, sd);
+                }
                 if clicks.export {
                     self.export(index, !self.wav);
                 }
-                let formats = egui::ComboBox::from_id_salt("music_format").width(52.0).selected_text(if self.wav { "WAV" } else { "MP3" }).show_ui(ui, |ui| {
+                let formats = sango_ui::menu::ComboBox::from_id_salt("music_format").width(52.0).selected_text(if self.wav { "WAV" } else { "MP3" }).show_ui(ui, |ui| {
                     sango_ui::widget::menu_value(ui, &mut self.wav, false, "MP3");
                     sango_ui::widget::menu_value(ui, &mut self.wav, true, "WAV");
                 });
@@ -415,7 +542,9 @@ impl MusicPage {
                 if let Some(step) = self.steps.asked(ui, !busy) {
                     self.step(step, sd);
                 }
-                if replaced {
+                if entry.custom.is_some() {
+                    widget::badge(ui, "Yours", color::ACCENT);
+                } else if replaced {
                     widget::badge(ui, "From the SD card", color::TEAL);
                 } else {
                     widget::badge(ui, "From the romfs", color::GREEN);
@@ -498,6 +627,9 @@ impl Module for MusicPage {
         if self.effects_tab {
             self.effects.load(&folder, sd);
         }
+        if self.job.is_none() {
+            self.read_custom(sd);
+        }
         // The steps are for the files of one SD card.
         let card = sd.bgm_folder();
         if self.steps_card.as_ref() != Some(&card) {
@@ -517,6 +649,11 @@ impl Module for MusicPage {
                         Ok(message) => (true, message),
                         Err(message) => (false, message),
                     };
+                    if let Some(number) = self.adding.take() {
+                        self.read_custom(sd);
+                        self.selected = self.entries.iter().position(|e| e.custom == Some(number)).or(self.selected);
+                        self.jingles = false;
+                    }
                     if let Some(index) = self.selected {
                         // Reading the sound again clears the message: the result is put back after it.
                         self.select(index, Some(sd));
@@ -615,6 +752,30 @@ mod test {
         assert!(!sd.bgm_folder().join(&page.entries[theme].file).exists());
         page.step(Step::Undo, &sd);
         assert_eq!(std::fs::read(&target).unwrap(), written, "the undo of the reset");
+        // A music of the user: added from the same file, listed, then deleted.
+        page.start_add(folder.join("tone.wav"), &sd);
+        page.job.take().unwrap().recv_timeout(std::time::Duration::from_secs(60)).unwrap().unwrap();
+        page.read_custom(&sd);
+        let added = page.entries.iter().position(|e| e.custom == Some(1)).unwrap();
+        assert_eq!(page.entries[added].title(), "tone");
+        page.select(added, Some(&sd));
+        let Some((_, Ok(music), true)) = &page.shown else { panic!("the sound of the added music is read") };
+        assert_eq!(music.loop_start, Some(0));
+        // With the keys only: Tab goes to the name, and what is typed renames the music.
+        let renamed = (0..40).any(|_| {
+            let tab = egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+            for events in [vec![tab], vec![egui::Event::Text("x".to_string())]] {
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0))), events, ..Default::default() };
+                let _ = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| page.detail(ui, &sd));
+                });
+            }
+            custom::list(&sd)[0].name.contains('x')
+        });
+        assert!(renamed, "the name is reached with Tab");
+
+        page.delete(1, &sd);
+        assert!(page.entries.iter().all(|e| e.custom.is_none()));
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

@@ -304,7 +304,7 @@ impl SettingsCard {
         ui.horizontal(|ui| {
             ui.label("Size");
             let mut size = n.size.min(2);
-            let combo = egui::ComboBox::from_id_salt("model_size").width(120.0).selected_text(SIZES[size as usize]).show_ui(ui, |ui| {
+            let combo = sango_ui::menu::ComboBox::from_id_salt("model_size").width(120.0).selected_text(SIZES[size as usize]).show_ui(ui, |ui| {
                 for (value, name) in SIZES.iter().enumerate() {
                     widget::menu_value(ui, &mut size, value as u32, *name);
                 }

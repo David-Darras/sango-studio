@@ -541,10 +541,9 @@ impl Move {
             let Kind::Named(list) = def.kind else { return };
             let text = list.iter().find(|(v, _)| v == value).map_or(format!("Value {value}"), |(_, name)| name.to_string());
             let place = list.iter().position(|(v, _)| v == value);
-            let combo = egui::ComboBox::from_id_salt(def.key).selected_text(text).width(self.column - NAMES_WIDTH - 12.0).height(360.0).show_ui(ui, |ui| {
+            let combo = sango_ui::menu::ComboBox::from_id_salt(def.key).selected_text(text).width(self.column - NAMES_WIDTH - 12.0).height(360.0).show_ui(ui, |ui| {
                 for (number, name) in list.iter() {
-                    let row = ui.selectable_label(*value == *number, *name);
-                    widget::scroll_to_chosen(ui, &row, *value == *number);
+                    let row = widget::menu_row(ui, *value == *number, *name);
                     if row.clicked() {
                         *value = *number;
                     }
@@ -565,10 +564,9 @@ impl Move {
         self.line(ui, data, key, |ui, value, def| {
             let Kind::Choice(list) = def.kind else { return };
             let text = list.get(*value as usize).map_or(format!("Value {value}"), |s| s.to_string());
-            let combo = egui::ComboBox::from_id_salt(def.key).selected_text(text).width(self.column - NAMES_WIDTH - 12.0).show_ui(ui, |ui| {
+            let combo = sango_ui::menu::ComboBox::from_id_salt(def.key).selected_text(text).width(self.column - NAMES_WIDTH - 12.0).show_ui(ui, |ui| {
                 for (place, name) in list.iter().enumerate() {
-                    let row = ui.selectable_label(*value == place as i32, *name);
-                    widget::scroll_to_chosen(ui, &row, *value == place as i32);
+                    let row = widget::menu_row(ui, *value == place as i32, *name);
                     if row.clicked() {
                         *value = place as i32;
                     }
@@ -710,10 +708,9 @@ impl Move {
                     self.cell(ui, data, stat, |ui, value, def| {
                         let Kind::Choice(list) = def.kind else { return };
                         let text = list.get(*value as usize).map_or(format!("Value {value}"), |s| s.to_string());
-                        let combo = egui::ComboBox::from_id_salt(def.key).selected_text(text).width(list_width).show_ui(ui, |ui| {
+                        let combo = sango_ui::menu::ComboBox::from_id_salt(def.key).selected_text(text).width(list_width).show_ui(ui, |ui| {
                             for (place, name) in list.iter().enumerate() {
-                                let row = ui.selectable_label(*value == place as i32, *name);
-                                widget::scroll_to_chosen(ui, &row, *value == place as i32);
+                                let row = widget::menu_row(ui, *value == place as i32, *name);
                                 if row.clicked() {
                                     *value = place as i32;
                                 }
@@ -854,7 +851,7 @@ impl Move {
                     ui.horizontal(|ui| {
                         ui.label("The Pokémon plays").on_hover_text("The animation of the Pokémon that uses the move: Idle, Idle B, an attack... The choreography has a step for it at its first frame.");
                         let mut chosen = None;
-                        let combo = egui::ComboBox::from_id_salt("move_animation_pose").selected_text(shown).width(200.0).height(360.0).show_ui(ui, |ui| {
+                        let combo = sango_ui::menu::ComboBox::from_id_salt("move_animation_pose").selected_text(shown).width(200.0).height(360.0).show_ui(ui, |ui| {
                             for (number, name) in &poses {
                                 if sango_ui::widget::menu_row(ui, now == Some(*number), *name).clicked() {
                                     chosen = Some(*number);

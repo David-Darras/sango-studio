@@ -881,9 +881,7 @@ pub fn scroll_to_chosen(ui: &egui::Ui, row: &egui::Response, chosen: bool) {
 /// A row of a drop-down list. The list scrolls to the chosen row (see [`scroll_to_chosen`]). Every drop-down list uses this row or
 /// [`menu_value`], so that the list follows the arrows.
 pub fn menu_row(ui: &mut egui::Ui, chosen: bool, text: impl Into<egui::WidgetText>) -> egui::Response {
-    let row = ui.selectable_label(chosen, text);
-    scroll_to_chosen(ui, &row, chosen);
-    row
+    crate::menu::row(ui, chosen, text.into())
 }
 
 /// A row of a drop-down list that puts `value` in `current` at a click, as `egui::Ui::selectable_value` does.

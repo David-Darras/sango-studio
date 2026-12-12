@@ -2158,18 +2158,32 @@ impl Editor {
         if loaded >= BLOCK_ROOM {
             message = format!("TOO BIG FOR THE GAME, it will freeze: this block takes {} KB and the game has room for {} KB. Take objects or tall grass away. {message}", loaded / 1024, BLOCK_ROOM / 1024);
         }
-        // Only the pictures that something of the block still shows: an object that was deleted leaves none.
-        let shown: std::collections::HashSet<&str> = self.built.meshes.iter().filter(|(_, m)| !m.indices.is_empty()).map(|(_, m)| m.texture.as_str()).collect();
-        let wanted: Vec<crate::bch_edit::TextureBlob> = self.pictures.iter().filter(|p| shown.contains(p.name.as_str())).cloned().collect();
         if let Some(tileset) = self.tileset {
             if drop_unused_pictures(&self.arc_dir, out_dir, tileset)? {
                 message += &format!("; tileset {tileset} is back to the one of the game, no block uses the added pictures");
             }
         }
-        if let (Some(tileset), false) = (self.tileset, wanted.is_empty()) {
+        if let Some(tileset) = self.tileset {
             let (pack, compressed) = crate::data::tileset_pack_with_sd(&self.arc_dir, out_dir, tileset)?;
             let (_, parts) = sango_core::bundle::split(&pack)?;
             let part = parts.get(crate::data::TILESET_PICTURES).ok_or("the tileset has no pictures")?;
+            // The game stops when a picture of a material is not in the tileset. The list is taken from the files,
+            // not from what was copied in this window: a tileset that was taken away took its pictures with it.
+            let have: std::collections::HashSet<String> = crate::bch::Bch::parse(part)?.textures()?.into_iter().map(|t| t.name).collect();
+            let mut wanted: Vec<crate::bch_edit::TextureBlob> = Vec::new();
+            for name in self.shown_pictures()?.into_iter().filter(|name| !have.contains(name)) {
+                let found = self.pictures.iter().find(|p| p.name == name).cloned().or_else(|| {
+                    let donor = crate::data::tileset_with(&self.arc_dir, &name)?;
+                    crate::data::tileset_texture_blobs(&self.arc_dir, donor, std::slice::from_ref(&name)).ok()?.pop()
+                });
+                match found {
+                    Some(picture) => wanted.push(picture),
+                    None => message = format!("THE GAME WILL FREEZE: the picture {name} is in no tileset. {message}"),
+                }
+            }
+            if wanted.is_empty() {
+                return Ok(message);
+            }
             let bigger = crate::bch_edit::add_textures(part, &wanted)?;
             if bigger.len() != part.len() {
                 let mut padded = bigger;
@@ -2184,6 +2198,25 @@ impl Editor {
             }
         }
         Ok(message)
+    }
+}
+
+impl Editor {
+    /// The pictures of the materials of the meshes that have triangles, in the models of the block.
+    fn shown_pictures(&self) -> Result<std::collections::BTreeSet<String>, String> {
+        let pack = self.built.compacted_pack()?;
+        let ranges = sango_core::bundle::ranges(&pack)?;
+        let mut names = std::collections::BTreeSet::new();
+        for part in [1, GRASS_PART] {
+            let Some(&(start, end)) = ranges.get(part).filter(|r| pack[r.0..r.1].starts_with(b"BCH\0")) else { continue };
+            let model = sango_core::model::parse_model(&pack[start..end])?;
+            for material in &model.materials {
+                if self.built.meshes.iter().any(|(p, m)| *p == part && m.material == material.name && !m.indices.is_empty()) {
+                    names.extend(material.units.iter().map(|u| u.texture.clone()).filter(|name| !name.is_empty()));
+                }
+            }
+        }
+        Ok(names)
     }
 }
 
@@ -2334,6 +2367,38 @@ mod tests {
             .filter(|name| of_material(&editor, name) > of_material(&start, name))
             .collect();
         assert_eq!(grown.len(), 1, "{grown:?}");
+    }
+
+    #[test]
+    fn a_picture_that_the_tileset_lacks_is_added_at_save() {
+        let Ok(dir) = std::env::var("SANGO_DUMP") else { return };
+        let piece = super::stair_piece(&dir).unwrap();
+        let out = std::env::temp_dir().join("sango_missing_picture");
+        let _ = std::fs::remove_dir_all(&out);
+        std::fs::create_dir_all(&out).unwrap();
+        let out_dir = out.to_str().unwrap();
+        // Nothing gives the picture to the editor: the save finds it.
+        let mut editor = super::Editor::new_from_game(&dir, 4).unwrap();
+        editor.set_tileset(Some(8));
+        editor.import(piece).unwrap();
+        editor.export(out_dir).unwrap();
+        let pack = crate::data::tileset_pack_with_sd(&dir, out_dir, 8).unwrap().0;
+        let parts = sango_core::bundle::split(&pack).unwrap().1;
+        let pictures = crate::bch::Bch::parse(parts[crate::data::TILESET_PICTURES]).unwrap().textures().unwrap();
+        assert!(pictures.iter().any(|p| p.name == super::STAIR_PICTURE));
+        let _ = std::fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn a_block_has_nothing_to_save_until_it_changes() {
+        let Ok(dir) = std::env::var("SANGO_DUMP") else { return };
+        let mut editor = super::Editor::new(&dir, 4).unwrap();
+        editor.set_tileset(Some(8));
+        assert!(!editor.pending(), "a block that only opens has no change");
+        editor.import(super::stair_piece(&dir).unwrap()).unwrap();
+        assert!(editor.pending());
+        editor.mark_written();
+        assert!(!editor.pending());
     }
 
     #[test]

@@ -86,7 +86,7 @@ pub(crate) fn write_some(sd: &SdCard, shown: fn(&str) -> bool, mine: &Choices) -
 /// A menu of the names of a choice.
 fn choice_menu(ui: &mut egui::Ui, key: &str, value: &mut i32, names: &[&str]) {
     let shown = usize::try_from(*value).ok().and_then(|at| names.get(at)).map_or_else(|| format!("Value {value}"), |name| name.to_string());
-    let combo = egui::ComboBox::from_id_salt(("feature", key)).selected_text(shown).width(260.0).height(360.0).show_ui(ui, |ui| {
+    let combo = sango_ui::menu::ComboBox::from_id_salt(("feature", key)).selected_text(shown).width(260.0).height(360.0).show_ui(ui, |ui| {
         for (at, name) in names.iter().enumerate() {
             sango_ui::widget::menu_value(ui, value, at as i32, *name);
         }

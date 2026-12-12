@@ -698,22 +698,25 @@ pub fn type_menu_of(ui: &mut egui::Ui, id: &str, value: &mut u8, first: Option<u
         return menu(ui, id, value, &names::TYPE, 130.0);
     }
     let entries = type_entries(with_custom);
-    let combo = egui::ComboBox::from_id_salt(id).selected_text("").width(battle_icons::ICON_SIZE.x + 12.0).show_ui(ui, |ui| {
+    let combo = sango_ui::menu::ComboBox::from_id_salt(id).selected_text("").width(battle_icons::ICON_SIZE.x + 12.0).show_ui(ui, |ui| {
         let size = battle_icons::ICON_SIZE;
-        for row in entries.chunks(3) {
+        let named = |place: u8| battle_icons::custom_type_name(place).unwrap_or_else(|| name_from(&names::TYPE, place as usize, 0).to_string());
+        let shown: Vec<u8> = entries.iter().copied().filter(|&place| sango_ui::menu::matches(ui, &named(place))).collect();
+        for row in shown.chunks(3) {
             ui.horizontal(|ui| {
                 for &place in row {
-                    let (rect, response) = ui.allocate_exact_size(size + egui::vec2(6.0, 4.0), egui::Sense::click());
-                    sango_ui::widget::scroll_to_chosen(ui, &response, *value == place);
-                    if *value == place {
-                        widget::glow(ui, rect, 5.0);
-                    } else if response.hovered() {
-                        ui.painter().rect_filled(rect, 4.0, color::MUTED.gamma_multiply(0.25));
-                    }
-                    paint_type_or_name(ui, place, rect.left_center() + egui::vec2(3.0, 0.0));
-                    if response.clicked() {
+                    let response = sango_ui::menu::entry(ui, &named(place), *value == place, |ui| {
+                        let (rect, response) = ui.allocate_exact_size(size + egui::vec2(6.0, 4.0), egui::Sense::click());
+                        if *value == place {
+                            widget::glow(ui, rect, 5.0);
+                        } else if response.hovered() {
+                            ui.painter().rect_filled(rect, 4.0, color::MUTED.gamma_multiply(0.25));
+                        }
+                        paint_type_or_name(ui, place, rect.left_center() + egui::vec2(3.0, 0.0));
+                        response
+                    });
+                    if response.is_some_and(|response| response.clicked()) {
                         *value = place;
-                        ui.close_menu();
                     }
                 }
             });
@@ -750,16 +753,15 @@ pub fn type_menu_of(ui: &mut egui::Ui, id: &str, value: &mut u8, first: Option<u
 
 /// A menu of names: the value is the place in the list.
 pub fn menu(ui: &mut egui::Ui, id: &str, value: &mut u8, list: &[&str], width: f32) {
-    let combo = egui::ComboBox::from_id_salt(id).selected_text(name_from(list, *value as usize, 0)).width(width).show_ui(ui, |ui| {
+    let combo = sango_ui::menu::ComboBox::from_id_salt(id).selected_text(name_from(list, *value as usize, 0)).width(width).show_ui(ui, |ui| {
         for (place, name) in list.iter().enumerate() {
             // An empty name is a place that the list does not offer.
             if name.is_empty() && *value != place as u8 {
                 continue;
             }
             let chosen = *value == place as u8;
-            let row = ui.selectable_label(chosen, *name);
-            widget::scroll_to_chosen(ui, &row, chosen);
-            if chosen {
+            let row = widget::menu_row(ui, chosen, *name);
+            if chosen && row.rect.is_positive() {
                 widget::glow(ui, row.rect, 5.0);
             }
             if row.clicked() {

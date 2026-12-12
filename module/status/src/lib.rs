@@ -484,7 +484,7 @@ impl StatusPage {
                 let list = custom::slots();
                 let mut slot = custom.slot;
                 let shown = list.iter().find(|(v, _)| *v == slot).map(|(_, name)| *name).unwrap_or("?");
-                let combo = egui::ComboBox::from_id_salt("status_custom_slot").selected_text(shown).show_ui(ui, |ui| {
+                let combo = sango_ui::menu::ComboBox::from_id_salt("status_custom_slot").selected_text(shown).show_ui(ui, |ui| {
                     for (value, name) in &list {
                         sango_ui::widget::menu_value(ui, &mut slot, *value, *name);
                     }

@@ -146,7 +146,7 @@ fn step_color(kind: u16) -> egui::Color32 {
 /// A menu of numbers with their names, which the arrows change.
 fn number_menu(ui: &mut egui::Ui, id: impl std::hash::Hash, value: &mut i32, entries: &[(i32, &str)], width: f32) {
     let shown = entries.iter().find(|(number, _)| number == value).map_or_else(|| format!("Value {value}"), |(_, name)| name.to_string());
-    let combo = egui::ComboBox::from_id_salt(id).selected_text(shown).width(width).height(360.0).show_ui(ui, |ui| {
+    let combo = sango_ui::menu::ComboBox::from_id_salt(id).selected_text(shown).width(width).height(360.0).show_ui(ui, |ui| {
         for (number, name) in entries {
             sango_ui::widget::menu_value(ui, value, *number, *name);
         }

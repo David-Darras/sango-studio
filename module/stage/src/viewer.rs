@@ -349,7 +349,7 @@ impl StageViewer {
         }
         let forms = sango_species_base::form_choices(choice.species);
         if forms.len() > 1 {
-            let response = egui::ComboBox::from_id_salt(format!("stage_form_{title}"))
+            let response = sango_ui::menu::ComboBox::from_id_salt(format!("stage_form_{title}"))
                 .selected_text(forms.get(choice.form).cloned().unwrap_or_default())
                 .show_ui(ui, |ui| {
                     for (form, name) in forms.iter().enumerate() {
@@ -386,7 +386,7 @@ impl StageViewer {
         });
         ui.horizontal_wrapped(|ui| {
             ui.label("Place");
-            let response = egui::ComboBox::from_id_salt("stage_place")
+            let response = sango_ui::menu::ComboBox::from_id_salt("stage_place")
                 .selected_text(PLACES[self.place].name)
                 .height(320.0)
                 .show_ui(ui, |ui| {

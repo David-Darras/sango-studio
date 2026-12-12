@@ -288,7 +288,7 @@ impl Species {
                             // Column 1: Method
                             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(method_rect), |ui| {
                                 let mut kind = current_kind;
-                                let combo = egui::ComboBox::from_id_salt(format!("game_mega_kind_{form}_{entry_index}"))
+                                let combo = sango_ui::menu::ComboBox::from_id_salt(format!("game_mega_kind_{form}_{entry_index}"))
                                     .selected_text(shown)
                                     .width(170.0)
                                     .show_ui(ui, |ui| {
@@ -370,7 +370,7 @@ impl Species {
                             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(method_rect), |ui| {
                                 let mut kind = kind_of(condition);
                                 let shown = KINDS.iter().find(|(k, _)| *k == kind).map_or("?", |(_, name)| *name);
-                                let combo = egui::ComboBox::from_id_salt(format!("pack_mega_kind_{form}"))
+                                let combo = sango_ui::menu::ComboBox::from_id_salt(format!("pack_mega_kind_{form}"))
                                     .selected_text(shown)
                                     .width(170.0)
                                     .show_ui(ui, |ui| {

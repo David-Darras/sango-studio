@@ -210,7 +210,7 @@ fn spin<T: egui::emath::Numeric>(ui: &mut egui::Ui, value: &mut T, min: f64, max
 /// A menu of a short list of choices.
 fn choice(ui: &mut egui::Ui, id: impl std::hash::Hash, value: &mut u8, list: &[&str], width: f32) {
     let shown = list.get(*value as usize).copied().unwrap_or("?");
-    let combo = egui::ComboBox::from_id_salt(id).selected_text(shown).width(width).show_ui(ui, |ui| {
+    let combo = sango_ui::menu::ComboBox::from_id_salt(id).selected_text(shown).width(width).show_ui(ui, |ui| {
         for (number, name) in list.iter().enumerate() {
             sango_ui::widget::menu_value(ui, value, number as u8, *name);
         }
@@ -580,7 +580,7 @@ impl Trainer {
                 name!(ui, "Weather", open, game, extras.weather);
                 let extras = &mut open.extras;
                 let shown = data::WEATHERS.iter().find(|(value, _)| *value == extras.weather).map_or("?", |(_, name)| *name);
-                let combo = egui::ComboBox::from_id_salt("trainer_weather").selected_text(shown).width(190.0).show_ui(ui, |ui| {
+                let combo = sango_ui::menu::ComboBox::from_id_salt("trainer_weather").selected_text(shown).width(190.0).show_ui(ui, |ui| {
                     for (value, name) in data::WEATHERS {
                         sango_ui::widget::menu_value(ui, &mut extras.weather, value, name);
                     }

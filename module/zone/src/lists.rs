@@ -47,6 +47,11 @@ pub const BATTLE_BACKGROUNDS: [&str; 93] = [
     "Team Magma leader", "Top of Sky Pillar", "Legend: Deoxys", "Volcano", "Wally", "Last battle", "Sea cave", "Abandoned ship",
 ];
 
+/// The musics that the user added in the page Music: the value in the settings of a map, and its name.
+pub fn added_musics(sd: &sango_core::SdCard) -> Vec<(i64, String)> {
+    sango_music::custom::list(sd).into_iter().map(|m| (i64::from(sango_music::custom::id(m.number)), format!("{} (yours)", m.name))).collect()
+}
+
 /// The musics of the game: the value in the settings of a map, and its name.
 pub fn musics() -> Vec<(i64, String)> {
     let mut found: Vec<(i64, String)> = sango_music::ids::STREAMS

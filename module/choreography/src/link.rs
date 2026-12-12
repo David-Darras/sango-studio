@@ -98,12 +98,11 @@ impl Start {
 
     /// The menu of the starts, with what the chosen one does under it.
     pub fn ui(&mut self, ui: &mut sango_ui::egui::Ui, id_salt: &str) {
-        use sango_ui::egui;
         let mut names: Vec<String> = TEMPLATES.iter().map(|template| template.name.to_string()).collect();
         names.push("An empty choreography".to_string());
         names.push("A copy of a move of the game".to_string());
         ui.vertical(|ui| {
-            let combo = egui::ComboBox::from_id_salt((id_salt, "start")).selected_text(names[self.choice.min(names.len() - 1)].clone()).width(260.0).show_ui(ui, |ui| {
+            let combo = sango_ui::menu::ComboBox::from_id_salt((id_salt, "start")).selected_text(names[self.choice.min(names.len() - 1)].clone()).width(260.0).show_ui(ui, |ui| {
                 for (at, name) in names.iter().enumerate() {
                     sango_ui::widget::menu_value(ui, &mut self.choice, at, name);
                 }

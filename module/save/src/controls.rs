@@ -66,7 +66,7 @@ pub fn menu(ui: &mut egui::Ui, id_salt: &str, value: &mut usize, names: &[String
 /// [`menu`] whose button shows `shown`, a shorter text than the line of the list.
 pub fn menu_showing(ui: &mut egui::Ui, id_salt: &str, value: &mut usize, names: &[String], shown: &str, width: f32) -> bool {
     let before = *value;
-    let combo = egui::ComboBox::from_id_salt(("save_menu", id_salt)).selected_text(shown).width(width).height(360.0).show_ui(ui, |ui| {
+    let combo = sango_ui::menu::ComboBox::from_id_salt(("save_menu", id_salt)).selected_text(shown).width(width).height(360.0).show_ui(ui, |ui| {
         for (at, name) in names.iter().enumerate() {
             sango_ui::widget::menu_value(ui, value, at, name);
         }

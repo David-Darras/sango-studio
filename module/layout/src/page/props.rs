@@ -64,7 +64,7 @@ fn menu(ui: &mut egui::Ui, id: &str, label: &str, value: &mut usize, names: &[St
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.label(label);
-        let combo = egui::ComboBox::from_id_salt(id).selected_text(current).width(200.0).show_ui(ui, |ui| {
+        let combo = sango_ui::menu::ComboBox::from_id_salt(id).selected_text(current).width(200.0).show_ui(ui, |ui| {
             egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
                 for (i, name) in names.iter().enumerate() {
                     if sango_ui::widget::menu_row(ui, *value == i, name).clicked() {

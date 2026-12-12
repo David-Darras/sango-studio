@@ -557,10 +557,9 @@ impl Item {
     fn choice_line(&self, ui: &mut egui::Ui, item: &mut ItemData, key: &str, list: &[&str]) {
         self.line(ui, item, key, |ui, value, def| {
             let text = list.get(*value as usize).map_or(format!("Value {value}"), |s| s.to_string());
-            let combo = egui::ComboBox::from_id_salt(def.key).selected_text(text).width(140.0).show_ui(ui, |ui| {
+            let combo = sango_ui::menu::ComboBox::from_id_salt(def.key).selected_text(text).width(140.0).show_ui(ui, |ui| {
                 for (place, name) in list.iter().enumerate() {
-                    let row = ui.selectable_label(*value == place as i32, *name);
-                    widget::scroll_to_chosen(ui, &row, *value == place as i32);
+                    let row = widget::menu_row(ui, *value == place as i32, *name);
                     if row.clicked() {
                         *value = place as i32;
                     }
@@ -770,10 +769,9 @@ impl Item {
         ui.horizontal(|ui| {
             let mode = if Self::def("restore_all_pp").get(&item.bytes) != 0 { 2 } else { Self::def("restore_pp").get(&item.bytes) as usize };
             let mut chosen = mode;
-            let combo = egui::ComboBox::from_id_salt("pp_mode").selected_text(MODES[mode]).width(80.0).show_ui(ui, |ui| {
+            let combo = sango_ui::menu::ComboBox::from_id_salt("pp_mode").selected_text(MODES[mode]).width(80.0).show_ui(ui, |ui| {
                 for (place, name) in MODES.iter().enumerate() {
-                    let row = ui.selectable_label(chosen == place, *name);
-                    widget::scroll_to_chosen(ui, &row, chosen == place);
+                    let row = widget::menu_row(ui, chosen == place, *name);
                     if row.clicked() {
                         chosen = place;
                     }
@@ -963,27 +961,29 @@ fn type_picker(ui: &mut egui::Ui, id: &str, value: &mut u8) {
         (true, false) => names[*value as usize].to_string(),
         _ => "None".to_string(),
     };
-    let combo = egui::ComboBox::from_id_salt(id).selected_text(text).width(battle_icons::ICON_SIZE.x + 12.0).show_ui(ui, |ui| {
+    let combo = sango_ui::menu::ComboBox::from_id_salt(id).selected_text(text).width(battle_icons::ICON_SIZE.x + 12.0).show_ui(ui, |ui| {
         if sango_ui::widget::menu_row(ui, *value >= 18, "None").clicked() {
             *value = 31;
         }
-        for row in 0..names.len().div_ceil(3) {
+        let shown: Vec<usize> = (0..names.len()).filter(|&place| sango_ui::menu::matches(ui, names[place])).collect();
+        for row in shown.chunks(3) {
             ui.horizontal(|ui| {
-                for place in row * 3..(row * 3 + 3).min(names.len()) {
+                for &place in row {
                     let size = battle_icons::ICON_SIZE + egui::vec2(6.0, 4.0);
-                    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-                    sango_ui::widget::scroll_to_chosen(ui, &response, *value == place as u8);
-                    if *value == place as u8 {
-                        widget::glow(ui, rect, 5.0);
-                    } else if response.hovered() {
-                        ui.painter().rect_filled(rect, 4.0, color::MUTED.gamma_multiply(0.25));
-                    }
-                    if battle_icons::paint_type(ui.painter(), place as u8, rect.left_center() + egui::vec2(3.0, 0.0)).is_none() {
-                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, names[place], egui::FontId::proportional(12.0), color::TEXT);
-                    }
-                    if response.clicked() {
+                    let response = sango_ui::menu::entry(ui, names[place], *value == place as u8, |ui| {
+                        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+                        if *value == place as u8 {
+                            widget::glow(ui, rect, 5.0);
+                        } else if response.hovered() {
+                            ui.painter().rect_filled(rect, 4.0, color::MUTED.gamma_multiply(0.25));
+                        }
+                        if battle_icons::paint_type(ui.painter(), place as u8, rect.left_center() + egui::vec2(3.0, 0.0)).is_none() {
+                            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, names[place], egui::FontId::proportional(12.0), color::TEXT);
+                        }
+                        response
+                    });
+                    if response.is_some_and(|response| response.clicked()) {
                         *value = place as u8;
-                        ui.close_menu();
                     }
                 }
             });

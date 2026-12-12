@@ -1631,7 +1631,7 @@ fn height_field(ui: &mut egui::Ui, id_salt: &str, cm_value: &mut u16) {
             HeightUnit::Inches => "in",
         };
         let mut new_unit = unit;
-        let combo = egui::ComboBox::from_id_salt(unit_id)
+        let combo = sango_ui::menu::ComboBox::from_id_salt(unit_id)
             .selected_text(unit_label)
             .width(42.0)
             .show_ui(ui, |ui| {
@@ -1689,7 +1689,7 @@ fn weight_field(ui: &mut egui::Ui, id_salt: &str, hg_value: &mut u16) {
             WeightUnit::Lbs => "lbs",
         };
         let mut new_unit = unit;
-        let combo = egui::ComboBox::from_id_salt(unit_id)
+        let combo = sango_ui::menu::ComboBox::from_id_salt(unit_id)
             .selected_text(unit_label)
             .width(46.0)
             .show_ui(ui, |ui| {
@@ -1893,21 +1893,21 @@ fn color_menu(ui: &mut egui::Ui, id: &str, value: &mut u8) {
         egui::Color32::from_rgb(r, g, b)
     };
     let size = egui::vec2(110.0, 22.0);
-    let combo = egui::ComboBox::from_id_salt(id).selected_text("").width(size.x + 12.0).show_ui(ui, |ui| {
+    let combo = sango_ui::menu::ComboBox::from_id_salt(id).selected_text("").width(size.x + 12.0).show_ui(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 3.0;
         for place in 0..POKEDEX_COLORS.len() {
-            let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-            sango_ui::widget::scroll_to_chosen(ui, &response, *value == place as u8);
-            ui.painter().rect_filled(rect, 4.0, swatch(place));
-            if *value == place as u8 {
-                widget::glow(ui, rect, 5.0);
-            } else if response.hovered() {
-                ui.painter().rect_stroke(rect, 4.0, egui::Stroke::new(2.0_f32, color::MUTED));
-            }
-            response.clone().on_hover_text(names::COLOR[place]);
-            if response.clicked() {
+            let response = sango_ui::menu::entry(ui, names::COLOR[place], *value == place as u8, |ui| {
+                let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+                ui.painter().rect_filled(rect, 4.0, swatch(place));
+                if *value == place as u8 {
+                    widget::glow(ui, rect, 5.0);
+                } else if response.hovered() {
+                    ui.painter().rect_stroke(rect, 4.0, egui::Stroke::new(2.0_f32, color::MUTED));
+                }
+                response.on_hover_text(names::COLOR[place])
+            });
+            if response.is_some_and(|response| response.clicked()) {
                 *value = place as u8;
-                ui.close_menu();
             }
         }
     });

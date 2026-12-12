@@ -460,7 +460,9 @@ mod test {
         assert!(lz::is_compressed(&file));
         assert_eq!(decode(&file).unwrap()[..4], [255, 0, 0, 255]);
         assert!(tab.make_file(25, &rgba[..40]).is_err());
-        assert!(tab.make_file(5000, &rgba).is_err());
+        // Between the files of the archive and those of the packs there is no picture. A picture of a pack takes the format of the game.
+        assert!(tab.make_file(FIRST_PACK_PICTURE - 1, &rgba).is_err());
+        assert!(tab.make_file(FIRST_PACK_PICTURE, &rgba).is_ok());
 
         // A PNG of the right size is imported, saved, and read again from the SD card. One of the wrong size is refused.
         let folder = std::env::temp_dir().join(format!("sango_picture_test_{}", std::process::id()));

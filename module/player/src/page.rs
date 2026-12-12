@@ -256,7 +256,7 @@ impl PlayerPage {
     /// A menu of the PSS icons, with their pictures, one on each line.
     fn icon_menu(&mut self, ui: &mut egui::Ui, id: &str, value: &mut usize, sd: Option<&SdCard>) {
         let count = self.store.as_ref().map_or(0, Store::icon_count);
-        let combo = egui::ComboBox::from_id_salt(id).selected_text(icons::label(*value)).width(300.0).height(420.0).show_ui(ui, |ui| {
+        let combo = sango_ui::menu::ComboBox::from_id_salt(id).selected_text(icons::label(*value)).width(300.0).height(420.0).show_ui(ui, |ui| {
             let height = 34.0;
             let mut list = egui::ScrollArea::vertical().id_salt((id, "rows")).max_height(400.0);
             // The menu opens on the chosen icon, with some icons above it.
@@ -266,8 +266,14 @@ impl PlayerPage {
             if last.map_or(true, |last| last + 1 < now) {
                 list = list.vertical_scroll_offset(value.saturating_sub(4) as f32 * (height + ui.spacing().item_spacing.y));
             }
-            list.show_rows(ui, height, count, |ui, range| {
-                for file in range.map(|place| place + 1) {
+            if let Some(at) = sango_ui::menu::moved_to(ui) {
+                list = list.vertical_scroll_offset(at.saturating_sub(4) as f32 * (height + ui.spacing().item_spacing.y));
+            }
+            let files: Vec<usize> = (1..=count).filter(|&file| sango_ui::menu::matches(ui, &icons::label(file))).collect();
+            list.show_rows(ui, height, files.len(), |ui, range| {
+                sango_ui::menu::skip(ui, range.start);
+                let after = files.len() - range.end;
+                for &file in &files[range] {
                     let texture = self.texture(ui.ctx(), sd, Kind::Icon(file));
                     ui.horizontal(|ui| {
                         ui.set_height(height);
@@ -277,10 +283,10 @@ impl PlayerPage {
                         }
                         if sango_ui::widget::menu_row(ui, *value == file, icons::label(file)).clicked() {
                             *value = file;
-                            ui.memory_mut(|m| m.close_popup());
                         }
                     });
                 }
+                sango_ui::menu::skip(ui, after);
             });
         });
         let values: Vec<usize> = (1..=count).collect();

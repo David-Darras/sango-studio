@@ -665,7 +665,7 @@ impl Choreography {
             let kinds = ["A new move", "A move for a species"];
             egui::Grid::new("choreography_new").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
                 ui.label("For");
-                let combo = egui::ComboBox::from_id_salt("choreography_new_kind").selected_text(kinds[window.kind]).width(240.0).show_ui(ui, |ui| {
+                let combo = sango_ui::menu::ComboBox::from_id_salt("choreography_new_kind").selected_text(kinds[window.kind]).width(240.0).show_ui(ui, |ui| {
                     for (at, name) in kinds.iter().enumerate() {
                         sango_ui::widget::menu_value(ui, &mut window.kind, at, *name);
                     }
@@ -678,7 +678,7 @@ impl Choreography {
                     }
                     ui.label("The new move");
                     let shown = moves.iter().find(|(id, _)| *id == window.id).map_or_else(String::new, |(_, name)| name.clone());
-                    let combo = egui::ComboBox::from_id_salt("choreography_new_move").selected_text(shown).width(240.0).show_ui(ui, |ui| {
+                    let combo = sango_ui::menu::ComboBox::from_id_salt("choreography_new_move").selected_text(shown).width(240.0).show_ui(ui, |ui| {
                         for (id, name) in &moves {
                             sango_ui::widget::menu_value(ui, &mut window.id, *id, name);
                         }
@@ -709,7 +709,7 @@ impl Choreography {
                     }
                     ui.label("The form");
                     let label = |form: usize| form.checked_sub(1).map_or_else(|| "All the forms".to_string(), |form| format!("Form {form}"));
-                    let combo = egui::ComboBox::from_id_salt("choreography_variant_form").selected_text(label(window.form)).width(240.0).show_ui(ui, |ui| {
+                    let combo = sango_ui::menu::ComboBox::from_id_salt("choreography_variant_form").selected_text(label(window.form)).width(240.0).show_ui(ui, |ui| {
                         for form in 0..=window.forms.1 {
                             sango_ui::widget::menu_value(ui, &mut window.form, form, &label(form));
                         }

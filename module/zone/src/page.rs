@@ -55,6 +55,8 @@ pub struct ZonePage {
     /// The names of the places in English, by their line, for the menu.
     places: Vec<(u16, String)>,
     musics: Vec<(i64, String)>,
+    /// The musics that the user added in the page Music.
+    added_musics: Vec<(i64, String)>,
     language: usize,
     /// The camera that the Camera tab shows.
     camera_shown: usize,
@@ -71,7 +73,7 @@ pub struct ZonePage {
 
 impl Default for ZonePage {
     fn default() -> Self {
-        ZonePage { opened_for: None, store: None, error: None, zone: FIRST_ZONE, edit: None, saved: None, game: None, changed: Vec::new(), name_files: Vec::new(), game_cameras: None, places: Vec::new(), musics: lists::musics(), language: sango_ui::language::preferred(), camera_shown: 0, status: None, reset_open: false, reset_parts: [true; 4], pending: None, history: History::default(), shared_map: Default::default() }
+        ZonePage { opened_for: None, store: None, error: None, zone: FIRST_ZONE, edit: None, saved: None, game: None, changed: Vec::new(), name_files: Vec::new(), game_cameras: None, places: Vec::new(), musics: lists::musics(), added_musics: Vec::new(), language: sango_ui::language::preferred(), camera_shown: 0, status: None, reset_open: false, reset_parts: [true; 4], pending: None, history: History::default(), shared_map: Default::default() }
     }
 }
 
@@ -104,7 +106,7 @@ fn list_row(ui: &mut egui::Ui, label: &str, note: &str, settings: &mut Settings,
     let mut value = settings.get(field);
     let shown = entries.iter().find(|(v, _)| *v == value).map_or_else(|| format!("Value {value}"), |(_, name)| name.clone());
     let width = menu_width(ui);
-    let combo = egui::ComboBox::from_id_salt(("zone_list", field.key)).selected_text(shown).width(width).height(360.0).show_ui(ui, |ui| {
+    let combo = sango_ui::menu::ComboBox::from_id_salt(("zone_list", field.key)).selected_text(shown.clone()).width(width).height(360.0).show_ui(ui, |ui| {
         for (place, (v, name)) in entries.iter().enumerate() {
             let mut row = sango_ui::widget::menu_row(ui, *v == value, name);
             if let Some(hint) = hints.get(place) {
@@ -117,6 +119,9 @@ fn list_row(ui: &mut egui::Ui, label: &str, note: &str, settings: &mut Settings,
     });
     if let Some(hint) = entries.iter().position(|(v, _)| *v == value).and_then(|place| hints.get(place)) {
         combo.response.clone().on_hover_text(*hint);
+    } else if hints.is_empty() {
+        // A long name is cut in the closed menu: the whole name shows under the pointer.
+        combo.response.clone().on_hover_text(shown);
     }
     let values: Vec<i64> = entries.iter().map(|(v, _)| *v).collect();
     focus::combo_arrows(ui, &combo.response, &mut value, &values);
@@ -410,7 +415,7 @@ impl ZonePage {
 
     fn place_tab(&mut self, ui: &mut egui::Ui, edit: &mut Edit, game: &Edit) {
         let places = self.places.clone();
-        let musics = self.musics.clone();
+        let musics: Vec<(i64, String)> = self.added_musics.iter().chain(&self.musics).cloned().collect();
         grid(ui, "zone_place", |ui| {
             name_cell(ui, "Place", "The name that the game shows for this map. Many maps can use the same place.", &mut edit.settings, &game.settings, data::PLACE_NAME);
             let mut line = edit.settings.get(data::PLACE_NAME) as u16;
@@ -546,7 +551,7 @@ impl ZonePage {
         let mut shown_camera = self.camera_shown;
         let entries: Vec<(usize, String)> = (0..CAMERA_COUNT).map(|n| (n, format!("Camera {n}"))).collect();
         let menu = |ui: &mut egui::Ui, id: &str, value: &mut usize| {
-            let combo = egui::ComboBox::from_id_salt(id).selected_text(format!("Camera {value}")).width(130.0).height(420.0).show_ui(ui, |ui| {
+            let combo = sango_ui::menu::ComboBox::from_id_salt(id).selected_text(format!("Camera {value}")).width(130.0).height(420.0).show_ui(ui, |ui| {
                 for (n, name) in &entries {
                     sango_ui::widget::menu_value(ui, value, *n, name);
                 }
@@ -638,6 +643,7 @@ impl ZonePage {
     fn cards(&mut self, ui: &mut egui::Ui, sd: Option<&SdCard>) {
         let (Some(mut edit), Some(game)) = (self.edit.take(), self.game.clone()) else { return };
         let count = self.store.as_ref().map_or(0, Store::zone_count);
+        self.added_musics = sd.map(lists::added_musics).unwrap_or_default();
         egui::ScrollArea::vertical().id_salt("zone_cards").auto_shrink([false, false]).show(ui, |ui| {
             widget::card_columns(ui, "zone_cards", COLUMN_MIN, COLUMN_MAX, CARDS, |ui, number| {
                 widget::card(ui, |ui| {
@@ -738,6 +744,36 @@ impl Module for ZonePage {
         if !ui.input(|i| i.pointer.any_down()) {
             self.history.track(ui, self.zone as u64, &mut self.edit);
         }
+    }
+}
+
+#[cfg(test)]
+mod menu_test {
+    use super::*;
+
+    /// A name that is longer than the menu does not make the closed menu wider.
+    #[test]
+    fn a_long_name_does_not_widen_the_menu() {
+        let widths = |name: &str| {
+            let ctx = egui::Context::default();
+            let entries = vec![(0, name.to_string())];
+            let mut used = 0.0;
+            for _ in 0..3 {
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0))), ..Default::default() };
+                let _ = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let grid = egui::Grid::new("menu_test").show(ui, |ui| {
+                            let mut settings = Settings([0; crate::data::SETTINGS_SIZE]);
+                            let game = Settings([0; crate::data::SETTINGS_SIZE]);
+                            list_row(ui, "Music", "", &mut settings, &game, data::MUSIC, &entries, &[]);
+                        });
+                        used = grid.response.rect.width();
+                    });
+                });
+            }
+            used
+        };
+        assert_eq!(widths("Short"), widths("Pokemon Black and White Music - Route 1, the long version of the whole game (yours)"));
     }
 }
 

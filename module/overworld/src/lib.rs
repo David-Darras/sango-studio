@@ -83,6 +83,20 @@ impl Module for Overworld {
         "🗺"
     }
 
+    fn unsaved(&self) -> bool {
+        self.viewer.as_ref().is_some_and(viewer::Viewer::unsaved)
+    }
+
+    fn manual_save(&self) -> bool {
+        true
+    }
+
+    fn save_changes(&mut self, _ctx: &egui::Context, _session: &mut Session) {
+        if let Some(viewer) = self.viewer.as_mut() {
+            viewer.save();
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, session: &mut Session) {
         // The application draws the pages that are not open out of sight to load them: the editor opens when it is seen.
         if !ui.is_visible() {
@@ -143,7 +157,7 @@ impl Module for Overworld {
             viewer.ui(ui);
             self.shared_map.share(ui.ctx(), viewer.current_map());
         }
-        // The viewer writes the files of the maps by itself.
+        // Files of the maps were written: the game reads them again.
         if edit::take_lists_changed() {
             if let Err(message) = sd.bump_reload("overworld") {
                 self.error = Some(message);

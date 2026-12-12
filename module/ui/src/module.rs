@@ -37,6 +37,12 @@ pub trait Module {
         false
     }
 
+    /// True when the user saves the page with its own button: the application does not write its changes at once, and asks
+    /// before they are lost.
+    fn manual_save(&self) -> bool {
+        false
+    }
+
     /// Writes the changes that are not saved. After the call, [`Module::unsaved`] tells if all
     /// is saved; a problem shows in the page.
     fn save_changes(&mut self, _ctx: &egui::Context, _session: &mut Session) {}

@@ -18,14 +18,6 @@ const BRUSHES: [&str; 7] = ["Pencil", "Rectangle", "Fill", "Eraser", "Pick", "Cl
 /// The highest level of the cliffs.
 const MAX_LEVEL: usize = 4;
 
-/// A tileset that has a picture: the one of Oldale Town, else the first one of the maps of the game that has it.
-fn tileset_with(arc_dir: &str, picture: &str) -> Option<usize> {
-    let has = |tileset: &usize| crate::data::tileset_textures(arc_dir, *tileset).is_ok_and(|textures| textures.contains_key(picture));
-    let mut tried = HashSet::new();
-    let maps = crate::events::list_worlds(arc_dir).ok()?.into_iter().flat_map(|world| world.maps);
-    std::iter::once(crate::editor::BORDER_MAP).chain(maps).filter_map(|map| crate::events::map_tileset(arc_dir, map)).filter(|&t| tried.insert(t)).find(has)
-}
-
 /// An object lower than this, in game units, is part of the ground for the pipette.
 const FLAT: f32 = 6.0;
 
@@ -148,7 +140,7 @@ fn footprint(object: &Portable) -> (usize, usize) {
 impl Viewer {
     /// Turns the camera to see the open block from above, with the north at the top.
     pub(super) fn draw_view(&mut self) {
-        self.go_to_view(None, Some(std::f32::consts::FRAC_PI_2), Some(chrome::TOP_PITCH));
+        self.top_view();
     }
 
     pub(super) fn draw_heights(&mut self) -> &[f32] {
@@ -372,7 +364,7 @@ impl Viewer {
             None => {
                 let stairs = crate::editor::stair_piece(&self.arc_dir)?;
                 let picture = crate::editor::STAIR_PICTURE.to_string();
-                let tileset = tileset_with(&self.arc_dir, &picture).ok_or("the picture of the stairs is not found")?;
+                let tileset = crate::data::tileset_with(&self.arc_dir, &picture).ok_or("the picture of the stairs is not found")?;
                 if let Some(texture) = crate::data::tileset_textures(&self.arc_dir, tileset)?.remove(&picture) {
                     self.textures.entry(picture).or_insert(texture);
                 }
@@ -408,7 +400,7 @@ impl Viewer {
     fn provide_picture(&mut self, name: &str) -> Result<(), String> {
         let picture = name.to_string();
         if !self.tileset_pictures.contains(&picture) {
-            let tileset = tileset_with(&self.arc_dir, &picture).ok_or("the picture is not found in the tilesets of the game")?;
+            let tileset = crate::data::tileset_with(&self.arc_dir, &picture).ok_or("the picture is not found in the tilesets of the game")?;
             let blobs = crate::data::tileset_texture_blobs(&self.arc_dir, tileset, &[picture])?;
             self.editor.provide_pictures(blobs);
         }

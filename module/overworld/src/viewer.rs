@@ -867,6 +867,12 @@ fn picture_place(uv: [f32; 2], direct_v: bool) -> [f32; 2] {
     [uv[0], if direct_v { uv[1] } else { 1.0 - uv[1] }]
 }
 
+/// Where a ray meets the flat plane at a height.
+fn on_plane(origin: Vec3, direction: Vec3, height: f32) -> Option<Vec3> {
+    let t = (height - origin.y) / direction.y;
+    (direction.y.abs() > 1e-4 && t > 0.0).then(|| origin + direction * t)
+}
+
 /// The objects of a block for a .glb file: each object that the editor can move is one, and the rest of the block is its ground.
 /// `shift` is the place of the block seen from the open block.
 fn block_objects(editor: &Editor, name: &str, shift: [f32; 2], direct_v: bool) -> Vec<crate::gltf_export::Object> {
@@ -1085,6 +1091,7 @@ enum Action {
     SaveProject,
     /// Keeps the maps of now as a new version.
     SaveVersion,
+    Save,
     LoadProject,
     Duplicate,
     Delete,
@@ -1179,6 +1186,8 @@ pub struct Viewer {
     scripts_dirty: bool,
     /// The events changed since they were written: they are written when the mouse is up.
     events_dirty: bool,
+    /// The selection that the mouse drags: where the drag started, and how far it goes.
+    drag_move: Option<(Vec3, Vec3)>,
     /// The grid of the world changed and is not written yet.
     matrix_dirty: bool,
     /// Fill: only the tiles that are free to walk.
@@ -1410,6 +1419,7 @@ impl Viewer {
             clipboard_extra: None,
             event_clip: None,
             events_dirty: false,
+            drag_move: None,
             matrix_dirty: false,
             plugin_folder_text: plugin_folder.to_string_lossy().to_string(),
             newmap_cell: (0, 0),
@@ -1758,7 +1768,7 @@ impl Viewer {
 
     /// Keeps the maps of now as the next version.
     fn save_version(&mut self) {
-        let saved = self.write_blocks().and_then(|()| crate::versions::save(&self.export_dir, &crate::versions::folder(), &self.version_name));
+        let saved = self.write_events().and_then(|()| self.write_blocks()).and_then(|()| crate::versions::save(&self.export_dir, &crate::versions::folder(), &self.version_name));
         self.status = match saved {
             Ok(number) => {
                 self.version_name.clear();
@@ -1771,7 +1781,7 @@ impl Viewer {
     /// Puts a version of the maps back and reads them again.
     fn restore_version(&mut self, number: u32, frame: &Frame) {
         // What waits to be written goes in the version that is kept before.
-        let kept = match self.write_blocks().and_then(|()| crate::versions::restore(&self.export_dir, &crate::versions::folder(), number)) {
+        let kept = match self.write_events().and_then(|()| self.write_blocks()).and_then(|()| crate::versions::restore(&self.export_dir, &crate::versions::folder(), number)) {
             Ok(kept) => kept,
             Err(e) => {
                 self.status = format!("Cannot restore the version: {e}");
@@ -1850,7 +1860,11 @@ impl Viewer {
         self.catalog.fits = None;
         self.tile_catalog.fits = None;
         self.tile_catalog.fill_fits = None;
-        // The block that was open waits with its changes.
+        // The block that was open waits with its changes. Its events are read again from the files: they are written first.
+        if let Err(message) = self.write_events() {
+            self.status = format!("Save failed: {message}");
+            return;
+        }
         let left = std::mem::replace(&mut self.editor, editor);
         self.neigh_heights.remove(&left.block_id());
         self.world.insert(left.block_id(), left);
@@ -2121,7 +2135,7 @@ impl Viewer {
             let world = self.newmap_world.unwrap_or(current_world);
             let mut picked_world = world;
             let world_text = self.worlds.iter().find(|w| w.matrix == world).map_or(format!("world {world}"), |w| format!("{} [{}]", Self::world_label(w), w.matrix));
-            let combo = egui::ComboBox::from_label("Ground from the world").selected_text(world_text).width(260.0).show_ui(ui, |ui| {
+            let combo = sango_ui::menu::ComboBox::from_label("Ground from the world").selected_text(world_text).width(260.0).show_ui(ui, |ui| {
                 for w in &self.worlds {
                     sango_ui::widget::menu_value(ui, &mut picked_world, w.matrix, format!("{} [{}]", Self::world_label(w), w.matrix));
                 }
@@ -2149,7 +2163,7 @@ impl Viewer {
                 if zone == 0xFFFF { format!("block {id}") } else { format!("block {id} ({})", events_view::map_name(zone)) }
             };
             let mut picked = chosen as u16;
-            let combo = egui::ComboBox::from_label("Ground: the block to copy or to share").selected_text(label(picked)).show_ui(ui, |ui| {
+            let combo = sango_ui::menu::ComboBox::from_label("Ground: the block to copy or to share").selected_text(label(picked)).show_ui(ui, |ui| {
                 for id in &blocks {
                     sango_ui::widget::menu_value(ui, &mut picked, *id, label(*id));
                 }
@@ -2629,19 +2643,53 @@ impl Viewer {
         }
     }
 
-    /// Writes the blocks that have changes. A block that cannot be written waits for its next change.
+    /// True when the page has changes that are not written.
+    pub(crate) fn unsaved(&self) -> bool {
+        self.events_dirty || self.scripts_dirty || self.editor.pending() || self.world.values().any(Editor::pending)
+    }
+
+    /// Writes the blocks that have changes. A block that cannot be written keeps its changes. The text is what the user must
+    /// read about a block that the game cannot take.
     fn write_blocks(&mut self) -> Result<(), String> {
         let dir = &self.export_dir;
         let mut result = Ok(());
         for editor in std::iter::once(&mut self.editor).chain(self.world.values_mut()) {
             if editor.pending() {
-                editor.mark_written();
-                if let Err(message) = editor.export(dir) {
-                    result = Err(format!("block {}: {message}", editor.block_id()));
+                match editor.export(dir) {
+                    Ok(message) => {
+                        editor.mark_written();
+                        if message.contains("THE GAME") || message.contains("TOO BIG") {
+                            result = Err(format!("block {}: {message}", editor.block_id()));
+                        }
+                    }
+                    Err(message) => result = Err(format!("block {}: {message}", editor.block_id())),
                 }
             }
         }
         result
+    }
+
+    /// Writes the events and the scripts that have changes.
+    fn write_events(&mut self) -> Result<(), String> {
+        if self.events_dirty {
+            self.events_dirty = false;
+            self.events_save_with(false);
+        }
+        if self.scripts_dirty {
+            crate::scripts::write(&self.export_dir, &self.scripts).map_err(|message| format!("cannot write the scripts: {message}"))?;
+            self.scripts_dirty = false;
+        }
+        Ok(())
+    }
+
+    /// The Save button.
+    pub(crate) fn save(&mut self) {
+        self.status.clear();
+        match self.write_events().and_then(|()| self.write_blocks()) {
+            Ok(()) if self.status.is_empty() => self.status = "Saved. Start the game again.".into(),
+            Ok(()) => {}
+            Err(message) => self.status = format!("Save failed: {message}"),
+        }
     }
 
     /// The block of the world under a ray, when it is not the open block: the
@@ -2864,6 +2912,61 @@ impl Viewer {
             })
             .collect();
         gpu.set_highlight(&state.device, lists);
+    }
+
+    /// A drag that starts on the selection moves it, by whole tiles with the snap. Gives the move when the button is released.
+    fn drag_object(&mut self, ctx: &egui::Context, rect: egui::Rect, response: &egui::Response) -> Option<[f32; 3]> {
+        let tool = !self.ground_mode && !self.tile_mode && !self.placing && self.stamp.is_none() && !self.take_tile && self.ev.put.is_none() && !self.ev.moving;
+        let (plain, origin_of_press, down, escape) = ctx.input(|i| (!i.modifiers.shift && !i.modifiers.alt, i.pointer.press_origin(), i.pointer.primary_down(), i.key_pressed(egui::Key::Escape)));
+        if tool && plain && response.drag_started_by(egui::PointerButton::Primary) {
+            if let (Some(position), Some((low, _))) = (origin_of_press, self.selection_box()) {
+                let (origin, direction) = self.ray(rect, position);
+                let on_selection = self.selected.iter().any(|&i| {
+                    let (low, high) = self.editor.instance_bounds(i);
+                    events_view::ray_box(origin, direction, Vec3::from(low), Vec3::from(high)).is_some()
+                });
+                if let Some(start) = on_plane(origin, direction, low[1]).filter(|_| on_selection) {
+                    self.drag_move = Some((start, Vec3::ZERO));
+                }
+            }
+        }
+        let (start, mut delta) = self.drag_move?;
+        if escape {
+            self.drag_move = None;
+            return None;
+        }
+        if let (Some(position), Some((low, high))) = (response.interact_pointer_pos(), self.selection_box()) {
+            let (origin, direction) = self.ray(rect, position);
+            if let Some(point) = on_plane(origin, direction, start.y) {
+                let snap = |v: f32| if self.snap { (v / TILE).round() * TILE } else { v };
+                delta = Vec3::new(snap(point.x - start.x), 0.0, snap(point.z - start.z));
+                // The object follows the relief of the ground.
+                let ground = |x: f32, z: f32| self.ground_hit(Vec3::new(x, 1000.0, z), Vec3::NEG_Y).map(|hit| hit.point.y);
+                let (x, z) = ((low[0] + high[0]) / 2.0, (low[2] + high[2]) / 2.0);
+                if let (Some(old), Some(new)) = (ground(x, z), ground(x + delta.x, z + delta.z)) {
+                    delta.y = new - old;
+                }
+                self.drag_move = Some((start, delta));
+            }
+        }
+        if down {
+            return None;
+        }
+        self.drag_move = None;
+        (delta.x != 0.0 || delta.z != 0.0).then_some(delta.to_array())
+    }
+
+    /// The place where the dragged selection goes: its square, drawn over the map.
+    fn drag_overlay(&self, painter: &egui::Painter, rect: egui::Rect) {
+        let (Some((_, delta)), Some((low, high))) = (self.drag_move, self.selection_box()) else { return };
+        let screen = |x: f32, z: f32| {
+            let clip = self.matrix * glam::Vec4::new(x + delta.x, low[1] + delta.y + 1.0, z + delta.z, 1.0);
+            (clip.w > 0.0).then(|| rect.min + egui::vec2((clip.x / clip.w + 1.0) / 2.0 * rect.width(), (1.0 - clip.y / clip.w) / 2.0 * rect.height()))
+        };
+        let corners: Option<Vec<egui::Pos2>> = [(low[0], low[2]), (high[0], low[2]), (high[0], high[2]), (low[0], high[2])].iter().map(|&(x, z)| screen(x, z)).collect();
+        if let Some(corners) = corners {
+            painter.add(egui::Shape::closed_line(corners, egui::Stroke::new(2.5_f32, sango_ui::theme::color::ACCENT)));
+        }
     }
 
     /// The nearest triangle that a ray hits. With `ground`, the objects are
@@ -3097,6 +3200,7 @@ impl Viewer {
                 return;
             }
             Action::SaveVersion => self.save_version(),
+            Action::Save => self.save(),
             Action::SaveProject => {
                 self.status = match self.editor.project_text().and_then(|text| std::fs::write(&self.project_path, text).map_err(|e| e.to_string())) {
                     Ok(()) => format!("Project saved in {}.", self.project_path),
@@ -3476,7 +3580,7 @@ impl Viewer {
         ui.horizontal(|ui| {
             ui.label("Wild Pokémon on");
             let name = |kind: u32| WILD_GROUNDS.iter().find(|(id, _)| *id == kind).map_or("choose a ground", |(_, name)| *name);
-            let combo = egui::ComboBox::from_id_salt("wild_ground").selected_text(name(kind)).show_ui(ui, |ui| {
+            let combo = sango_ui::menu::ComboBox::from_id_salt("wild_ground").selected_text(name(kind)).show_ui(ui, |ui| {
                 for (id, name) in WILD_GROUNDS {
                     sango_ui::widget::menu_value(ui, &mut kind, id, name);
                 }
@@ -3965,6 +4069,7 @@ impl Viewer {
         }
 
         let mut click: Option<(Vec3, Vec3)> = None;
+        let mut dragged: Option<[f32; 3]> = None;
         let mut drawing: Option<draw::Pointer> = None;
         egui::CentralPanel::default().frame(egui::Frame::none()).show_inside(ui, |ui| {
             let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
@@ -3979,6 +4084,7 @@ impl Viewer {
             sky.add_triangle(0, 1, 2);
             sky.add_triangle(0, 2, 3);
             ui.painter().add(egui::Shape::mesh(sky));
+            dragged = self.drag_object(ctx, rect, &response);
             self.camera_input(ctx, rect, &response);
             self.matrix = self.view_matrix(rect);
             self.update_hover(rect, &response);
@@ -4009,6 +4115,7 @@ impl Viewer {
                 self.plan_overlay(ui.painter(), rect);
                 self.draw_overlay(ui.painter(), rect);
             }
+            self.drag_overlay(ui.painter(), rect);
         });
 
         if let Some((tiles, index)) = dropped {
@@ -4127,7 +4234,7 @@ impl Viewer {
                     }
                 }
                 // A click on the blue mark of an object (its square or its pole) selects the object too.
-                let piece = hit.as_ref().and_then(|h| h.owner).or_else(|| self.object_mark_under(origin, direction));
+                let piece = hit.as_ref().and_then(|h| h.owner).or_else(|| self.object_mark_under(origin, direction)).or_else(|| self.thin_object_under(origin, direction));
                 // The pieces that this click takes: the whole building with Ctrl,
                 // else the piece.
                 let taken: Vec<usize> = match (piece, &hit) {
@@ -4177,6 +4284,9 @@ impl Viewer {
                 self.refresh(frame);
             }
         }
+        if let Some(delta) = dragged {
+            self.apply(Action::Nudge(delta), frame);
+        }
         if let Some(action) = action {
             self.apply(action, frame);
         }
@@ -4204,22 +4314,6 @@ impl Viewer {
         }
         self.refresh_neighbours(frame);
         self.track_history();
-        // The blocks, the events and the scripts are written as soon as the mouse is up: no button to press.
-        if !ctx.input(|i| i.pointer.any_down()) {
-            if let Err(message) = self.write_blocks() {
-                self.status = format!("Save failed: {message}");
-            }
-        }
-        if self.scripts_dirty && !ctx.input(|i| i.pointer.any_down()) {
-            self.scripts_dirty = false;
-            if let Err(message) = crate::scripts::write(&self.export_dir, &self.scripts) {
-                self.status = format!("Cannot write the scripts: {message}");
-            }
-        }
-        if self.events_dirty && !ctx.input(|i| i.pointer.any_down()) {
-            self.events_dirty = false;
-            self.events_save_with(false);
-        }
         if self.matrix_dirty && !ctx.input(|i| i.pointer.any_down()) {
             self.matrix_dirty = false;
             if let (Some(at), Some(matrix)) = (self.ev.at(), self.ev.matrix.as_ref()) {

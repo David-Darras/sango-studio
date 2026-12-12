@@ -131,6 +131,14 @@ pub fn tileset_texture_blobs(arc_dir: &str, tileset: usize, names: &[String]) ->
     crate::bch_edit::read_textures(part, names)
 }
 
+/// A tileset that has a picture: the one of Oldale Town, else the first one of the maps of the game that has it.
+pub fn tileset_with(arc_dir: &str, picture: &str) -> Option<usize> {
+    let has = |tileset: &usize| crate::data::tileset_textures(arc_dir, *tileset).is_ok_and(|textures| textures.contains_key(picture));
+    let mut tried = std::collections::HashSet::new();
+    let maps = crate::events::list_worlds(arc_dir).ok()?.into_iter().flat_map(|world| world.maps);
+    std::iter::once(crate::editor::BORDER_MAP).chain(maps).filter_map(|map| crate::events::map_tileset(arc_dir, map)).filter(|&t| tried.insert(t)).find(has)
+}
+
 /// The tileset pack as the archive has it: the data (not compressed) and whether
 /// the archive compresses it.
 pub fn tileset_pack(arc_dir: &str, tileset: usize) -> Result<(Vec<u8>, bool), String> {

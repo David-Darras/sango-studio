@@ -882,7 +882,7 @@ impl EffectPage {
             ui.horizontal(|ui| {
                 ui.label("Layer").on_hover_text("An effect is made of layers. Each layer makes its own particles: choose one to change it.");
                 let width = (ui.available_width() - if structural { 270.0 } else { 20.0 }).clamp(160.0, 420.0);
-                let combo = egui::ComboBox::from_id_salt("effect_layer").width(width).selected_text(labels[self.layer].as_str()).show_ui(ui, |ui| {
+                let combo = sango_ui::menu::ComboBox::from_id_salt("effect_layer").width(width).selected_text(labels[self.layer].as_str()).show_ui(ui, |ui| {
                     for (layer, label) in labels.iter().enumerate() {
                         sango_ui::widget::menu_value(ui, &mut self.layer, layer, label);
                     }
@@ -1099,7 +1099,7 @@ fn shape_card(ui: &mut egui::Ui, effect: &mut Effect, layer: usize) {
         ui.set_min_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.label(widget::title("Shape")).on_hover_text("The area where the particles appear.");
-            let combo = egui::ComboBox::from_id_salt(("effect_shape_kind", layer)).selected_text(kind.name()).width(120.0).show_ui(ui, |ui| {
+            let combo = sango_ui::menu::ComboBox::from_id_salt(("effect_shape_kind", layer)).selected_text(kind.name()).width(120.0).show_ui(ui, |ui| {
                 for choice in &choices {
                     sango_ui::widget::menu_value(ui, &mut new_kind, *choice, choice.name());
                 }

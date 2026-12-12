@@ -395,7 +395,7 @@ impl LevelingRate {
         let names: Vec<String> = rates.iter().map(|&rate| self.rate_name(rate)).collect();
         ui.horizontal(|ui| {
             ui.label("Leveling rate");
-            let menu = egui::ComboBox::from_id_salt("leveling_rate_menu").width(240.0).height(420.0).selected_text(self.rate_name(self.rate)).show_ui(ui, |ui| {
+            let menu = sango_ui::menu::ComboBox::from_id_salt("leveling_rate_menu").width(240.0).height(420.0).selected_text(self.rate_name(self.rate)).show_ui(ui, |ui| {
                 for (&rate, name) in rates.iter().zip(&names) {
                     widget::menu_value(ui, &mut self.rate, rate, name);
                 }
@@ -1345,6 +1345,8 @@ mod test {
         frame(&mut page, &mut menu, vec![egui::Event::PointerMoved(place)]);
         frame(&mut page, &mut menu, vec![press(true)]);
         frame(&mut page, &mut menu, vec![press(false)]);
+        // A frame with no key: the list is open.
+        frame(&mut page, &mut menu, vec![]);
         // The arrows work with the list open, then with it closed.
         frame(&mut page, &mut menu, vec![key(egui::Key::ArrowDown)]);
         assert_eq!(page.rate, 1);

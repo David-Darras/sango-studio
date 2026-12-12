@@ -793,7 +793,7 @@ impl Archive {
             let before = loaded.part;
             ui.horizontal(|ui| {
                 ui.label("Part").on_hover_text("This file holds several files. Choose one to see it, export it or replace it.");
-                let combo = egui::ComboBox::from_id_salt("archive_part").width(300.0).selected_text(label(loaded.part)).show_ui(ui, |ui| {
+                let combo = sango_ui::menu::ComboBox::from_id_salt("archive_part").width(300.0).selected_text(label(loaded.part)).show_ui(ui, |ui| {
                     widget::menu_value(ui, &mut loaded.part, None, &label(None));
                     for part in 0..ranges.len() {
                         widget::menu_value(ui, &mut loaded.part, Some(part), &label(Some(part)));

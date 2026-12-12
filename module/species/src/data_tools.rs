@@ -465,7 +465,7 @@ impl Species {
                         widget::checkbox(ui, &mut self.tools.files.ticked[kind], label).on_hover_text(note);
                         if kind == 1 && !import {
                             let wav = &mut self.tools.files.wav;
-                            let combo = egui::ComboBox::from_id_salt("bulk_cry_format").width(52.0).selected_text(if *wav { "WAV" } else { "MP3" }).show_ui(ui, |ui| {
+                            let combo = sango_ui::menu::ComboBox::from_id_salt("bulk_cry_format").width(52.0).selected_text(if *wav { "WAV" } else { "MP3" }).show_ui(ui, |ui| {
                                 sango_ui::widget::menu_value(ui, wav, false, "MP3");
                                 sango_ui::widget::menu_value(ui, wav, true, "WAV");
                             });

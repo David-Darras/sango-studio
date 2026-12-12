@@ -401,7 +401,7 @@ pub fn reactions_ui(ui: &mut egui::Ui, item: &mut CustomItem) {
             for (i, action) in item.bag_actions.iter_mut().enumerate() {
                 ui.horizontal_wrapped(|ui| {
                     let mut kind = action.kind;
-                    let combo = egui::ComboBox::from_id_salt((&salt, "bag_kind", i)).width(220.0).selected_text(kind.label()).show_ui(ui, |ui| {
+                    let combo = sango_ui::menu::ComboBox::from_id_salt((&salt, "bag_kind", i)).width(220.0).selected_text(kind.label()).show_ui(ui, |ui| {
                         for option in BagKind::ALL {
                             sango_ui::widget::menu_value(ui, &mut kind, option, option.label());
                         }
@@ -426,7 +426,7 @@ pub fn reactions_ui(ui: &mut egui::Ui, item: &mut CustomItem) {
                             }
                         }
                         BagKind::SetShiny => {
-                            let combo = egui::ComboBox::from_id_salt((&salt, "bag_shiny", i)).selected_text(["Switch", "Make shiny", "Make normal"][action.a.clamp(0, 2) as usize]).show_ui(ui, |ui| {
+                            let combo = sango_ui::menu::ComboBox::from_id_salt((&salt, "bag_shiny", i)).selected_text(["Switch", "Make shiny", "Make normal"][action.a.clamp(0, 2) as usize]).show_ui(ui, |ui| {
                                 for (value, name) in [(0i16, "Switch"), (1, "Make shiny"), (2, "Make normal")] {
                                     sango_ui::widget::menu_value(ui, &mut action.a, value, name);
                                 }
@@ -445,7 +445,7 @@ pub fn reactions_ui(ui: &mut egui::Ui, item: &mut CustomItem) {
                             action.a = value as i16;
                         }
                         BagKind::SetNature => {
-                            let combo = egui::ComboBox::from_id_salt((&salt, "bag_nature", i)).selected_text(NATURES[action.a.clamp(0, 24) as usize]).show_ui(ui, |ui| {
+                            let combo = sango_ui::menu::ComboBox::from_id_salt((&salt, "bag_nature", i)).selected_text(NATURES[action.a.clamp(0, 24) as usize]).show_ui(ui, |ui| {
                                 for (value, name) in NATURES.iter().enumerate() {
                                     sango_ui::widget::menu_value(ui, &mut action.a, value as i16, *name);
                                 }
@@ -454,7 +454,7 @@ pub fn reactions_ui(ui: &mut egui::Ui, item: &mut CustomItem) {
                             sango_ui::focus::combo_arrows(ui, &combo.response, &mut action.a, &values);
                         }
                         BagKind::SetIv => {
-                            let combo = egui::ComboBox::from_id_salt((&salt, "bag_iv", i)).selected_text(EV_STATS.iter().find(|(v, _)| *v == action.a).map(|(_, n)| *n).unwrap_or("?")).show_ui(ui, |ui| {
+                            let combo = sango_ui::menu::ComboBox::from_id_salt((&salt, "bag_iv", i)).selected_text(EV_STATS.iter().find(|(v, _)| *v == action.a).map(|(_, n)| *n).unwrap_or("?")).show_ui(ui, |ui| {
                                 for (value, name) in EV_STATS {
                                     sango_ui::widget::menu_value(ui, &mut action.a, value, name);
                                 }
@@ -467,7 +467,7 @@ pub fn reactions_ui(ui: &mut egui::Ui, item: &mut CustomItem) {
                         }
                         BagKind::RestorePp => {}
                         BagKind::AddEv => {
-                            let combo = egui::ComboBox::from_id_salt((&salt, "bag_ev", i)).selected_text(EV_STATS.iter().find(|(v, _)| *v == action.a).map(|(_, n)| *n).unwrap_or("?")).show_ui(ui, |ui| {
+                            let combo = sango_ui::menu::ComboBox::from_id_salt((&salt, "bag_ev", i)).selected_text(EV_STATS.iter().find(|(v, _)| *v == action.a).map(|(_, n)| *n).unwrap_or("?")).show_ui(ui, |ui| {
                                 for (value, name) in EV_STATS {
                                     sango_ui::widget::menu_value(ui, &mut action.a, value, name);
                                 }

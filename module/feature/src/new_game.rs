@@ -97,7 +97,7 @@ pub fn value_widget(ui: &mut egui::Ui, setting: &Setting, value: &mut Value, map
         }
         "new_game.start_facing" => {
             let shown = usize::try_from(*number).ok().and_then(|at| FACINGS.get(at)).map_or_else(|| format!("Value {number}"), |name| name.to_string());
-            let combo = egui::ComboBox::from_id_salt("feature_start_facing").selected_text(shown).width(260.0).show_ui(ui, |ui| {
+            let combo = sango_ui::menu::ComboBox::from_id_salt("feature_start_facing").selected_text(shown).width(260.0).show_ui(ui, |ui| {
                 for (at, name) in FACINGS.iter().enumerate() {
                     widget::menu_value(ui, number, at as i32, *name);
                 }

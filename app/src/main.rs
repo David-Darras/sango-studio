@@ -437,7 +437,9 @@ impl App {
             return;
         }
         let here = Place { page: self.current, entry: self.modules[self.current].entry() };
-        self.save_page(ctx, self.current);
+        if !self.modules[self.current].manual_save() {
+            self.save_page(ctx, self.current);
+        }
         if self.modules[self.current].unsaved() {
             self.pending_page = Some(target);
             self.trail.waiting = Some((way, entry, here));
@@ -537,6 +539,9 @@ impl App {
         if click {
             self.saving.touched = f64::NEG_INFINITY;
         }
+        if self.modules[self.current].manual_save() {
+            return;
+        }
         if self.pending_page.is_some() || self.confirm_close || !self.modules[self.current].unsaved() {
             if !self.modules[self.current].unsaved() {
                 widget::forget_automatic_save(ctx);
@@ -599,7 +604,9 @@ impl App {
     fn close_guard(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.viewport().close_requested()) && !self.confirm_close {
             for place in 0..self.modules.len() {
-                self.save_page(ctx, place);
+                if !self.modules[place].manual_save() {
+                    self.save_page(ctx, place);
+                }
             }
         }
         // Only the changes that could not be saved ask a question.
@@ -918,6 +925,7 @@ mod test {
         changed: bool,
         saved: bool,
         fails: bool,
+        manual: bool,
     }
 
     impl Module for Changed {
@@ -929,6 +937,9 @@ mod test {
         }
         fn unsaved(&self) -> bool {
             self.changed
+        }
+        fn manual_save(&self) -> bool {
+            self.manual
         }
         fn save_changes(&mut self, _ctx: &egui::Context, _session: &mut Session) {
             self.changed = self.fails;
@@ -1038,6 +1049,29 @@ mod test {
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput { time: Some(10.0), ..Default::default() }, |ctx| app.update_ctx(ctx));
         assert!(app.unsaved_pages().is_empty());
+    }
+
+    /// A page that only opens has nothing to save: with the automatic save, it would write files by itself.
+    #[test]
+    fn a_page_with_its_own_button_keeps_its_changes() {
+        let mut app = App {
+            modules: vec![Box::new(Changed { changed: true, manual: true, ..Default::default() })],
+            current: 0,
+            session: Session::default(),
+            frames: 20,
+            warmed: 0,
+            side_bar_focus: false,
+            confirm_close: false,
+            pending_page: None,
+            trail: Default::default(),
+            saving: Default::default(),
+            remembered: String::new(),
+            in_sight: None,
+            jump: None,
+        };
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput { time: Some(10.0), ..Default::default() }, |ctx| app.update_ctx(ctx));
+        assert_eq!(app.unsaved_pages(), ["Changed"]);
     }
 
     /// A page that only opens has nothing to save: with the automatic save, it would write files by itself.

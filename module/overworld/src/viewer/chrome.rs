@@ -113,7 +113,10 @@ const MAX_DISTANCE: f32 = 14000.0;
 /// The angle of view of the camera.
 const FIELD_OF_VIEW: f32 = 45.0;
 /// The views that the keys 1 and 2 give.
-pub(super) const TOP_PITCH: f32 = 1.5;
+/// Straight down, but for the little angle that keeps the direction of the camera defined.
+const TOP_PITCH: f32 = 1.5707;
+/// The turn of the camera that puts the north at the top of the window.
+const NORTH_UP: f32 = std::f32::consts::FRAC_PI_2;
 const ISO_YAW: f32 = 0.8;
 const ISO_PITCH: f32 = 0.7;
 
@@ -264,6 +267,9 @@ impl Viewer {
         if ctrl && pressed(egui::Key::Y) {
             cmd.action = Some(Action::Redo);
         }
+        if ctrl && !alt && !shift && pressed(egui::Key::S) {
+            cmd.action = Some(Action::Save);
+        }
         // As in Blender: one more version, with the next number.
         if ctrl && alt && pressed(egui::Key::S) {
             cmd.action = Some(Action::SaveVersion);
@@ -295,7 +301,7 @@ impl Viewer {
             self.focus_selection();
         }
         if pressed(egui::Key::Num1) {
-            self.go_to_view(None, None, Some(TOP_PITCH));
+            self.top_view();
         }
         if pressed(egui::Key::Num2) {
             self.go_to_view(None, Some(ISO_YAW), Some(ISO_PITCH));
@@ -328,6 +334,10 @@ impl Viewer {
         egui::TopBottomPanel::top("menu_bar").frame(panel_frame()).show_inside(parent, |ui| {
             egui::menu::bar(ui, |ui| {
                 ui.menu_button("File", |ui| {
+                    if menu_item(ui, "Save", "Ctrl+S", self.unsaved()) {
+                        cmd.action = Some(Action::Save);
+                    }
+                    ui.separator();
                     if menu_item(ui, "Export the map as glTF", "Ctrl+Shift+E", true) {
                         cmd.action = Some(Action::ExportModels);
                     }
@@ -399,7 +409,7 @@ impl Viewer {
                         self.focus_selection();
                     }
                     if menu_item(ui, "View from above", "1", true) {
-                        self.go_to_view(None, None, Some(TOP_PITCH));
+                        self.top_view();
                     }
                     if menu_item(ui, "Isometric view", "2", true) {
                         self.go_to_view(None, Some(ISO_YAW), Some(ISO_PITCH));
@@ -463,6 +473,11 @@ impl Viewer {
                 if ui.add_enabled(self.can_redo(), egui::Button::new("Redo").min_size(egui::vec2(56.0, 28.0))).on_hover_text("Redo (Ctrl+Y)").clicked() {
                     cmd.action = Some(Action::Redo);
                 }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add_enabled(self.unsaved(), egui::Button::new("Save").min_size(egui::vec2(72.0, 28.0))).on_hover_text("Write the maps that changed (Ctrl+S)").on_disabled_hover_text("Everything is saved").clicked() {
+                        cmd.action = Some(Action::Save);
+                    }
+                });
             });
             ui.add_space(2.0);
         });
@@ -547,7 +562,7 @@ impl Viewer {
                     ],
                 ),
                 ("When an event is selected", &[("Click", "select an event (a character, a warp, a sign...)"), ("G then click", "move it to a tile"), ("Arrows", "move one tile"), ("Delete", "remove it")]),
-                ("Project", &[("Ctrl+Shift+E / Ctrl+Shift+O", "export the blocks that are drawn as a 3D model (glTF) / bring back the objects that a 3D program moved"), ("Ctrl+Z / Ctrl+Y", "undo / redo")]),
+                ("Project", &[("Ctrl+S", "save the maps that changed"), ("Ctrl+Shift+E / Ctrl+Shift+O", "export the blocks that are drawn as a 3D model (glTF) / bring back the objects that a 3D program moved"), ("Ctrl+Z / Ctrl+Y", "undo / redo")]),
             ];
             for (title, list) in rows {
                 ui.label(section_title(title));
@@ -682,6 +697,11 @@ impl Viewer {
         self.cam_goal = Some(goal);
     }
 
+    /// Sees the map from above, north at the top: the sides of the map are along the sides of the window.
+    pub(super) fn top_view(&mut self) {
+        self.go_to_view(None, Some(NORTH_UP), Some(TOP_PITCH));
+    }
+
     /// The distance from which a width fits in the view.
     fn distance_for(&self, width: f32, height: f32) -> f32 {
         let half = (FIELD_OF_VIEW.to_radians() / 2.0).tan();
@@ -762,10 +782,13 @@ impl Viewer {
         };
         self.yaw = turn(self.yaw, goal.yaw);
         self.pitch += (goal.pitch - self.pitch) * k;
-        let close = (goal.target - self.target).length() < 0.3 && (goal.distance - self.distance).abs() < 0.3 && (goal.pitch - self.pitch).abs() < 0.003;
+        let tau = std::f32::consts::TAU;
+        let turn_left = (goal.yaw - self.yaw + tau / 2.0).rem_euclid(tau) - tau / 2.0;
+        let close = (goal.target - self.target).length() < 0.3 && (goal.distance - self.distance).abs() < 0.3 && (goal.pitch - self.pitch).abs() < 0.003 && turn_left.abs() < 0.003;
         if close {
             self.target = goal.target;
             self.distance = goal.distance;
+            self.yaw = goal.yaw;
             self.pitch = goal.pitch;
             self.cam_goal = None;
         } else {
@@ -822,11 +845,7 @@ impl Viewer {
 
     /// The matrix of the camera, from the target, the distance and the angles.
     pub(super) fn view_matrix(&self, rect: egui::Rect) -> Mat4 {
-        let eye_offset = Vec3::new(self.pitch.cos() * self.yaw.cos(), self.pitch.sin(), self.pitch.cos() * self.yaw.sin());
-        let eye = self.target + eye_offset * self.distance;
-        let aspect = (rect.width() / rect.height().max(1.0)).max(0.01);
-        let near = (self.distance * 0.01).clamp(0.3, 4.0);
-        Mat4::perspective_rh(FIELD_OF_VIEW.to_radians(), aspect, near, 60000.0) * Mat4::look_at_rh(eye, self.target, Vec3::Y)
+        camera_matrix(self.target, self.distance, self.yaw, self.pitch, (rect.width() / rect.height().max(1.0)).max(0.01))
     }
 
     /// The point of the map under the pointer, for the status bar.
@@ -857,7 +876,7 @@ impl Viewer {
                         self.fit_world();
                     }
                     if ui.small_button("Top").on_hover_text("View from above (1)").clicked() {
-                        self.go_to_view(None, None, Some(TOP_PITCH));
+                        self.top_view();
                     }
                     if ui.small_button("Iso").on_hover_text("Isometric view (2)").clicked() {
                         self.go_to_view(None, Some(ISO_YAW), Some(ISO_PITCH));
@@ -872,5 +891,33 @@ impl Viewer {
                 });
             });
         });
+    }
+}
+
+/// The matrix of a camera that looks at `target` from a distance, with a turn (`yaw`) and a height (`pitch`).
+fn camera_matrix(target: Vec3, distance: f32, yaw: f32, pitch: f32, aspect: f32) -> Mat4 {
+    let eye = target + Vec3::new(pitch.cos() * yaw.cos(), pitch.sin(), pitch.cos() * yaw.sin()) * distance;
+    let near = (distance * 0.01).clamp(0.3, 4.0);
+    Mat4::perspective_rh(FIELD_OF_VIEW.to_radians(), aspect, near, 60000.0) * Mat4::look_at_rh(eye, target, Vec3::Y)
+}
+
+#[cfg(test)]
+mod test_camera {
+    use super::*;
+
+    /// From above, a line from west to east is level and a line from north to south is upright, also far from the middle.
+    #[test]
+    fn the_view_from_above_is_straight() {
+        let matrix = camera_matrix(Vec3::ZERO, 1500.0, NORTH_UP, TOP_PITCH, 1.4);
+        let screen = |x: f32, z: f32| {
+            let p = matrix.project_point3(Vec3::new(x, 0.0, z));
+            (p.x, p.y)
+        };
+        let (west, east) = (screen(-360.0, -360.0), screen(360.0, -360.0));
+        assert!(west.0 < east.0, "the east is at the right");
+        assert!((west.1 - east.1).abs() < 0.001, "{west:?} {east:?}");
+        let south = screen(-360.0, 360.0);
+        assert!(west.1 > south.1, "the north is at the top");
+        assert!((west.0 - south.0).abs() < 0.001, "{west:?} {south:?}");
     }
 }

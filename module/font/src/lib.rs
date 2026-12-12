@@ -93,10 +93,7 @@ pub struct FontPage {
     zoom: usize,
     /// The font files of the computer, read when the page needs them.
     system: Option<Vec<ttf::SystemFont>>,
-    pc_filter: String,
     pc_choice: Option<usize>,
-    /// The search of the menu of the fonts of the game.
-    game_filter: String,
     pc_settings: ttf::Settings,
     status: Option<(bool, String)>,
     /// The counter of the changes of this page, so that the list is read again.
@@ -105,7 +102,7 @@ pub struct FontPage {
 
 impl Default for FontPage {
     fn default() -> Self {
-        FontPage { history: Default::default(), import_open: false, reset_open: false, opened_for: None, entries: Vec::new(), open: None, chosen: (0, 0), text: SAMPLE.to_string(), zoom: 1, system: None, pc_filter: String::new(), pc_choice: None, game_filter: String::new(), pc_settings: ttf::Settings { size: 20.0, latin_only: true, outline: true }, status: None, version: 0 }
+        FontPage { history: Default::default(), import_open: false, reset_open: false, opened_for: None, entries: Vec::new(), open: None, chosen: (0, 0), text: SAMPLE.to_string(), zoom: 1, system: None, pc_choice: None, pc_settings: ttf::Settings { size: 20.0, latin_only: true, outline: true }, status: None, version: 0 }
     }
 }
 
@@ -241,10 +238,8 @@ impl FontPage {
         let mut picked = false;
         let label = |e: &Entry| format!("{} · {}", e.id, role(e.id, e.language, e.variants));
         let shown = self.entries.iter().find(|e| (e.id, e.language) == self.chosen).map_or("Choose a font".to_string(), label);
-        let combo = egui::ComboBox::from_id_salt("font_game_choice").selected_text(shown).width(340.0).height(420.0).show_ui(ui, |ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.game_filter).hint_text("Search").desired_width(300.0));
-            let filter = self.game_filter.to_lowercase();
-            for entry in self.entries.iter().filter(|e| filter.is_empty() || label(e).to_lowercase().contains(&filter)) {
+        let combo = sango_ui::menu::ComboBox::from_id_salt("font_game_choice").selected_text(shown).width(340.0).height(420.0).show_ui(ui, |ui| {
+            for entry in &self.entries {
                 if sango_ui::widget::menu_row(ui, self.chosen == (entry.id, entry.language), label(entry)).clicked() {
                     self.chosen = (entry.id, entry.language);
                     picked = true;
@@ -386,10 +381,10 @@ impl FontPage {
         let mut made = false;
         ui.horizontal_wrapped(|ui| {
             let shown = self.pc_choice.and_then(|i| system.get(i)).map_or("Choose a font".to_string(), |f| f.name.clone());
-            let combo = egui::ComboBox::from_id_salt("font_pc_choice").selected_text(shown).width(260.0).height(360.0).show_ui(ui, |ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.pc_filter).hint_text("Search").desired_width(230.0));
-                let filter = self.pc_filter.to_lowercase();
-                if sango_ui::widget::menu_row(ui, false, "A .ttf or .otf file").clicked() {
+            let combo = sango_ui::menu::ComboBox::from_id_salt("font_pc_choice").selected_text(shown).width(260.0).height(360.0).show_ui(ui, |ui| {
+                // Not a row of the search: this one is always there.
+                if ui.selectable_label(false, "A .ttf or .otf file").clicked() {
+                    ui.memory_mut(|m| m.close_popup());
                     if let Some(path) = rfd::FileDialog::new().set_title("Font of the computer").add_filter("Font", &["ttf", "otf"]).pick_file() {
                         let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                         let list = self.system.get_or_insert_with(Vec::new);
@@ -397,7 +392,7 @@ impl FontPage {
                         self.pc_choice = Some(list.len() - 1);
                     }
                 }
-                for (i, font) in system.iter().enumerate().filter(|(_, f)| filter.is_empty() || f.name.to_lowercase().contains(&filter)) {
+                for (i, font) in system.iter().enumerate() {
                     sango_ui::widget::menu_value(ui, &mut self.pc_choice, Some(i), &font.name);
                 }
             });

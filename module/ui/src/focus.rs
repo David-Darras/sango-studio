@@ -190,7 +190,7 @@ mod test {
                 let path = entry.path();
                 if path.is_dir() {
                     sources(&path, found);
-                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("ui/src/focus.rs") {
+                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("ui/src/focus.rs") && !path.ends_with("ui/src/menu.rs") {
                     found.push(path);
                 }
             }
@@ -217,7 +217,7 @@ mod test {
                 menus += 1;
                 let rows = &text[at..end];
                 let after: String = text[end..].chars().take(900).collect();
-                let scrolls = ["menu_row", "menu_value", "scroll_to_chosen", "scroll_to_me"].iter().any(|word| rows.contains(word));
+                let scrolls = ["menu_row", "menu_value", "menu::entry", "scroll_to_chosen", "scroll_to_me"].iter().any(|word| rows.contains(word));
                 let keys = ["combo_arrows", "::nav(", "focus_combo", "register_focusable"].iter().any(|word| after.contains(word));
                 if !scrolls || !keys {
                     wrong.push(format!("{} line {}", path.display(), text[..start].lines().count()));

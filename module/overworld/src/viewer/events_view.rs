@@ -431,6 +431,17 @@ impl Viewer {
         best.map(|(_, i)| i)
     }
 
+    /// A thin object (a fence, a post): the ray goes between its pieces, so its box takes the click.
+    pub(super) fn thin_object_under(&self, origin: Vec3, direction: Vec3) -> Option<usize> {
+        let boxes = self.editor.instances.iter().enumerate().filter(|(_, i)| !i.deleted && i.replaces.is_none() && !self.editor.cluster_is_soft(i.cluster));
+        let thin = boxes.filter_map(|(number, _)| {
+            let (low, high) = self.editor.instance_bounds(number);
+            let narrow = (high[0] - low[0]).min(high[2] - low[2]) <= TILE;
+            narrow.then(|| ray_box(origin, direction, Vec3::from(low), Vec3::from(high))).flatten().map(|t| (t, number))
+        });
+        thin.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, number)| number)
+    }
+
     /// The name of the nearest event that a ray goes through.
     pub(super) fn event_label_under(&self, origin: Vec3, direction: Vec3) -> Option<String> {
         self.event_boxes()
@@ -827,7 +838,7 @@ impl Viewer {
         ui.label(egui::RichText::new("The plugin runs these scripts from a text file. Give a sign, a trigger or a character the number 32000 to 32011 as its script.").weak());
         let labels = self.scripts.labels();
         let selected = self.script_sel.min(COUNT - 1);
-        let combo = egui::ComboBox::from_id_salt("data_script").selected_text({
+        let combo = sango_ui::menu::ComboBox::from_id_salt("data_script").selected_text({
             let text = format!("{}: {}", FIRST as usize + selected, labels[selected].1);
             if text.chars().count() > 38 { format!("{}...", text.chars().take(36).collect::<String>()) } else { text }
         }).width(300.0).show_ui(ui, |ui| {
@@ -846,7 +857,7 @@ impl Viewer {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     ui.label(format!("Step {}", i + 1));
-                    let combo = egui::ComboBox::from_id_salt(("script_action", i)).selected_text(ACTIONS[step.action as usize]).width(230.0).show_ui(ui, |ui| {
+                    let combo = sango_ui::menu::ComboBox::from_id_salt(("script_action", i)).selected_text(ACTIONS[step.action as usize]).width(230.0).show_ui(ui, |ui| {
                         for (k, name) in ACTIONS.iter().enumerate() {
                             if sango_ui::widget::menu_row(ui, step.action as usize == k, *name).clicked() && step.action as usize != k {
                                 step.action = k as u8;
@@ -1867,7 +1878,7 @@ impl Viewer {
         if self.ev.maps.len() > 1 {
             let before = self.ev.map;
             let text = |z: &MapAt| map_name(z.map as u16);
-            let combo = egui::ComboBox::from_label("Map")
+            let combo = sango_ui::menu::ComboBox::from_label("Map")
                 .selected_text(self.ev.at().map_or("-".to_string(), |z| text(z)))
                 .show_ui(ui, |ui| {
                     for (i, z) in self.ev.maps.iter().enumerate() {
@@ -2032,7 +2043,7 @@ fn choice(ui: &mut egui::Ui, label: &str, value: &mut u16, options: &[(u16, Stri
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.label(label);
-        let combo = egui::ComboBox::from_id_salt(label).selected_text(current).width(190.0).show_ui(ui, |ui| {
+        let combo = sango_ui::menu::ComboBox::from_id_salt(label).selected_text(current).width(190.0).show_ui(ui, |ui| {
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                 for (v, name) in options {
                     if sango_ui::widget::menu_row(ui, *value == *v, format!("{v}: {name}")).clicked() {
@@ -2057,7 +2068,7 @@ fn choice_by_name(ui: &mut egui::Ui, label: &str, value: &mut u16, options: &[(u
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.label(label);
-        let combo = egui::ComboBox::from_id_salt(label).selected_text(current).width(250.0).show_ui(ui, |ui| {
+        let combo = sango_ui::menu::ComboBox::from_id_salt(label).selected_text(current).width(250.0).show_ui(ui, |ui| {
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                 for (v, name) in options {
                     if sango_ui::widget::menu_row(ui, *value == *v, name).clicked() {
@@ -2218,7 +2229,7 @@ pub struct NpcPanel {
 }
 
 /// The distance along a ray to a box (the slab method), if the ray hits it.
-fn ray_box(origin: Vec3, direction: Vec3, low: Vec3, high: Vec3) -> Option<f32> {
+pub(super) fn ray_box(origin: Vec3, direction: Vec3, low: Vec3, high: Vec3) -> Option<f32> {
     let (mut near, mut far) = (f32::MIN, f32::MAX);
     for a in 0..3 {
         let (o, d) = (origin[a], direction[a]);

@@ -408,7 +408,7 @@ impl Effects {
                 if clicks.export {
                     self.export(!self.wav);
                 }
-                let formats = egui::ComboBox::from_id_salt("effect_format").width(52.0).selected_text(if self.wav { "WAV" } else { "MP3" }).show_ui(ui, |ui| {
+                let formats = sango_ui::menu::ComboBox::from_id_salt("effect_format").width(52.0).selected_text(if self.wav { "WAV" } else { "MP3" }).show_ui(ui, |ui| {
                     sango_ui::widget::menu_value(ui, &mut self.wav, false, "MP3");
                     sango_ui::widget::menu_value(ui, &mut self.wav, true, "WAV");
                 });

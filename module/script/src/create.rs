@@ -255,7 +255,7 @@ fn flag_field(ui: &mut egui::Ui, flag: &mut u32, save: &mut bool) {
 
 fn condition_fields(ui: &mut egui::Ui, condition: &mut Condition) {
     let mut kind = condition.kind();
-    let combo = egui::ComboBox::from_id_salt("condition").selected_text(condition.label()).show_ui(ui, |ui| {
+    let combo = sango_ui::menu::ComboBox::from_id_salt("condition").selected_text(condition.label()).show_ui(ui, |ui| {
         for place in 0..Condition::KINDS {
             if sango_ui::widget::menu_row(ui, kind == place, Condition::of_kind(place).label()).clicked() {
                 kind = place;
@@ -276,7 +276,7 @@ fn condition_fields(ui: &mut egui::Ui, condition: &mut Condition) {
         Condition::Money { amount } => number_field(ui, "money or more:", amount, 999_999),
         Condition::Variable { variable, compare, value } => {
             number_field(ui, "variable", variable, 511);
-            let combo = egui::ComboBox::from_id_salt("compare").selected_text(compare.label()).show_ui(ui, |ui| {
+            let combo = sango_ui::menu::ComboBox::from_id_salt("compare").selected_text(compare.label()).show_ui(ui, |ui| {
                 for option in Compare::ALL {
                     sango_ui::widget::menu_value(ui, compare, option, option.label());
                 }

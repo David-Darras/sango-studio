@@ -20,6 +20,7 @@
 
 pub mod bcsar;
 pub mod bcstm;
+pub mod custom;
 pub mod effects;
 pub mod ids;
 pub mod names;

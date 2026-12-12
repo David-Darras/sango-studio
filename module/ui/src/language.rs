@@ -108,11 +108,14 @@ pub fn menu(ui: &mut egui::Ui, id: impl std::hash::Hash, language: &mut usize, w
             let chosen = LANGUAGES.get(*language).map_or("?", |l| l.name);
             let mut text = egui::text::LayoutJob::default();
             text.append(chosen, TAG_SIZE.x + 6.0, egui::TextFormat { font_id: egui::TextStyle::Button.resolve(ui.style()), color: ui.visuals().text_color(), ..Default::default() });
-            let mut combo = egui::ComboBox::from_id_salt(id).selected_text(text);
+            let mut combo = crate::menu::ComboBox::from_id_salt(id).selected_text(text);
             // The longest name (Japanese (kanji)) and the tag fit in the default width.
             combo = combo.width(width.unwrap_or(190.0));
             let combo = combo.show_ui(ui, |ui| {
                 for place in order() {
+                    if !crate::menu::matches(ui, LANGUAGES[place].name) {
+                        continue;
+                    }
                     ui.horizontal(|ui| {
                         tag(ui, place);
                         crate::widget::menu_value(ui, language, place, LANGUAGES[place].name);
@@ -134,4 +137,32 @@ pub fn menu(ui: &mut egui::Ui, id: impl std::hash::Hash, language: &mut usize, w
         response.mark_changed();
     }
     response
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    /// The closed list keeps the space for the tag before the name of the language.
+    #[test]
+    fn the_name_starts_after_the_tag() {
+        let ctx = egui::Context::default();
+        let mut language = 0;
+        let mut name_start = 0.0;
+        for _ in 0..2 {
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    menu(ui, "languages", &mut language, None);
+                });
+            });
+            for shape in output.shapes {
+                if let egui::Shape::Text(text) = shape.shape {
+                    if text.galley.text() == LANGUAGES[0].name {
+                        name_start = text.galley.rows[0].glyphs[0].pos.x;
+                    }
+                }
+            }
+        }
+        assert!(name_start >= TAG_SIZE.x, "the name starts at {name_start}");
+    }
 }

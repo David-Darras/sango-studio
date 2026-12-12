@@ -245,7 +245,7 @@ impl CryTab {
                 if widget::button(ui, "Export") {
                     self.status = Some(self.export(species, form));
                 }
-                let combo = egui::ComboBox::from_id_salt("cry_export_format").width(52.0).selected_text(if !self.wav { "MP3" } else { "WAV" }).show_ui(ui, |ui| {
+                let combo = sango_ui::menu::ComboBox::from_id_salt("cry_export_format").width(52.0).selected_text(if !self.wav { "MP3" } else { "WAV" }).show_ui(ui, |ui| {
                     sango_ui::widget::menu_value(ui, &mut self.wav, true, "WAV");
                     sango_ui::widget::menu_value(ui, &mut self.wav, false, "MP3");
                 });

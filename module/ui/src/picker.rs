@@ -33,14 +33,14 @@ pub struct Group {
 }
 
 /// The closed menu: a button that shows the choice, with an arrow. `open` is true while its list is open.
-pub fn menu_button(ui: &mut egui::Ui, id: egui::Id, shown: &str, width: f32, open: bool) -> egui::Response {
+pub fn menu_button(ui: &mut egui::Ui, id: egui::Id, shown: impl Into<egui::WidgetText>, width: f32, open: bool) -> egui::Response {
     let height = ui.spacing().interact_size.y;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     let button = ui.interact(rect, id, egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let visuals = if open { ui.visuals().widgets.open } else { *ui.style().interact(&button) };
         ui.painter().rect(rect.expand(visuals.expansion), visuals.rounding, visuals.weak_bg_fill, visuals.bg_stroke);
-        let galley = egui::WidgetText::from(shown).into_galley(ui, Some(egui::TextWrapMode::Truncate), width - 26.0, egui::TextStyle::Button);
+        let galley = shown.into().into_galley(ui, Some(egui::TextWrapMode::Truncate), width - 26.0, egui::TextStyle::Button);
         let text_rect = rect.shrink2(ui.spacing().button_padding);
         let at = egui::Align2::LEFT_CENTER.align_size_within_rect(galley.size(), text_rect).min;
         ui.painter().galley(at, galley, visuals.text_color());

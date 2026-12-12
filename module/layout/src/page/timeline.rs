@@ -129,7 +129,7 @@ pub(super) fn bar(ui: &mut egui::Ui, open: &mut Open) {
         ui.label(widget::title("Animation"));
         let shown = open.animation.as_deref().map(|n| n.trim_end_matches(".bclan").to_string()).unwrap_or_else(|| "No animation".to_string());
         let before = open.animation.clone();
-        let combo = egui::ComboBox::from_id_salt("layout_animation_menu").selected_text(shown).width(260.0).show_ui(ui, |ui| {
+        let combo = sango_ui::menu::ComboBox::from_id_salt("layout_animation_menu").selected_text(shown).width(260.0).show_ui(ui, |ui| {
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                 if sango_ui::widget::menu_row(ui, open.animation.is_none(), "No animation").clicked() {
                     open.animation = None;
@@ -183,7 +183,7 @@ pub(super) fn bar(ui: &mut egui::Ui, open: &mut Open) {
         }
         let speeds = [0.25_f32, 0.5, 1.0, 2.0];
         let mut speed_at = speeds.iter().position(|s| (*s - open.play.speed).abs() < 0.01).unwrap_or(2);
-        let combo = egui::ComboBox::from_id_salt("layout_animation_speed").selected_text(format!("Speed ×{}", speeds[speed_at])).width(100.0).show_ui(ui, |ui| {
+        let combo = sango_ui::menu::ComboBox::from_id_salt("layout_animation_speed").selected_text(format!("Speed ×{}", speeds[speed_at])).width(100.0).show_ui(ui, |ui| {
             for (i, s) in speeds.iter().enumerate() {
                 if sango_ui::widget::menu_row(ui, speed_at == i, format!("×{s}")).clicked() {
                     speed_at = i;
