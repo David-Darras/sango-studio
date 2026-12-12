@@ -12,6 +12,7 @@ use crate::edit::Portable;
 
 /// The name of the object that is drawn with the button of the tall grass.
 const TALL_GRASS: &str = "tall grass";
+const SOFT_PATH: &str = "soft dirt path";
 
 const BRUSHES: [&str; 7] = ["Pencil", "Rectangle", "Fill", "Eraser", "Pick", "Cliff", "Stairs"];
 /// The highest level of the cliffs.
@@ -61,6 +62,8 @@ pub(super) struct DrawState {
     borders: bool,
     /// What the tiles of the path look like: the last tile that was drawn with a border.
     path_look: String,
+    /// The dirt of the soft path, once it was taken from the game.
+    soft: Option<Portable>,
     /// The strip of the border, once it was taken from the game.
     strip: Option<Portable>,
     /// True when the button of the plain grass was clicked.
@@ -300,6 +303,16 @@ impl Viewer {
         Ok(strip)
     }
 
+    /// Takes the dirt of the soft path from the game, with its picture.
+    fn soft_piece(&mut self) -> Result<Portable, String> {
+        if let Some(piece) = &self.draw.soft {
+            return Ok(piece.clone());
+        }
+        let piece = crate::editor::soft_piece(&self.arc_dir)?;
+        self.draw.soft = Some(piece.clone());
+        Ok(piece)
+    }
+
     /// Takes the wall of the cliffs from the game, with its picture.
     fn cliff_wall(&mut self) -> Result<Portable, String> {
         let wall = match &self.draw.wall {
@@ -462,13 +475,38 @@ impl Viewer {
         };
         let result: Result<String, String> = if self.draw.brush == Brush::Cliff {
             self.draw_cliff(cells)
+        } else if let Some((piece, _)) = self.draw.object.clone().filter(|o| o.1 == SOFT_PATH && self.draw.brush != Brush::Eraser) {
+            let mut tiles = self.editor.soft_tiles();
+            tiles.extend(cells.iter().copied());
+            let plain = self.plain_value();
+            self.provide_picture(crate::editor::SOFT_PICTURE).and_then(|()| {
+                self.editor.grouped(|editor| {
+                    for &(column, row) in cells {
+                        // A path has no tall grass, nor its encounters.
+                        if (31..=37).contains(&(editor.tiles[row * grid.0 + column] >> 24)) {
+                            editor.stamp_grass(None, column, row, ground(column as i32, row as i32))?;
+                            editor.paint(column, row, 1, plain);
+                        }
+                    }
+                    editor.set_soft_path(&piece, &tiles, corner)
+                })
+            })
+            .map(|()| format!("The path covers {} tiles.", tiles.len()))
         } else if self.draw.brush == Brush::Eraser {
             let wanted: HashSet<(usize, usize)> = cells.iter().copied().collect();
             let mut erased = 0;
             let plain = self.plain_value();
+            // The soft path loses the erased tiles.
+            let before = self.editor.soft_tiles();
+            let left: HashSet<(usize, usize)> = before.difference(&wanted).copied().collect();
+            let soft = if left.len() < before.len() { self.soft_piece().ok() } else { None };
             self.editor
                 .grouped(|editor| {
                     erased = editor.erase_tiles(&wanted)?;
+                    if let Some(piece) = &soft {
+                        editor.set_soft_path(piece, &left, corner)?;
+                        erased += before.len() - left.len();
+                    }
                     // The tall grass of the block itself goes away too, with its encounters.
                     for &(column, row) in &wanted {
                         if (31..=37).contains(&(editor.tiles[row * grid.0 + column] >> 24)) {
@@ -570,6 +608,18 @@ impl Viewer {
         }
         if ui.button("Plain grass").on_hover_text("Makes the grass of the whole block one light grass: the shade painted on the ground goes away. Ctrl+Z takes it back.").clicked() {
             self.draw.plain_asked = true;
+        }
+        let soft = self.draw.object.as_ref().is_some_and(|o| o.1 == SOFT_PATH);
+        if ui.selectable_label(soft, "Soft dirt path").on_hover_text("Draw a path of dirt that melts into the grass, with the pencil, the rectangle or the fill. The eraser takes it away.").clicked() {
+            match self.soft_piece() {
+                Ok(piece) => {
+                    self.draw.object = Some((piece, SOFT_PATH.to_string()));
+                    if !matches!(self.draw.brush, Brush::Pencil | Brush::Rectangle | Brush::Fill) {
+                        self.draw.brush = Brush::Pencil;
+                    }
+                }
+                Err(message) => self.status = format!("Cannot draw the path: {message}"),
+            }
         }
         let grass = self.draw.object.as_ref().is_some_and(|o| o.1 == TALL_GRASS);
         if ui.selectable_label(grass, "Tall grass").on_hover_text("Draw tall grass, where wild Pokémon appear, with the pencil, the rectangle or the fill. The eraser takes it away.").clicked() {

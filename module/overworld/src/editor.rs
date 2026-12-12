@@ -23,7 +23,9 @@
 
 mod border;
 mod cliff;
+mod soft;
 mod stairs;
+pub use soft::{soft_piece, SOFT_PICTURE};
 pub use stairs::{stair_piece, STAIR_PICTURE};
 pub use cliff::{wall_piece, WALL_PICTURE};
 pub use border::{border_piece, BORDER_MAP, BORDER_PICTURE};
@@ -31,7 +33,7 @@ pub use border::{border_piece, BORDER_MAP, BORDER_PICTURE};
 use std::path::Path;
 
 use crate::bch::Mesh;
-use crate::edit::{mesh_groups, Attributes, CopyRequest, EditableBlock, Portable, NO_ORIGIN};
+use crate::edit::{mesh_groups, Attributes, CopyRequest, EditableBlock, Portable, PortablePart, NO_ORIGIN};
 
 /// A mesh is a mesh of objects, and not of ground, when no group of its
 /// vertices is wider than this (in game units, seen from above).
@@ -137,7 +139,7 @@ fn grass_only(object: &Portable) -> bool {
 }
 
 /// True for the name of a mesh of the tall grass (`blc` and two digits).
-pub fn is_grass_material(name: &str) -> bool {
+pub(crate) fn is_grass_material(name: &str) -> bool {
     name.len() == 5 && name.starts_with("blc") && name[3..].chars().all(|c| c.is_ascii_digit())
 }
 
@@ -250,7 +252,9 @@ impl Editor {
     }
 
     /// Starts from a block. The edits are measured from this block.
-    pub fn from_block(original: EditableBlock, arc_dir: &str, from_archive: bool) -> Result<Self, String> {
+    pub fn from_block(mut original: EditableBlock, arc_dir: &str, from_archive: bool) -> Result<Self, String> {
+        // The soft path that was saved is one object that the tool draws again.
+        let soft = soft::take_saved(&mut original)?;
         // Find the groups of the meshes of objects.
         struct Group {
             mesh: usize,
@@ -397,12 +401,16 @@ impl Editor {
             clusters.push(Cluster { parts, low, high, foreign: None });
         }
 
-        let instances = (0..clusters.len())
+        let mut instances: Vec<Instance> = (0..clusters.len())
             .map(|cluster| Instance { cluster, offset: [0.0; 3], yaw: 0.0, copy: false, deleted: false, only: None, replaces: None })
             .collect();
         let attributes = original.attributes()?;
         let original_props = original.props();
         let native = clusters.len();
+        if let Some(saved) = soft {
+            clusters.push(Cluster { parts: Vec::new(), low: saved.low, high: saved.high, foreign: Some(saved) });
+            instances.push(Instance { cluster: native, offset: [0.0; 3], yaw: 0.0, copy: true, deleted: false, only: None, replaces: None });
+        }
         let mut editor = Editor {
             built: original.clone(),
             original,
@@ -799,6 +807,43 @@ impl Editor {
         // New meshes for the objects that the block cannot take as they are.
         let mut map: Vec<usize> = (0..block.meshes.len()).collect();
         let mut fresh_meshes: Vec<(usize, Vec<usize>)> = Vec::new();
+        // The grass that did not fit goes in one mesh for each band, not in one for each tile: a mesh of the game
+        // with small indices is full after a few tiles.
+        let mut bands: Vec<(PortablePart, usize)> = Vec::new();
+        fresh.retain(|&index| {
+            let instance = &self.instances[index];
+            let Some(object) = self.clusters[instance.cluster].foreign.as_ref().filter(|o| grass_only(o)) else { return true };
+            for part in &object.parts {
+                let mut moved = part.clone();
+                for vertex in moved.vertices.chunks_exact_mut(part.stride.max(1)) {
+                    crate::edit::transform_vertex(vertex, part.position_inside, part.normal_inside, self.base_centre(instance), instance.yaw, instance.offset);
+                }
+                match bands.iter_mut().find(|(b, _)| b.material == moved.material && b.layout == moved.layout) {
+                    Some((band, _)) => {
+                        let first = (band.vertices.len() / band.stride.max(1)) as u32;
+                        band.vertices.extend_from_slice(&moved.vertices);
+                        band.indices.extend(moved.indices.iter().map(|&i| i + first));
+                    }
+                    None => bands.push((moved, index)),
+                }
+            }
+            false
+        });
+        for (band, member) in bands {
+            let object = Portable { origin: (NO_ORIGIN, 0), low: [0.0; 3], high: [0.0; 3], parts: vec![band] };
+            let before = mesh_keys(&block.meshes);
+            block.add_foreign_meshes(&object, [0.0; 2], 0.0, [0.0; 3])?;
+            let (moved, new) = match_meshes(&before, &mesh_keys(&block.meshes))?;
+            for m in map.iter_mut() {
+                *m = moved[*m];
+            }
+            for (_, list) in fresh_meshes.iter_mut() {
+                for m in list.iter_mut() {
+                    *m = moved[*m];
+                }
+            }
+            fresh_meshes.push((member, new));
+        }
         // The copies of the same object from another block go in the same new meshes.
         let mut grouped: Vec<(usize, Vec<usize>)> = Vec::new();
         let mut singles: Vec<usize> = Vec::new();
@@ -2186,6 +2231,24 @@ fn drop_unused_pictures(arc_dir: &str, out_dir: &str, tileset: usize) -> Result<
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_border_of_a_path_takes_the_shape_of_the_vertices_of_the_block() {
+        let Ok(dir) = std::env::var("SANGO_DUMP") else { return };
+        let piece = super::border_piece(&dir).unwrap();
+        // A block that has the decoration of the border, with its vertices made another way than the strip.
+        let mut editor = (0..857)
+            .filter_map(|id| super::Editor::new_from_game(&dir, id).ok())
+            .find(|e| {
+                let mut of_material = e.meshes().iter().filter(|(_, m)| m.material == piece.parts[0].material).peekable();
+                of_material.peek().is_some() && of_material.all(|(_, m)| m.places.layout != piece.parts[0].layout)
+            })
+            .unwrap();
+        let grid = editor.grid();
+        let cells: std::collections::HashSet<(usize, usize)> = (10..14).flat_map(|c| (10..14).map(move |r| (c, r))).collect();
+        let path: Vec<bool> = (0..grid.0 * grid.1).map(|i| cells.contains(&(i % grid.0, i / grid.0))).collect();
+        assert!(editor.redraw_borders(&piece, &path, &cells, |_, _| 0.0).unwrap() > 0);
+    }
+
+    #[test]
     fn what_was_deleted_is_not_an_object_when_the_block_is_opened_again() {
         let Ok(dir) = std::env::var("SANGO_DUMP") else { return };
         let count = |e: &super::Editor| e.instances.iter().filter(|i| !i.deleted && i.replaces.is_none()).count();
@@ -2239,6 +2302,38 @@ mod tests {
         let before = grass(&editor);
         editor.stamp_grass(Some(&sample), 20, 20, 0.0).unwrap();
         assert!(grass(&editor) > before);
+    }
+
+    #[test]
+    fn tall_grass_goes_on_past_a_full_mesh() {
+        let Ok(dir) = std::env::var("SANGO_DUMP") else { return };
+        let blocks = || (0..400).filter_map(|block| super::Editor::new_from_game(&dir, block).ok());
+        let sample = blocks().find_map(|e| e.grass_sample()).unwrap();
+        // A block with a mesh of grass of small indices: it holds a few tiles only.
+        let small = |e: &super::Editor| e.meshes().iter().any(|(p, m)| *p == super::GRASS_PART && m.places.index_width == 1 && !m.indices.is_empty());
+        let mut editor = blocks().find(small).unwrap();
+        let count = |e: &super::Editor| e.meshes().iter().filter(|(p, _)| *p == super::GRASS_PART).map(|(_, m)| m.indices.len() / 3).sum::<usize>();
+        let before = count(&editor);
+        let of_material = |e: &super::Editor, name: &str| e.meshes().iter().filter(|(p, m)| *p == super::GRASS_PART && m.material == name).map(|(_, m)| m.indices.len() / 3).sum::<usize>();
+        let start = super::Editor::new_from_game(&dir, editor.block_id()).unwrap();
+        for n in 0..30 {
+            editor.stamp_grass(Some(&sample), 2 + n % 10, 15 + n / 10, 0.0).unwrap();
+        }
+        assert!(count(&editor) > before + 20 * sample.parts[0].indices.len() / 3);
+        assert!(editor.built.problems(super::GRASS_PART).is_empty(), "{:?}", editor.built.problems(super::GRASS_PART));
+        // One new mesh at most for each band of the block, not one for each tile.
+        let meshes = editor.meshes().iter().filter(|(p, _)| *p == super::GRASS_PART).count();
+        assert!(meshes <= 16, "{meshes}");
+        // The grass that did not fit keeps the material of its band: the tiles are all in one band, so only one
+        // material has more triangles than before.
+        let grown: std::collections::BTreeSet<String> = editor
+            .meshes()
+            .iter()
+            .filter(|(p, _)| *p == super::GRASS_PART)
+            .map(|(_, m)| m.material.clone())
+            .filter(|name| of_material(&editor, name) > of_material(&start, name))
+            .collect();
+        assert_eq!(grown.len(), 1, "{grown:?}");
     }
 
     #[test]

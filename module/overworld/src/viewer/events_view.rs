@@ -410,7 +410,7 @@ impl Viewer {
         }
         let mut best: Option<(f32, usize)> = None;
         for (i, instance) in self.editor.instances.iter().enumerate() {
-            if instance.deleted || instance.replaces.is_some() {
+            if instance.deleted || instance.replaces.is_some() || self.editor.cluster_is_soft(instance.cluster) {
                 continue;
             }
             let (low, high) = self.editor.instance_bounds(i);
@@ -2265,7 +2265,7 @@ pub struct Furniture {
 fn object_marks(editor: &crate::editor::Editor, offset: [f32; 2], selected: &[usize], out: &mut Vec<Vertex>) {
     for (i, instance) in editor.instances.iter().enumerate() {
         // (A tile of ground or a piece of grass that was put on a tile is not an object.)
-        if instance.deleted || instance.replaces.is_some() {
+        if instance.deleted || instance.replaces.is_some() || editor.cluster_is_soft(instance.cluster) {
             continue;
         }
         let (low, high) = editor.instance_bounds(i);

@@ -60,6 +60,8 @@ enum Value {
     Normal,
     Picture,
     Color,
+    /// A color written as four signed bytes (the strips of the path borders): 127 is the full value, not 255.
+    SignedColor,
     /// A color written as four real numbers (the tall grass).
     Shade,
 }
@@ -75,6 +77,7 @@ fn values_of(layout: &str) -> Option<Vec<(Value, usize, usize)>> {
             11 if found.is_empty() => (Value::Position, 12),
             11 => (Value::Normal, 12),
             7 => (Value::Picture, 8),
+            12 => (Value::SignedColor, 4),
             13 => (Value::Color, 4),
             15 => (Value::Shade, 16),
             _ => return None,
@@ -95,14 +98,21 @@ fn reshape(piece: &PortablePart, layout: &str) -> Option<PortablePart> {
         let mut taken: Vec<usize> = Vec::new();
         for &(value, _, size) in &to {
             // The second picture of a vertex that had one only takes the place of the first.
-            let same = |used: bool| from.iter().position(|f| f.0 == value && (used || !taken.contains(&f.1)));
+            let colors = |v: Value| matches!(v, Value::Color | Value::SignedColor);
+            let same = |used: bool| from.iter().position(|f| (f.0 == value || colors(f.0) && colors(value)) && (used || !taken.contains(&f.1)));
             match same(false).or_else(|| same(true)) {
                 Some(k) => {
                     let start = from[k].1;
                     taken.push(start);
-                    vertices.extend_from_slice(vertex.get(start..start + size)?);
+                    let bytes = vertex.get(start..start + from[k].2)?;
+                    match (from[k].0, value) {
+                        (Value::SignedColor, Value::Color) => vertices.extend(bytes.iter().map(|&b| (u32::from((b as i8).max(0) as u8) * 255 / 127) as u8)),
+                        (Value::Color, Value::SignedColor) => vertices.extend(bytes.iter().map(|&b| (u32::from(b) * 127 / 255) as u8)),
+                        _ => vertices.extend_from_slice(bytes),
+                    }
                 }
                 None if value == Value::Color => vertices.extend_from_slice(&[255; 4]),
+                None if value == Value::SignedColor => vertices.extend_from_slice(&[127; 4]),
                 None if value == Value::Shade => vertices.extend([1.0f32; 4].iter().flat_map(|n| n.to_le_bytes())),
                 None if value == Value::Normal => vertices.extend([0.0f32, 1.0, 0.0].iter().flat_map(|n| n.to_le_bytes())),
                 None => vertices.extend(std::iter::repeat_n(0, size)),
@@ -332,7 +342,7 @@ pub struct CopyRequest {
 
 /// Turns the position and the normal of a vertex around a vertical axis,
 /// then moves the position. `bytes` is the vertex as the file stores it.
-fn transform_vertex(bytes: &mut [u8], position: usize, normal: Option<usize>, centre: [f32; 2], yaw: f32, delta: [f32; 3]) {
+pub(crate) fn transform_vertex(bytes: &mut [u8], position: usize, normal: Option<usize>, centre: [f32; 2], yaw: f32, delta: [f32; 3]) {
     let read = |b: &[u8], at: usize| f32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
     if yaw == 0.0 {
         // No turn: only the position moves, and every other byte stays.
@@ -475,7 +485,9 @@ impl EditableBlock {
             if !bytes.starts_with(b"BCH\0") {
                 continue;
             }
-            for mesh in Bch::parse(bytes)?.meshes()? {
+            for mut mesh in Bch::parse(bytes)?.meshes()? {
+                // A triangle that is one vertex three times shows nothing: an empty mesh has one when it is written.
+                mesh.indices = mesh.indices.chunks_exact(3).filter(|t| t[0] != t[1] || t[1] != t[2]).flatten().copied().collect();
                 meshes.push((part, mesh));
             }
         }
@@ -1268,9 +1280,12 @@ impl EditableBlock {
     pub fn add_foreign_meshes_many(&mut self, object: &Portable, places: &[([f32; 2], f32, [f32; 3])]) -> Result<usize, String> {
         let mut added = 0;
         for piece in &object.parts {
+            // The tall grass is in its own model of the block.
+            let grass = crate::editor::is_grass_material(&piece.material);
+            let home = if grass { crate::editor::GRASS_PART } else { 1 };
             // No mesh of the block is made like the piece: the piece takes the shape of the mesh of its material.
-            let reshaped = (!self.meshes.iter().any(|(p, m)| *p == 1 && m.places.layout == piece.layout))
-                .then(|| self.meshes.iter().filter(|(p, m)| *p == 1 && m.material == piece.material).find_map(|(_, m)| reshape(piece, &m.places.layout)))
+            let reshaped = (!self.meshes.iter().any(|(p, m)| *p == home && m.places.layout == piece.layout))
+                .then(|| self.meshes.iter().filter(|(p, m)| *p == home && m.material == piece.material).find_map(|(_, m)| reshape(piece, &m.places.layout)))
                 .flatten();
             let piece = reshaped.as_ref().unwrap_or(piece);
             let blob = piece.blob.as_ref().ok_or_else(|| format!("the material {} was not copied with the object", piece.material))?;
@@ -1280,15 +1295,20 @@ impl EditableBlock {
             // is the model when there are only a few copies.
             let big = |m: &Mesh| m.places.index_width == 2;
             let same_layout = |m: &Mesh| m.places.layout == piece.layout;
-            let template = (if places.len() > 1 { self.meshes.iter().position(|(p, m)| *p == 1 && same_layout(m) && big(m) && m.material == piece.material) } else { None })
-                .or_else(|| if places.len() > 1 { self.meshes.iter().position(|(p, m)| *p == 1 && same_layout(m) && big(m)) } else { None })
-                .or_else(|| self.meshes.iter().position(|(p, m)| *p == 1 && m.material == piece.material && same_layout(m) && (big(m) || count <= 256)))
-                .or_else(|| self.meshes.iter().position(|(p, m)| *p == 1 && same_layout(m) && (big(m) || count <= 256)))
-                .or_else(|| self.meshes.iter().position(|(p, m)| *p == 1 && same_layout(m)))
+            // The grass stays with the material of its band, whatever the indices of the mesh: they can grow.
+            let band = grass.then(|| self.meshes.iter().position(|(p, m)| *p == home && m.material == piece.material && same_layout(m))).flatten();
+            let template = band
+                .or_else(|| if places.len() > 1 { self.meshes.iter().position(|(p, m)| *p == home && same_layout(m) && big(m) && m.material == piece.material) } else { None })
+                .or_else(|| if places.len() > 1 { self.meshes.iter().position(|(p, m)| *p == home && same_layout(m) && big(m)) } else { None })
+                .or_else(|| self.meshes.iter().position(|(p, m)| *p == home && m.material == piece.material && same_layout(m) && (big(m) || count <= 256)))
+                .or_else(|| self.meshes.iter().position(|(p, m)| *p == home && same_layout(m) && (big(m) || count <= 256)))
+                .or_else(|| self.meshes.iter().position(|(p, m)| *p == home && same_layout(m)))
                 .ok_or_else(|| format!("this block has no mesh with the vertices of {}", piece.material))?;
             let (part, like) = &self.meshes[template];
             let part = *part;
-            let width = like.places.index_width;
+            let like_width = like.places.index_width;
+            // The grass of many tiles goes in one mesh: it takes big indices when the small ones are not enough.
+            let width = if grass && count * places.len() > 256 { 2 } else { like_width };
             let limit = if width == 2 { 65536 } else { 256 };
             if count > limit {
                 return Err(format!("{} has too many vertices for the indices of the mesh that serves as a model", piece.material));
@@ -1321,7 +1341,7 @@ impl EditableBlock {
                 let template_now = self
                     .meshes
                     .iter()
-                    .position(|(p, m)| *p == part && m.material == self.meshes[template].1.material && m.places.layout == piece.layout && m.places.index_width == width)
+                    .position(|(p, m)| *p == part && m.material == self.meshes[template].1.material && m.places.layout == piece.layout && m.places.index_width == like_width)
                     .unwrap_or(template);
                 let in_part = self.meshes[..template_now].iter().filter(|(p, _)| *p == part).count();
                 // A material that the block already has is not copied again.
@@ -1455,7 +1475,9 @@ impl EditableBlock {
         for (&mesh_index, pieces) in per_mesh {
             let (_, mesh) = &self.meshes[mesh_index];
             let places = &mesh.places;
-            let (stride, vertex_count) = (places.stride, mesh.positions.len());
+            // A mesh with no triangle left starts again from nothing: its vertices would stay in the file for good.
+            let kept = if mesh.indices.is_empty() { 0 } else { mesh.positions.len() };
+            let (stride, vertex_count) = (places.stride, kept);
             let total: usize = pieces
                 .iter()
                 .map(|(request, piece)| match piece {
@@ -1561,10 +1583,38 @@ impl EditableBlock {
         }
     }
 
+    /// The bytes of a part of the block.
+    #[cfg(test)]
+    pub(crate) fn part(&self, part: usize) -> Vec<u8> {
+        let (start, end) = self.ranges[part];
+        self.pack[start..end].to_vec()
+    }
+
+    /// What is wrong in the model of a part of the block (see `bch_edit::validate`).
+    #[cfg(test)]
+    pub(crate) fn problems(&self, part: usize) -> Vec<String> {
+        let (start, end) = self.ranges[part];
+        crate::bch_edit::validate(&self.pack[start..end])
+    }
+
     /// The pack as it is written: without the data of its models that nothing draws from.
     pub fn compacted_pack(&self) -> Result<Vec<u8>, String> {
         let mut pack = self.pack.clone();
+        // A mesh with no triangle still asks the game to draw, zero vertices, and the chip does not take that. It
+        // gets one triangle of one vertex.
+        for (part, mesh) in self.meshes.iter().filter(|(_, m)| m.indices.is_empty()) {
+            let base = self.ranges[*part].0;
+            let at = base + mesh.places.indices_at;
+            pack[at..at + 3 * mesh.places.index_width].fill(0);
+            let count_at = base + mesh.places.index_count_at;
+            pack[count_at..count_at + 4].copy_from_slice(&3u32.to_le_bytes());
+        }
         for index in MODEL_PARTS {
+            if let Some(&(start, end)) = sango_core::bundle::ranges(&pack)?.get(index) {
+                if pack[start..end].starts_with(b"BCH\0") {
+                    crate::bch_edit::order_by_group(&mut pack[start..end]);
+                }
+            }
             let smaller = {
                 let (_, parts) = sango_core::bundle::split(&pack)?;
                 match parts.get(index).filter(|p| p.starts_with(b"BCH\0")) {

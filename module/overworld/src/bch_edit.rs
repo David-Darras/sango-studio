@@ -897,6 +897,52 @@ pub fn compact(part: &[u8]) -> Result<Option<Vec<u8>>, String> {
     Ok(Some(out))
 }
 
+/// Gives a material that was taken from a file another name, so that it can go beside the one that it comes from.
+pub fn rename_material(blob: &mut MaterialBlob, name: &str) {
+    let label = blob.label.replace(&blob.name, name);
+    for (_, text) in blob.header_strings.iter_mut().chain(blob.region_strings.iter_mut()) {
+        if *text == blob.name {
+            *text = name.to_string();
+        } else if *text == blob.label {
+            *text = label.clone();
+        }
+    }
+    (blob.name, blob.label) = (name.to_string(), label);
+}
+
+/// Makes a material mix with what is behind it by its opacity.
+pub fn mix_by_opacity(blob: &mut MaterialBlob) -> Result<(), String> {
+    // The register of the factors of the mix: the opacity of the new pixel, and one minus it for the one behind.
+    const FACTORS: u16 = 0x101;
+    const BY_OPACITY: u32 = 0x7676_0000;
+    let words: Vec<u32> = blob.commands.chunks_exact(4).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]])).collect();
+    let second = blob.second_words.min(words.len());
+    let mut found = false;
+    for (from, list) in [(0, &words[..second]), (second, &words[second..])] {
+        if let Some(&at) = register_places(list).get(&FACTORS) {
+            blob.commands[4 * (from + at)..4 * (from + at + 1)].copy_from_slice(&BY_OPACITY.to_le_bytes());
+            found = true;
+        }
+    }
+    if found { Ok(()) } else { Err("the material does not say how it mixes".into()) }
+}
+
+/// Gives each object of the model the order of drawing of its group, as in all the models of the game: an object that
+/// keeps the order of the one that it was copied from is drawn among the objects of another group.
+pub fn order_by_group(part: &mut [u8]) {
+    let word = |part: &[u8], at: usize| part.get(at..at + 4).map_or(0, |w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]) as usize);
+    let content = word(part, 8);
+    let model = content + word(part, content + word(part, content));
+    let (objects, count) = (content + word(part, model + 0x40), word(part, model + 0x44));
+    for object in 0..count {
+        let at = objects + OBJECT_SIZE * object;
+        let group = (0..4).find(|g| (content + word(part, model + 0x48 + 8 * g)..content + word(part, model + 0x4c + 8 * g)).contains(&at));
+        if let (Some(group), Some(order)) = (group, part.get_mut(at + 7)) {
+            *order = group as u8;
+        }
+    }
+}
+
 fn to_bytes(words: &[u32]) -> Vec<u8> {
     words.iter().flat_map(|w| w.to_le_bytes()).collect()
 }
