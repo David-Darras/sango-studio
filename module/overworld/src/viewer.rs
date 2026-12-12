@@ -1971,9 +1971,10 @@ impl Viewer {
         self.newmap_cell.1 = self.newmap_cell.1.min(matrix.height.saturating_sub(1));
         let zone_of = |c: usize, r: usize| matrix.zones.get((r * 4) * matrix.width * 4 + c * 4).copied().unwrap_or(0xFFFF);
         let open = self.ev.at().map(|a| (a.column, a.row));
-        sango_ui::widget::help(ui, "The grid of the world: the number is the block, the color is the map. Click a cell.");
+        sango_ui::widget::help(ui, "The grid of the world: the number is the block, the color is the map. Click a cell. Drag a block to move it, with its maps and events: on another block, the two change places.");
         // The grid.
         let mut clicked: Option<(usize, usize)> = None;
+        let mut moved: Option<((usize, usize), (usize, usize))> = None;
         egui::Grid::new("world_grid").spacing([2.0, 2.0]).show(ui, |ui| {
             for r in 0..matrix.height {
                 for c in 0..matrix.width {
@@ -1996,13 +1997,34 @@ impl Viewer {
                     } else {
                         format!("Cell ({c}, {r}): block {id}, map {}{}", events_view::map_name(zone), if open == Some((c, r)) { " (the block that is open)" } else { "" })
                     };
-                    if ui.add(button).on_hover_text(tip).clicked() {
+                    let response = ui.add(button.sense(egui::Sense::click_and_drag())).on_hover_text(tip);
+                    if response.clicked() {
                         clicked = Some((c, r));
+                    }
+                    if id != 0xFFFF {
+                        response.dnd_set_drag_payload(events_view::DraggedBlock(c, r));
+                        if let Some(pointer) = ui.ctx().pointer_interact_pos().filter(|_| response.dragged()) {
+                            let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("dragged_block")));
+                            let block = egui::Rect::from_center_size(pointer, response.rect.size());
+                            painter.rect_filled(block, 4.0, fill.gamma_multiply(0.8));
+                            painter.text(block.center(), egui::Align2::CENTER_CENTER, id.to_string(), egui::FontId::proportional(11.0), egui::Color32::WHITE);
+                        }
+                    }
+                    if response.dnd_hover_payload::<events_view::DraggedBlock>().is_some_and(|from| (from.0, from.1) != (c, r)) {
+                        ui.painter().rect_stroke(response.rect, 3.0, egui::Stroke::new(2.5_f32, egui::Color32::from_rgb(255, 225, 60)));
+                    }
+                    if let Some(from) = response.dnd_release_payload::<events_view::DraggedBlock>().filter(|from| (from.0, from.1) != (c, r)) {
+                        moved = Some(((from.0, from.1), (c, r)));
                     }
                 }
                 ui.end_row();
             }
         });
+        if let Some((from, to)) = moved {
+            self.newmap_cell = to;
+            self.move_block(from, to);
+            return false;
+        }
         if let Some(cell) = clicked {
             self.newmap_cell = cell;
             // A click on a block of the grid goes to it: the map of that block opens.

@@ -501,6 +501,79 @@ pub fn read_matrix(arc_dir: &str, sd_dir: &str, matrix: usize) -> Result<MatrixL
     Ok(MatrixLayout { width, height, ids, zones })
 }
 
+/// Changes two places of a matrix: the block of each goes to the other, with the maps of its cells. With an empty place, this
+/// moves the block.
+pub fn swap_places(layout: &mut MatrixLayout, a: (usize, usize), b: (usize, usize)) {
+    let (width, height) = (layout.width, layout.height);
+    if a.0 >= width || b.0 >= width || a.1 >= height || b.1 >= height {
+        return;
+    }
+    layout.ids.swap(a.1 * width + a.0, b.1 * width + b.0);
+    if layout.zones.len() == width * 4 * height * 4 {
+        for row in 0..4 {
+            for column in 0..4 {
+                let cell = |(c, r): (usize, usize)| (r * 4 + row) * width * 4 + c * 4 + column;
+                layout.zones.swap(cell(a), cell(b));
+            }
+        }
+    }
+}
+
+/// Makes the events follow [`swap_places`]: what stands on one of the two places goes to the same tile of the other one.
+pub fn swap_events(events: &mut MapEvents, a: (usize, usize), b: (usize, usize)) {
+    // The tiles to add to an event at the tile (x, z), if it stands on one of the two places.
+    let shift = |x: f32, z: f32| -> Option<(i32, i32)> {
+        if x < 0.0 || z < 0.0 {
+            return None;
+        }
+        let place = (x as usize / BLOCK_TILES, z as usize / BLOCK_TILES);
+        let to = if place == a { b } else if place == b { a } else { return None };
+        let tiles = |from: usize, to: usize| (to as i32 - from as i32) * BLOCK_TILES as i32;
+        Some((tiles(place.0, to.0), tiles(place.1, to.1)))
+    };
+    for s in &mut events.signs {
+        if let Some((x, z)) = shift(s.x as f32, s.z as f32) {
+            (s.x, s.z) = ((s.x as i32 + x) as i16, (s.z as i32 + z) as i16);
+        }
+    }
+    for t in &mut events.triggers {
+        if let Some((x, z)) = shift(t.x as f32, t.z as f32) {
+            (t.x, t.z) = ((t.x as i32 + x) as u16, (t.z as i32 + z) as u16);
+        }
+    }
+    for c in &mut events.characters {
+        if let Some((x, z)) = shift(c.x as f32, c.z as f32) {
+            (c.x, c.z) = ((c.x as i32 + x) as u16, (c.z as i32 + z) as u16);
+        }
+    }
+    // (The warps are in game units, not in tiles.)
+    for w in &mut events.warps {
+        if let Some((x, z)) = shift(w.x as f32 / TILE, w.z as f32 / TILE) {
+            (w.x, w.z) = ((w.x as i32 + x * TILE as i32) as i16, (w.z as i32 + z * TILE as i32) as i16);
+        }
+    }
+}
+
+#[cfg(test)]
+mod swap_test {
+    use super::*;
+
+    #[test]
+    fn a_moved_block_takes_its_maps_and_goes_back() {
+        // A world of 3 x 2 places: the block 7 with the map 4 at (0, 0).
+        let mut layout = MatrixLayout { width: 3, height: 2, ids: vec![0xFFFF; 6], zones: vec![0xFFFF; 96] };
+        layout.ids[0] = 7;
+        layout.zones[13] = 4;
+        let before = layout.clone();
+        swap_places(&mut layout, (0, 0), (2, 1));
+        assert_eq!((layout.ids[0], layout.ids[5]), (0xFFFF, 7));
+        // The cell (1, 1) of the block is now the cell (9, 5) of the grid of 12 columns.
+        assert_eq!((layout.zones[13], layout.zones[5 * 12 + 9]), (0xFFFF, 4));
+        swap_places(&mut layout, (0, 0), (2, 1));
+        assert_eq!(layout, before);
+    }
+}
+
 /// Writes a matrix with other blocks in the folder `matrix` of the SD card.
 pub fn write_matrix_override(arc_dir: &str, sd_dir: &str, matrix: usize, layout: &MatrixLayout) -> Result<String, String> {
     let files = garc::read(&crate::garc::locate(arc_dir, crate::garc::Archive::Matrices))?;

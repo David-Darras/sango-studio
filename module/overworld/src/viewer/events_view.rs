@@ -186,6 +186,9 @@ impl EventsState {
     }
 }
 
+/// The place of the block that the pointer drags in the grid of the world.
+pub(super) struct DraggedBlock(pub(super) usize, pub(super) usize);
+
 impl Viewer {
     /// Reads the maps of the block and the events of the first one.
     pub(super) fn events_enter(&mut self) {
@@ -1820,6 +1823,36 @@ impl Viewer {
         self.ev.matrix = Some(matrix);
         self.matrix_dirty |= changed;
         changed
+    }
+
+    /// Moves a block to another place of the world (or changes two blocks), with the maps of its cells and the events that stand
+    /// on it. The grid and the maps are written at once: they must agree.
+    pub(super) fn move_block(&mut self, from: (usize, usize), to: (usize, usize)) {
+        let Some(matrix) = self.ev.matrix.as_mut() else { return };
+        events::swap_places(matrix, from, to);
+        events::swap_events(&mut self.ev.now, from, to);
+        for (_, now) in self.ev.others.iter_mut().flatten() {
+            events::swap_events(now, from, to);
+        }
+        // The open block can be one of the two.
+        for m in &mut self.ev.maps {
+            let here = (m.column, m.row);
+            (m.column, m.row) = if here == from { to } else if here == to { from } else { here };
+        }
+        self.ev.neigh_key = None;
+        self.ev.selected = None;
+        self.marks_changed = true;
+        self.matrix_dirty = true;
+        // The steps to undo have the old places of the events: a drag back is the way back.
+        self.history.clear();
+        self.future.clear();
+        self.history_base = None;
+        self.status = format!("Block moved from ({}, {}) to ({}, {}), with its events. Drag it back to undo.", from.0, from.1, to.0, to.1);
+        let status = self.status.clone();
+        self.events_save_with(false);
+        if self.status == status {
+            self.events_dirty = false;
+        }
     }
 
     /// What of the world is drawn: only the open map or the blocks around, and the maps whose events are shown. Returns true when
